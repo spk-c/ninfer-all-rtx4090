@@ -1,7 +1,11 @@
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import subprocess,os,json,time,urllib.request,urllib.error
-root=Path(__file__).resolve().parent
-script=root.parent/"Start-Inkling2-GSQ-RCO-Rank1-RTX4090-Experimental.ps1"
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
+script=Path(_os.environ.get("NINFER_RANK1_LAUNCHER", root / "Start-Inkling2-GSQ-RCO-Rank1-RTX4090-Experimental.ps1")).resolve()
 logdir=root/"atomicchat-adapter"
 port=8082
 url=f"http://127.0.0.1:{port}"

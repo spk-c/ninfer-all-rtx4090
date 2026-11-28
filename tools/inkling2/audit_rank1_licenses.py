@@ -1,7 +1,11 @@
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import json
 from huggingface_hub import HfApi, hf_hub_download
-root=Path(__file__).resolve().parent
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
 sources=json.loads((root/"atomicchat-adapter"/"artifact-build.json").read_text())["sources"]
 out=root/"atomicchat-adapter"/"licenses"
 out.mkdir(exist_ok=True)

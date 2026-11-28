@@ -1,9 +1,11 @@
 [CmdletBinding()]
 param([ValidateRange(1,65536)][int]$Context=8192)
 $ErrorActionPreference='Stop'
-$root=$PSScriptRoot
+$root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$models=if ($env:NINFER_RANK1_MODELS) {$env:NINFER_RANK1_MODELS} else {Join-Path $root 'models'}
+New-Item -ItemType Directory -Force -Path (Join-Path $root 'atomicchat-adapter') | Out-Null
 $exe=Join-Path $root 'build-rank1-sm89\apps\ninfer.exe'
-$model=Join-Path (Split-Path -Parent $root) 'models\Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-EXPERIMENTAL.ninfer'
+$model=Join-Path $models 'Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-EXPERIMENTAL.ninfer'
 $log=Join-Path $root 'atomicchat-adapter\rank1-smoke.log'
 foreach ($file in @($exe,$model)) {
     if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing $file" }
@@ -11,7 +13,7 @@ foreach ($file in @($exe,$model)) {
 if (Get-Process -Name ninfer-serve,ninfer -ErrorAction SilentlyContinue) {
     throw 'Another NInfer process is running. Stop it explicitly before this test.'
 }
-$env:PATH='C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4\bin;C:\coding\ninfer-codex-deps\vcpkg\x64-windows\bin;'+$env:PATH
+if ($env:NINFER_RANK1_EXTRA_PATH) {$env:PATH=$env:NINFER_RANK1_EXTRA_PATH+';'+$env:PATH}
 Write-Host 'Experimental fixed rank-one model. No speculative decoder; no CUDA graph.'
 $ErrorActionPreference='Continue'
 

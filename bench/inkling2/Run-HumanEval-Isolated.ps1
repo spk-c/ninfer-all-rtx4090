@@ -2,14 +2,16 @@
 [CmdletBinding()]
 param([string]$Image='python:3.11-slim')
 $ErrorActionPreference='Stop'
-$root=$PSScriptRoot
+$root=(Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$models=if ($env:NINFER_RANK1_MODELS) {$env:NINFER_RANK1_MODELS} else {Join-Path $root 'models'}
+New-Item -ItemType Directory -Force -Path (Join-Path $root 'atomicchat-adapter') | Out-Null
 $inputDir=Join-Path $root 'atomicchat-adapter\humaneval'
 $stage=Join-Path $inputDir 'evaluation-stage'
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 foreach ($file in @('HumanEval.jsonl.gz','original.jsonl','rank1.jsonl')) {
     Copy-Item -LiteralPath (Join-Path $inputDir $file) -Destination (Join-Path $stage $file) -Force
 }
-Copy-Item -LiteralPath (Join-Path $root 'evaluate_rank1_humaneval.py') -Destination (Join-Path $stage 'evaluate_rank1_humaneval.py') -Force
+Copy-Item -LiteralPath (Join-Path $root 'bench\inkling2\evaluate_rank1_humaneval.py') -Destination (Join-Path $stage 'evaluate_rank1_humaneval.py') -Force
 & docker info --format '{{.OSType}}'
 if ($LASTEXITCODE -ne 0) { throw 'Docker Desktop is not available in this session.' }
 $kind=& docker info --format '{{.OSType}}'

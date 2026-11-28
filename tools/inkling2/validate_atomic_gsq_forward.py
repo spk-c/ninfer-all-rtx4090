@@ -1,11 +1,15 @@
 """End-to-end FP64 comparison using a fixed benign coding prompt."""
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import json, time
 import numpy as np
 from tools.convert.sources.gguf import GGUFFile
 from tools.reference.inkling2 import forward, target_nll
 from tools.reference.inkling2_rank1_adapter import Rank1Adapter
-root=Path(__file__).resolve().parent
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
 result_path=root/"atomicchat-adapter"/"forward-validation.json"
 gguf_path=root/"inkling2-inputs"/"text"/"Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
 adapter=Rank1Adapter(root/"atomicchat-adapter"/"Inkling-2-Mini-Uncensored-LoRA.gguf")

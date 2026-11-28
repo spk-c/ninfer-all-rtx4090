@@ -1,13 +1,17 @@
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import subprocess,os,json,hashlib
-root=Path(__file__).resolve().parent
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
 apps=root/"build-rank1-sm89"/"apps"
-models=root.parent/"models"
+models=Path(_os.environ.get("NINFER_RANK1_MODELS", root / "models")).resolve()
 guarded=models/"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-v1-EXPERIMENTAL.ninfer"
 old=models/"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-EXPERIMENTAL.ninfer"
 base=models/"Inkling-2-Mini-GSQ-RCO-IQ3S-Vision-DFlash2-DSpark-ninfer-v3.ninfer"
 env=dict(os.environ)
-env["PATH"]=r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4\bin;C:\coding\ninfer-codex-deps\vcpkg\x64-windows\bin;"+env["PATH"]
+env["PATH"]=_os.pathsep.join(filter(None, [_os.environ.get("NINFER_RANK1_EXTRA_PATH"), env["PATH"]]))
 cases=[("legacy_reject_guarded","ninfer-rank1-unguarded-reference.exe",guarded,False),("new_reject_unguarded","ninfer.exe",old,False),("new_accept_base","ninfer.exe",base,True),("new_accept_guarded","ninfer.exe",guarded,True),("legacy_accept_unguarded","ninfer-rank1-unguarded-reference.exe",old,True)]
 results={}
 for name,exe,model,ok in cases:

@@ -2,26 +2,41 @@
 Not a general long-context or coding benchmark. Never runs generated code.
 """
 from pathlib import Path
-import subprocess,json,time,urllib.request,urllib.error,random,re
-root=Path(__file__).resolve().parent
-script=root.parent/"Start-Inkling2-GSQ-RCO-Rank1-RTX4090-Experimental.ps1"
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
+import subprocess,json,time,urllib.request,urllib.error,random,re,os,argparse
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
+script=Path(_os.environ.get("NINFER_RANK1_LAUNCHER", root / "Start-Inkling2-GSQ-RCO-Rank1-RTX4090-Experimental.ps1")).resolve()
 logdir=root/"atomicchat-adapter"
 port=8082
 url=f"http://127.0.0.1:{port}"
 model="inkling2-gsq-rco-rank1-experimental"
+parser=argparse.ArgumentParser()
+parser.add_argument("--context",type=int,choices=[131072,262144],default=262144)
+parser.add_argument("--variant",choices=["rank1","original"],default="rank1")
+args=parser.parse_args()
+variant=args.variant
+apps=root/"build-rank1-sm89"/"apps"
+filename={"rank1":"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-EXPERIMENTAL.ninfer","original":"Inkling-2-Mini-GSQ-RCO-IQ3S-Vision-DFlash2-DSpark-ninfer-v3.ninfer"}[variant]
+artifact=Path(_os.environ.get("NINFER_RANK1_MODELS", root / "models")).resolve()/filename
+env=dict(os.environ)
+env["PATH"]=_os.pathsep.join(filter(None, [_os.environ.get("NINFER_RANK1_EXTRA_PATH"), env["PATH"]]))
 results={}
-def save(): (logdir/"long-context-ab.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
+def save(): (logdir/f"long-context-{variant}-{args.context}.json").write_text(json.dumps(results,indent=2),encoding="utf-8")
 def call(path,data=None,timeout=60):
     r=urllib.request.Request(url+path,data=None if data is None else json.dumps(data).encode(),headers={"Content-Type":"application/json"})
     with urllib.request.urlopen(r,timeout=timeout) as f:return json.load(f)
 try:call("/v1/models",timeout=1)
 except (OSError,urllib.error.URLError):pass
 else:raise RuntimeError("Port already occupied")
-for context,target in [(131072,125000),(262144,250000)]:
+for context,target in [(args.context,125000 if args.context==131072 else 250000)]:
     record={"status":"starting","context_limit":context}
     results[str(context)]=record;save()
-    with (logdir/f"long-context-server-{context}.log").open("wb") as log:
-        p=subprocess.Popen(["powershell","-NoProfile","-ExecutionPolicy","Bypass","-File",str(script),"-Port",str(port),"-Context",str(context),"-NoVision"],cwd=root,stdout=log,stderr=subprocess.STDOUT)
+    with (logdir/f"long-context-server-{variant}-{context}.log").open("wb") as log:
+        # Launch the exact executable as the owned child; no PowerShell child-tree race.
+        p=subprocess.Popen([str(apps/"ninfer-serve.exe"),str(artifact),"--model-id",model,"--host","127.0.0.1","--port",str(port),"--max-context",str(context),"--kv-dtype","rk8v4","--expert-residency","device","--max-concurrency","1","--prefill-chunk","2048","--spec","dflash2","--draft-tokens","7","--draft-min-p","0.5","--ngram-draft-tokens","0","--default-thinking-budget","16384"],cwd=root,env=env,stdout=log,stderr=subprocess.STDOUT)
         try:
             for i in range(90):
                 if p.poll() is not None:raise RuntimeError("Server exited "+str(p.returncode))
@@ -55,4 +70,8 @@ for context,target in [(131072,125000),(262144,250000)]:
         except BaseException as e:
             record.update(status="failed",error=repr(e));save();print(json.dumps(record),flush=True)
         finally:
-            if p.poll() is None:subprocess.run(["taskkill","/PID",str(p.pid),"/T","/F"],capture_output=True,timeout=20)
+            if p.poll() is None:
+                p.terminate()
+                try:p.wait(timeout=20)
+                except subprocess.TimeoutExpired:p.kill();p.wait(timeout=20)
+            if record["status"]!="completed":raise RuntimeError(record.get("error","test failed"))

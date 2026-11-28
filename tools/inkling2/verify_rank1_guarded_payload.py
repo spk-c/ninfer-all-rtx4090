@@ -1,8 +1,12 @@
 """Confirm that guarded v3 metadata is the only semantic change."""
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import struct,json,hashlib
-root=Path(__file__).resolve().parent
-models=root.parent/"models"
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
+models=Path(_os.environ.get("NINFER_RANK1_MODELS", root / "models")).resolve()
 old=models/"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-EXPERIMENTAL.ninfer"
 new=models/"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-v1-EXPERIMENTAL.ninfer"
 def read_dir(f):
