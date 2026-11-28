@@ -30,6 +30,18 @@ If you use NInfer-all RTX 4090 or want to follow its development, consider starr
 
 Model support is inherited from upstream; not every model or context fits in 24 GB VRAM or has been independently validated by this project. Use a compatible converted `.ninfer` artifact, not an arbitrary GGUF file.
 
+## Inkling 2 Mini AtomicChat Modern AD-IQ3_S — premerged model
+
+[Model card and download](https://huggingface.co/SPK1337/Inkling-2-Mini-Uncensored-AD-IQ3S-Modern-NInfer-v3) · 13.90 GiB native NInfer v3 artifact, premerged AtomicChat AD-IQ3_S weights (not GSQ-RCO), vision, DFlash2 and DSpark. No separate Rank-1 adapter is needed. Tested with v0.1.8 on RTX 4090, RK8V4.
+
+| Local agent-style coding, 196,608 configured context | Solved in 900 s | Decode |
+| --- | ---: | ---: |
+| DFlash2 K7 fixed | 115/115 | 267.70 tok/s |
+| DSpark K3 fixed | 105/105 | 235.03 tok/s |
+| No drafter | 69/69 | 133.50 tok/s |
+
+Separate 163,047-token prompt screening reached 162.05 tok/s DFlash2 decode. Repeated synthetic coding fixtures, not a standardized coding score or a matched comparison to Rank-1. The original Rank-1 artifact remains available.
+
 ## Inkling 2 Mini GSQ-RCO IQ3_S — experimental Rank-1 model
 
 The experimental fixed AtomicChat Rank-1 implementation preserves the original ISTA-DASLab GSQ-RCO IQ3_S weights and adds native adapter support for Inkling 2 on SM89.
