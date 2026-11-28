@@ -72,6 +72,8 @@ struct ServeOptions {
     std::uint32_t prefill_chunk        = 0; // 0: the Engine's automatic chunk
     std::uint32_t decode_rounds_per_prefill = 0;
     std::uint32_t prefill_stall_budget_ms   = 0;
+    // `--prefill-stall-budget-ms round`; unset follows the request count (EngineOptions).
+    std::optional<bool> prefill_stall_round_budget;
     bool fast_prefill_kernel           = false;
     std::filesystem::path context_cost_presets;
     std::string device_profile = "auto";
@@ -150,6 +152,11 @@ struct ServeOptions {
     // zero keeps it loaded. Both modes.
     std::uint32_t sleep_idle_seconds  = 0;
     std::uint32_t unload_idle_seconds = 0;
+    // Router: seconds a request waits for room before the least recently used busy model stops
+    // taking requests and makes way once its own are done (zero: never), and the seconds a model
+    // stays loaded before it may be made to.
+    std::uint32_t models_switch_seconds = 30;
+    std::uint32_t models_hold_seconds   = 60;
     // The option layers after the artifact path (configuration files, then the command line),
     // router options removed: what router mode starts each model with.
     std::vector<product::ArgumentLayer> model_layers;

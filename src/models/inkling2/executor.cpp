@@ -17,6 +17,7 @@
 #include "models/inkling2/kernels.h"
 #include "models/inkling2/kv_planes.h"
 #include "models/inkling2/vision.h"
+#include "ninfer/ops/batch_rows.h"
 #include "ninfer/ops/linear.h"
 #include "ninfer/ops/linear_policy.h"
 #include "ninfer/ops/moe_expert_prefetch.h"
@@ -268,6 +269,8 @@ struct Executor::Impl {
     std::uint64_t history_bytes = 0;
     std::unique_ptr<CpuExperts> cpu_experts;
     std::unique_ptr<ExpertDelivery> delivery;
+    // This rank's experts over every delivered layer.
+    std::uint64_t delivered_experts = 0;
     // A one-row decode call's read-ahead of each visit's likely experts into L2
     // (ops/moe_expert_prefetch.h): while visit v's experts run, visit v + 1's router guesses from
     // v's MoE input on guess_stream; visit v + 1 reads the guessed experts there once its
@@ -821,8 +824,8 @@ struct Executor::Impl {
         o.kept_states     = options.checkpoints ? 1 : 0;
         o.max_context     = options.max_context;
         o.draft_tokens    = options.draft_tokens;
-        o.draft_rows      = std::min<std::uint32_t>(options.sequences, 8);
-        o.commit_rows     = std::min<std::uint32_t>(options.sequences, 8);
+        o.draft_rows      = std::min(options.sequences, kSpineRows);
+        o.commit_rows     = std::min(options.sequences, kSpineRows);
         o.feature_columns = std::max<std::uint32_t>(std::min(options.prefill_chunk, window),
                                                     std::uint32_t(decode_rows()));
         const auto columns = static_cast<std::int32_t>(o.draft_tokens * o.draft_rows);
@@ -1479,6 +1482,7 @@ struct Executor::Impl {
             transport.cpu.balance       = !options.expert_dma_share;
             transport.cpu.threads       = options.expert_cpu_threads;
         }
+        for (const auto& source : sources) { delivered_experts += source.experts.size(); }
         delivery = std::make_unique<ExpertDelivery>(device.rank(0), model.expert_files(),
                                                     std::move(sources), transport);
         for (auto& p : layers) {
@@ -1662,10 +1666,16 @@ struct Executor::Impl {
 
     static constexpr int kHeadRows = 64; // LM-head columns per FP32 plane pass
 
+    // Rows of a decode or verification call: a decode step of every sequence (up to
+    // ops::kMaximumDecodeRows), a verification of up to kMaxVectorColumns.
     [[nodiscard]] int decode_rows() const {
-        return std::min<int>(gguf::kMaxVectorColumns,
-                             std::max<int>(int(options.sequences), int(options.draft_tokens) + 1));
+        return std::max<int>(std::min<int>(int(options.sequences), ops::kMaximumDecodeRows),
+                             std::min<int>(gguf::kMaxVectorColumns, int(options.draft_tokens) + 1));
     }
+
+    // Proposals of a block drafter for up to eight sequences at once; a decode step of more rows
+    // commits its rows to their lanes eight at a time.
+    static constexpr std::uint32_t kSpineRows = 8;
 
     // Bytes of one q8_1 vector activation of rows of width k, 256-aligned.
     static std::size_t q8_bytes(int k, int t) {
@@ -1776,7 +1786,8 @@ struct Executor::Impl {
     // ---- Expert parallelism ----------------------------------------------------------------------
 
     [[nodiscard]] int max_moe_tokens() const {
-        return std::max<int>(int(options.prefill_chunk), gguf::kMaxVectorColumns);
+        return std::max({int(options.prefill_chunk), int(options.sequences),
+                         gguf::kMaxVectorColumns});
     }
 
     // A MoE call's packed input: the activation the experts read (a call of up to 8 tokens with a
@@ -1801,8 +1812,10 @@ struct Executor::Impl {
 
     [[nodiscard]] std::size_t expert_part_bytes(int t) const {
         const std::size_t pairs = std::size_t(t) * config.top_k_experts;
-        const std::size_t vector_pairs =
-            std::size_t(gguf::kMaxVectorColumns) * config.top_k_experts;
+        // A vector call: up to 8 tokens, or a decode call of up to CpuExperts::kMaxTokens.
+        const std::size_t vector_tokens =
+            std::min<std::size_t>(std::size_t(t), std::size_t(CpuExperts::kMaxTokens));
+        const std::size_t vector_pairs = vector_tokens * config.top_k_experts;
         const std::size_t h = hidden, w = config.moe_intermediate_size;
         std::size_t bytes =
             round_up(pairs * 4, kAlign) +
@@ -1903,8 +1916,8 @@ struct Executor::Impl {
 
     // One rank's part of a MoE call of layer `p`: the call's pairs routed to the experts the rank
     // holds (`range`), through its `tables`, weighted into the 2^-32 fixed-point sum `fixed`
-    // ([T][H]). Up to 8 tokens read the call's q8_1 activation `act` when it has one, other calls
-    // its BF16 rows `x`.
+    // ([T][H]). A vector call (vector_call(): up to 8 tokens, or a wide decode call) reads its
+    // q8_1 activation `act`, other calls their BF16 rows `x`.
     void expert_part(const LayerPlan& p, const void* const* tables,
                      std::pair<std::uint32_t, std::uint32_t> range, const void* act,
                      const __nv_bfloat16* x, const std::int32_t* ids, const float* weights,
@@ -1934,7 +1947,7 @@ struct Executor::Impl {
             gguf::moe_weighted_rows(rows, mine, weights, t, k, hidden, fixed, on);
             return;
         }
-        if (act != nullptr && t <= gguf::kMaxVectorColumns) {
+        if (act != nullptr) {
             const int chunk = t <= 1 ? 1 : t <= 2 ? 2 : t <= 4 ? 4 : 8;
             void* act2      = space.alloc_bytes(gguf::vector_activation_bytes(width, pairs)).data;
             CUDA_CHECK(cudaMemsetAsync(fixed, 0, std::size_t(t) * hidden * 8, on));
@@ -2840,6 +2853,37 @@ struct Executor::Impl {
         CUDA_CHECK(cudaStreamWaitEvent(stream, guess_done, 0));
     }
 
+    // Whether block p's decode calls can miss experts: host or disk experts while the device cache
+    // holds fewer slots than this rank's experts of every delivered layer. A cache that holds them
+    // all serves calls as resident experts do. Its slots change only between calls, so every rank
+    // and step of one call reads the same answer.
+    [[nodiscard]] bool experts_can_miss(const LayerPlan& p) const {
+        return p.delivery_layer >= 0 && delivery &&
+               std::uint64_t(delivery->memory().cache_slots) < delivered_experts;
+    }
+
+    // Whether call c runs layer p's routed experts on the vector kernels into the exact fixed-point
+    // sum, the cached experts while the missing ones arrive and the CPU's share beside them: a call
+    // with q8_1 rows (up to 8 tokens) always, a wider decode call of GGUF experts that can miss
+    // (experts_can_miss) when the CPU computes the layer's share (its misses then go to the CPU and
+    // the bus, not as the whole layer), or else where the vector kernels are no slower than both
+    // products on the matrix kernel (gguf::moe_vector_call_pays). Resident or wholly cached experts
+    // take the matrix kernel past 8 tokens: on an A40 the vector kernels' rounds of 16 to 64
+    // requests were up to a fifth slower there end to end, against the route table's op
+    // measurements.
+    [[nodiscard]] bool vector_call(const LayerPlan& p, const Call& c) const {
+        if (c.q8) { return true; }
+        if (c.chunk || bf16_rows || p.bf16 || p.mxfp8 || c.t <= gguf::kMaxVectorColumns ||
+            c.t > CpuExperts::kMaxTokens || !experts_can_miss(p)) {
+            return false;
+        }
+        if (cpu_experts && cpu_experts->supports(std::size_t(p.delivery_layer))) { return true; }
+        const std::int64_t pairs   = std::int64_t(c.t) * config.top_k_experts;
+        const std::int64_t experts = config.num_experts;
+        return gguf::moe_vector_call_pays(p.gate_up_type, p.down_type, hidden,
+                                          int(config.moe_intermediate_size), pairs, experts);
+    }
+
     // The routed experts of layer `p` for the call's MoE input; their product lands where the
     // residual update `ra` reads it.
     void experts(const LayerPlan& p, Call& c, kernels::ResidualArgs& ra) {
@@ -2884,7 +2928,7 @@ struct Executor::Impl {
                                               routing.tile_capacity};
         }
         // The vector route's fixed-point sums start from zero in the route launch.
-        const bool vector = c.q8;
+        const bool vector = vector_call(p, c);
         unsigned long long* fixed = nullptr;
         if (vector && !model.expert_parallel()) {
             fixed = static_cast<unsigned long long*>(
@@ -2893,7 +2937,13 @@ struct Executor::Impl {
             route.zero_count = std::int64_t(t) * hidden;
         }
         kernels::route(route, stream);
-        const void* act = vector ? c.ffn_q.base : nullptr;
+        const void* act = c.q8 ? c.ffn_q.base : nullptr;
+        if (vector && !c.q8) {
+            // A wide vector call quantizes its BF16 rows, which every rank then reads.
+            void* own = workspace->alloc_bytes(gguf::vector_activation_bytes(hidden, t)).data;
+            gguf::quantize_vector_activation(c.ffn_bf16, hidden, t, nullptr, own, stream);
+            act = own;
+        }
         if (model.expert_parallel()) {
             experts_parallel(p, c.ffn_bf16, act, ids, weights, pair_scale, t, ra);
             return;
@@ -3228,7 +3278,9 @@ struct Executor::Impl {
         Call c;
         c.t              = b;
         c.row_group      = row_group;
-        c.q8             = !bf16_rows;
+        // Up to kMaxVectorColumns rows take the vector kernels' q8_1 rows, a decode step of more
+        // (up to ops::kMaximumDecodeRows) a prompt chunk's BF16 rows and matrix kernels.
+        c.q8             = !bf16_rows && b <= gguf::kMaxVectorColumns;
         c.keep           = true;
         c.rows.positions = static_cast<const std::int32_t*>(d_positions.p);
         c.rows.sequences = static_cast<const std::int32_t*>(d_sequences.p);
@@ -3242,8 +3294,14 @@ struct Executor::Impl {
             head_logits(c.ffn_bf16, b, 0);
         }
         if (spine && keep) {
-            spine->commit_rows(Tensor(d_sequences.p, DType::I32, {b}),
-                               Tensor(d_positions.p, DType::I32, {b}), 0, stream);
+            const int step = int(std::min(options.sequences, kSpineRows));
+            for (int at = 0; at < b; at += step) {
+                const int n = std::min(step, b - at);
+                spine->commit_rows(
+                    Tensor(static_cast<std::int32_t*>(d_sequences.p) + at, DType::I32, {n}),
+                    Tensor(static_cast<std::int32_t*>(d_positions.p) + at, DType::I32, {n}),
+                    std::uint32_t(at), stream);
+            }
         }
     }
 
@@ -3275,7 +3333,7 @@ struct Executor::Impl {
     void decode(std::span<const std::uint32_t> sequences, std::span<const std::int32_t> tokens) {
         const int b = int(sequences.size());
         if (b <= 0 || std::uint32_t(b) > options.sequences || tokens.size() != sequences.size() ||
-            b > gguf::kMaxVectorColumns) {
+            b > ops::kMaximumDecodeRows) {
             throw std::invalid_argument("inkling2 decode: invalid batch");
         }
         std::vector<std::int32_t> pos(b), seq(b);
@@ -3292,7 +3350,12 @@ struct Executor::Impl {
         }
         for (int i = 0; i < b; ++i) { back(sequences[i], positions[sequences[i]] + 1); }
         stage(tokens, pos, seq);
-        run_graph(std::uint32_t(b), [&] { decode_body(b, true); });
+        // Steps of more rows than the vector kernels take launch without a graph.
+        if (b <= gguf::kMaxVectorColumns) {
+            run_graph(std::uint32_t(b), [&] { decode_body(b, true); });
+        } else {
+            decode_body(b, true);
+        }
         for (int i = 0; i < b; ++i) { positions[sequences[i]] += 1; }
     }
 

@@ -795,24 +795,46 @@ The same server runs as for Bonsai 2, total generated tok/s:
 
 Server with `--max-concurrency 64 --kv-dtype rk8v4` and the hybrid cache's automatic KV capacity,
 `tools/bench/serve_load.py --profile chat`: N short-chat requests of 256 tokens arrive together,
-EOS ignored. tok/s while all N decode at once (`steady_tps`); without drafts, as `--spec` runs at
-most eight requests. Rounds of more than eight requests run without a CUDA graph.
+EOS ignored. tok/s while all N decode at once (`steady_tps`); without drafts unless the Drafter
+column names one. Rounds of more than eight requests run without a CUDA graph. The RTX 3090
+pair has no peer access ([tensor parallelism](maintainer/pipeline-stages.md#tensor-parallelism)).
 
-| Card | Model | `--max-context` | 8 | 16 | 32 | 48 | 64 |
-|---|---|---:|---:|---:|---:|---:|---:|
-| RTX 5090 | Qwen3.8-27B | 2,048 | 607.3 | 980.3 | 1,233.5 | 1,276.0 | 1,401.4 |
-| RTX 5090 | Ternary Bonsai 2 27B | 4,096 | 1,080.3 | 1,646.2 | 1,780.6 | 1,839.9 | 1,982.9 |
-| RTX 3090 | Ternary Bonsai 2 27B | 2,048 | 549.0 | 744.8 | 862.7 | 838.6 | 903.0 |
+| Card | Model | Drafter | `--max-context` | 8 | 16 | 32 | 48 | 64 |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| RTX 5090 | Qwen3.8-27B | none | 2,048 | 607.3 | 980.3 | 1,233.5 | 1,276.0 | 1,401.4 |
+| RTX 5090 | Qwen3.8-27B | MTP 3 | 2,048 | 898.5 | 986.7 | 1,229.1 | 1,264.5 | 1,388.6 |
+| RTX 5090 | Ternary Bonsai 2 27B | none | 4,096 | 1,080.3 | 1,646.2 | 1,780.6 | 1,839.9 | 1,982.9 |
+| RTX 3090 | Ternary Bonsai 2 27B | none | 2,048 | 549.9 | 753.2 | 862.2 | 891.8 | 903.5 |
+| 2x RTX 3090, `--tensor-parallel` | Ternary Bonsai 2 27B | none | 2,048 | 597.3 | 795.4 | 915.1 | 954.4 | 1,055.8 |
 
-Qwen3.8-27B's Q4 gate and up projection runs its small-T kernel up to 64 columns: 186 µs against
-319 µs for the 64-by-128 tile at 64 columns on the RTX 5090, 432 µs against 782 µs on the
-RTX 3090. The RTX 5090's profile routes 33 to 64 ternary columns to 64-column schedules. On the
-RTX 3090 those schedules lose to two 32-column launches, so Bonsai 2 there still decodes 40 and 48
-requests slower than 32 (777.9 tok/s at 40). At 64 requests a Qwen3.8-27B round on the RTX 5090
-takes 45.7 ms: recurrent state 11.5 ms, gate and up 11.3 ms, down 11.1 ms. `--max-concurrency auto --max-context 4096` admits 29 Qwen3.8-27B requests on the
-RTX 3090 (552.1 tok/s with 29 streams) and 60 on the RTX 5090 (1,111.1 tok/s with 60), 63 Bonsai 2
-requests on the RTX 3090 (891.4 tok/s): each request holds 146.8 MiB of recurrent state and
-102.0 MiB of KV.
+With MTP 3 the same server decodes 207.7 tok/s for one request and 697.7 for four (92.0 and 335.6
+without drafts, 207.6 and 712.8 with MTP 3 at `--max-concurrency 8`). Past eight requests a round
+runs without drafts plus the MTP layer over each request's token: 46.1 ms at 64 requests against
+45.6 ms without drafts, 1.1% fewer tok/s at 64 and 0.8% at 48. That start, with the token table on
+the device, held 54,272 tokens of KV against 173,760 without drafts: the table's 1.3 GiB, MTP's
+0.8 GiB of weights and the CUDA graphs and workspace of its rounds of up to eight requests. With MTP
+the server now keeps the table in host memory past eight requests (`--embedding-residency auto`):
+on another RTX 5090 (575 W) such a start held 106,368 tokens against 57,728 with the table on the
+device, and decoded 210.8, 883.9 and 1,369.7 tok/s for 1, 8 and 64 requests against 200.1, 877.9
+and 1,374.2 (November 28, one run each).
+
+Qwen3.8-27B's Q4 gate and up projection runs its small-T kernel up to 64 columns: 186 µs against 319
+µs for the 64-by-128 tile at 64 columns on the RTX 5090, 432 µs against 782 µs on the RTX 3090. On
+the RTX 3090 single launches of 64 columns lose to two launches of 32 columns and the rest; its
+profile routes 33 to 56 columns to schedules of 40, 48 and 56 columns, which read the weights once
+for a round of up to that many requests and split K as the 32-column schedule does. Bonsai 2 then
+decodes 878.4 tok/s at 40 requests, 891.8 at 48 and 923.8 at 56 against 780.4, 840.1 and 849.3 on
+two launches (November 28, one run each; 64 requests keep the two launches, 903.5). The other cards'
+profiles choose among these schedules, the 64-column ones and the two launches by calibration, at
+each card's default power limit. On an RTX 5090 (575 W) whose profile had routed 33 to 64 columns to
+64-column schedules, Bonsai 2 at `--max-context 4096` decoded 1,774.4, 1,800.1, 1,857.0 and 1,935.0
+tok/s at 40, 48, 56 and 64 requests with the calibrated routes against 1,707.6, 1,789.2, 1,858.9 and
+1,933.8 with the 64-column ones (November 28, one run each; two more runs with the calibrated routes
+stayed within 0.4%). At 64 requests a Qwen3.8-27B round on the RTX 5090 takes 45.7 ms: recurrent
+state 11.5 ms, gate and up 11.3 ms, down 11.1 ms. `--max-concurrency auto --max-context 4096` admits
+29 Qwen3.8-27B requests on the RTX 3090 (552.1 tok/s with 29 streams) and 60 on the RTX 5090
+(1,111.1 tok/s with 60), 63 Bonsai 2 requests on the RTX 3090 (891.4 tok/s): each request holds
+146.8 MiB of recurrent state and 102.0 MiB of KV.
 
 ### RTX PRO 6000 against RTX 5090, October 2026
 
@@ -937,6 +959,31 @@ CPU share changes no output: with and without it, all 45 answers were equal with
 probabilities. Every answer differs from `c04ea310`'s, whose GPU computed SiLU with CUDA's
 `expf` (an approximate hardware exponential); the current kernels compute it from correctly rounded
 operations, as the CPU does. Startup took 1.2-1.7 s longer and device memory was unchanged (22,860 MiB).
+
+### Up to 64 requests with host experts
+
+`ninfer-serve --max-concurrency 64 --max-context 2048 --kv-dtype rk8v4 --expert-residency host
+--expert-cache-mib 3072` with the official `groupwise-int` artifact, `serve_load.py --profile
+chat`: N short-chat requests of 256 tokens arrive together, EOS ignored; tok/s while all N decode
+at once (`steady_tps`), November 28, one run each. In `5d2358f4` a decode call that routed half a
+layer's experts or more (from about 32 requests) left the CPU no share of its misses, copied every
+one into the layer's bank and then brought in the next layer's whole bank; the current build gives
+such a call the CPU's share and does not bring in the next layer, and runs calls of 47 to 64
+tokens on the Small-T arithmetic.
+
+| Card | Build | 8 | 16 | 32 | 48 | 64 |
+|---|---|---:|---:|---:|---:|---:|
+| RTX 3090 (390 W, PCIe 4.0 x16, Ryzen 9 3900X) | `5d2358f4` | 124.95 | 149.84 | 121.50 | 92.86 | 101.15 |
+| | current | 127.38 | 149.06 | 161.58 | 192.75 | 206.57 |
+| A40 (300 W, PCIe 4.0 x16, 61 of 2x EPYC 7662's threads) | `5d2358f4` | 168.47 | 203.66 | 143.06 | 85.89 | 97.28 |
+| | current | 200.54 | 247.77 | 266.37 | 289.61 | 320.12 |
+
+A round of 64 requests takes 310 ms on the RTX 3090 (633 ms before) and 200 ms on the A40
+(658 ms). A second `5d2358f4` run at 8 requests on the A40 gave 185.76. On the RTX 3090 the
+slowest 1% of token gaps grew from 456 to 551 ms at 32 requests and from 748 to 844 ms at 64; on
+the A40 they went from 485 to 492 ms and from 842 to 700 ms. The median time to the first token at
+64 requests grew from 3.9 to 5.0 s on the RTX 3090 and from 5.4 to 6.7 s on the A40; at 8 to 48
+requests it moved both ways.
 
 ## Qwen3.8-Flash-Next
 
@@ -1077,6 +1124,19 @@ code, prose, Chinese) twice, 256 greedy tokens each; decode tok/s of the first /
 | MTP 4 | 111.1 / 105.9 | 101.9 / 96.2 | 74.6 / 78.5 |
 | disk experts, first run | 68.1 | 71.4 | |
 
+### Up to 64 requests with host experts
+
+`ninfer-serve --max-concurrency 64 --kv-dtype rk8v4 --expert-residency host --no-prefix-reuse --ngram-table <table>`, `serve_load.py --profile chat`: N
+short-chat requests of 256 tokens arrive together, EOS ignored; tok/s while all N decode at once
+(`steady_tps`).
+A round of more than eight requests decodes without drafts; eight or fewer verify MTP drafts.
+
+| Card | `--max-context` | 8 | 16 | 32 | 48 | 64 |
+|---|---:|---:|---:|---:|---:|---:|
+| A40, UD-IQ2_XS, IQ4_NL table | 2,048 | 153.2 | 167.8 | 197.1 | 215.6 | 230.5 |
+
+At `--max-concurrency 8` eight requests decode 139.4 tok/s.
+
 ### Quality
 
 The first 72 KB of the WikiText sample in `perplexity-1m`, 2,560-token windows advancing by 1,024,
@@ -1178,6 +1238,55 @@ On the Tesla V100 (window 28,672 tokens), short chat decodes 164.3 tok/s without
 226.3 with MTP 2 (0.70, 2.40); after 1,024 and 8,192 tokens 155.6 and 149.5, with MTP 2 187.7 and
 167.0. Prompt time is 0.36 s at 1,024 tokens and 2.9 s at 8,192.
 
+### Up to 64 requests at once
+
+`ninfer-serve --max-concurrency 64 --kv-dtype rk8v4 --no-prefix-reuse`, `serve_load.py --profile chat`: N
+short-chat requests of 256 tokens arrive together, EOS ignored; tok/s while all N decode at once
+(`steady_tps`).
+
+| Card | `--max-context` | 8 | 16 | 32 | 48 | 64 |
+|---|---:|---:|---:|---:|---:|---:|
+| RTX 3090, QAT Q4_0 | 1,024 | 499.7 | 705.1 | 1,079.4 | 1,374.8 | 1,656.0 |
+| RTX 5090, QAT Q4_0 | 1,024 | 1,193.0 | 1,790.4 | 2,804.7 | 3,551.4 | 4,273.8 |
+
+### Gemma 4, Flint and Inkling 2 with host experts at up to 64 requests
+
+`ninfer-serve --max-concurrency 64 --kv-dtype rk8v4 --expert-residency host --expert-cache-mib
+4096`, `--max-context` 1,024 for Gemma 4 26B and 2,048 for Flint and Inkling 2,
+`serve_load.py --profile chat`: N short-chat requests of 256 tokens arrive together, EOS ignored;
+tok/s while all N decode at once (`steady_tps`), November 28, one run each. Before, a wide call
+(half a layer's experts or more) left the CPU no share of its misses on either kernel; `5d2358f4`
+picked the kernel by the route table, and lab builds of that arithmetic forced each kernel on the
+A40. Current is the default: the vector kernels with the CPU share
+([GGUF products](gguf.md#products)).
+
+| Model | Card | Build | 32 | 48 | 64 |
+|---|---|---|---:|---:|---:|
+| Gemma 4 26B-A4B, QAT Q4_0 | A40 | before, vector kernels | | 127.49 | 167.81 |
+| | | before, matrix kernel | | 135.64 | 181.54 |
+| | | current | 360.12 | 452.78 | 528.85 |
+| Flint, UD-Q4_K_XL | A40 | before, vector kernels | | 53.62 | 79.40 |
+| | | before, matrix kernel | | 55.47 | 81.45 |
+| | | current | 149.76 | 179.33 | 238.57 |
+| Inkling 2 Mini, UD-IQ4_XS | A40 | before, vector kernels | 41.30 | 56.10 | 78.74 |
+| | | before, matrix kernel | 42.12 | 56.20 | 79.76 |
+| | | current | 150.61 | 176.55 | 211.46 |
+| Gemma 4 26B-A4B, QAT Q4_0 | RTX 3090 | `5d2358f4` | 92.61 | 138.73 | 183.87 |
+| | | current | 204.45 | 261.75 | 321.92 |
+
+The A40 and the RTX 3090 are the hosts of the Qwen3.6-35B-A3B table above. The matrix kernel's
+first run of Inkling 2 at 64 requests failed one request, whose prompt had waited 120 s for its
+turn; with the watchdog measuring only decoding requests, a second run served all 64 (79.76, the
+median first token after 45.3 s). The current rows were
+measured with the vector kernels forced, which the default now does: it gave 316.35 for Gemma 4
+26B at 64 on the RTX 3090. The route table alone picks the matrix kernel for Inkling 2 at 48 and 64
+requests and for Gemma 4 26B at 64; with the CPU share on vector calls but those calls on the matrix
+kernel, Inkling 2 decoded 61.85 and 79.11 on the A40 and Gemma 4 26B 185.01 on the RTX 3090, and
+with a 7,168 MiB cache Gemma 4 26B decoded 387.14 at 64 requests against 571.85 on the vector
+kernels. Flint on the RTX 3090 (`--max-context 1024`: 64 sequences of 2,048 tokens do not fit
+beside the cache) decoded 120.17 / 125.54 / 153.92 at 32 / 48 / 64 requests with the route table's
+kernel and 125.27 / 129.15 / 167.15 on the vector kernels, 167.54 with the default.
+
 ## Flint
 
 Recursive's Flint from Unsloth's
@@ -1203,6 +1312,16 @@ llama.cpp keeps the experts of its first four blocks on the CPU (`-ncmoe 4`, the
 [Flint's measurements](flint.md#measurements) name the hosts and add disk experts and context
 lookup; [GGUF models across cards](performance/gguf-cards-2026-11.md) has eight cards from one
 release build.
+
+### Up to 64 requests at once
+
+`ninfer-serve --max-concurrency 64 --kv-dtype rk8v4 --no-prefix-reuse`, `serve_load.py --profile chat`: N
+short-chat requests of 256 tokens arrive together, EOS ignored; tok/s while all N decode at once
+(`steady_tps`).
+
+| Card | `--max-context` | 8 | 16 | 32 | 48 | 64 |
+|---|---:|---:|---:|---:|---:|---:|
+| RTX 5090, UD-Q4_K_XL | 2,048 | 1,202.0 | 1,527.9 | 2,198.5 | 2,685.2 | 3,194.2 |
 
 ## DeepSeek-V4.1-Flash
 
@@ -1280,6 +1399,20 @@ DeepSeek-V4.1-Flash has no pipeline stages; several GPUs divide only its routed 
 [DeepSeek-V4.1-Flash's measurements](deepseek-v41.md#measurements) add the hosts, the device
 cache each card holds, context lookup, startup and what limits each engine.
 
+### Up to 64 requests with host experts
+
+`ninfer-serve --max-concurrency 64 --kv-dtype bf16 --expert-residency host --no-prefix-reuse --ngram-table <Engram table>`, `serve_load.py --profile chat`: N
+short-chat requests of 256 tokens arrive together, EOS ignored; tok/s while all N decode at once
+(`steady_tps`).
+
+| Card | `--max-context` | 8 | 16 | 32 | 48 | 64 |
+|---|---:|---:|---:|---:|---:|---:|
+| A40, IQ1_M | 2,048 | 74.6 | 97.6 | 122.1 | 130.9 | 131.6 |
+
+Rounds of more than eight requests run the routed experts on the vector kernels with the CPU's
+share of their misses ([GGUF products](gguf.md#products)): a round of 16 takes 164 ms, one of 64
+486 ms.
+
 ## Inkling 2 Mini
 
 Thinking Machines' looped Inkling 2 Mini from Unsloth's [UD-IQ4_XS
@@ -1335,6 +1468,16 @@ cache holds every expert and decodes at 100.3 tok/s, 117.8 with DSpark. [Inkling
 measurements](inkling2.md#measurements) add the prompt of 2,048 tokens, decode after 10,000, the
 drafter on each card, context lookup, concurrency, expert residency and expert parallelism over two
 cards.
+
+### Up to 64 requests at once
+
+`ninfer-serve --max-concurrency 64 --kv-dtype rk8v4 --no-prefix-reuse`, `serve_load.py --profile chat`: N
+short-chat requests of 256 tokens arrive together, EOS ignored; tok/s while all N decode at once
+(`steady_tps`).
+
+| Card | `--max-context` | 8 | 16 | 32 | 48 | 64 |
+|---|---:|---:|---:|---:|---:|---:|
+| RTX 5090, UD-IQ4_XS | 2,048 | 696.8 | 873.4 | 1,364.6 | 1,772.3 | 2,199.8 |
 
 ## Measurement pages
 

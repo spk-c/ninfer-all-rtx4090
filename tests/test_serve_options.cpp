@@ -343,8 +343,9 @@ int main() {
     }
     failures += check(serve_usage_text("ninfer-serve").find("--loop-kv") != std::string::npos,
                       "serve help omits --loop-kv");
-    // --max-concurrency: one request by default, up to 64, or `auto` for as many as fit; --spec
-    // keeps eight, and the queue holds at least as many requests as run.
+    // --max-concurrency: one request by default, up to 64, or `auto` for as many as fit; MTP takes
+    // every count, a block drafter keeps eight, and the queue holds at least as many requests as
+    // run.
     {
         const auto single = parse({"ninfer-serve", "model.ninfer"});
         failures += check(single.max_concurrency == 1 && !single.max_concurrency_auto &&
@@ -365,18 +366,26 @@ int main() {
                           "--max-concurrency auto did not reach the Engine as a bound of 64");
         const auto drafted = parse({"ninfer-serve", "model.ninfer", "--spec", "mtp",
                                     "--draft-tokens", "3", "--max-concurrency", "auto"});
-        failures += check(drafted.max_concurrency_auto && drafted.max_concurrency == 8,
-                          "--spec did not bound --max-concurrency auto to eight requests");
+        failures += check(drafted.max_concurrency_auto && drafted.max_concurrency == 64,
+                          "--spec mtp bounded --max-concurrency auto below 64");
         failures += check(parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens",
-                                 "3", "--max-concurrency", "8"})
+                                 "3", "--max-concurrency", "64"})
+                                  .max_concurrency == 64,
+                          "--spec mtp refused 64 requests");
+        const auto blocked = parse({"ninfer-serve", "model.ninfer", "--spec", "dflash2",
+                                    "--draft-tokens", "4", "--max-concurrency", "auto"});
+        failures += check(blocked.max_concurrency_auto && blocked.max_concurrency == 8,
+                          "--spec dflash2 did not bound --max-concurrency auto to eight requests");
+        failures += check(parse({"ninfer-serve", "model.ninfer", "--spec", "dflash2",
+                                 "--draft-tokens", "4", "--max-concurrency", "8"})
                                   .max_concurrency == 8,
-                          "--spec refused eight requests");
+                          "--spec dflash2 refused eight requests");
         bool refused = false;
         try {
-            (void)parse({"ninfer-serve", "model.ninfer", "--spec", "mtp", "--draft-tokens", "3",
+            (void)parse({"ninfer-serve", "model.ninfer", "--spec", "dflash2", "--draft-tokens", "4",
                          "--max-concurrency", "9"});
         } catch (const std::invalid_argument&) { refused = true; }
-        failures += check(refused, "--spec accepted nine requests");
+        failures += check(refused, "--spec dflash2 accepted nine requests");
         for (const auto* value : {"0", "65", "Auto", "auto64", ""}) {
             bool rejected = false;
             try { (void)parse({"ninfer-serve", "model.ninfer", "--max-concurrency", value}); }
@@ -1210,6 +1219,28 @@ int main() {
                           catalog.kv_capacity.mode == ninfer::KvCapacityMode::Explicit &&
                           catalog.kv_capacity.explicit_tokens == catalog.max_context,
                       "the checkpoint catalog must keep the explicit max-context KV capacity");
+    // Past eight requests one window holds too few pages for each request to have one.
+    for (const char* requests : {"8", "9", "64"}) {
+        const ServeOptions wide = parse({"ninfer-serve", "model.ninfer", "--devices", "0,1",
+                                         "--max-concurrency", requests});
+        const bool automatic   = std::string_view(requests) != "8";
+        const std::string message =
+            std::string("the checkpoint catalog at ") + requests +
+            (automatic ? " requests must size its KV pool to free memory"
+                       : " requests must keep the explicit max-context KV capacity");
+        const ninfer::KvCapacityPolicy& kv = wide.kv_capacity;
+        const bool held = automatic ? kv.mode == ninfer::KvCapacityMode::Automatic
+                                    : kv.mode == ninfer::KvCapacityMode::Explicit &&
+                                          kv.explicit_tokens == wide.max_context;
+        failures += check(wide.context_cache.mode == ninfer::ContextCacheMode::Legacy && held,
+                          message.c_str());
+    }
+    const ServeOptions wide_explicit =
+        parse({"ninfer-serve", "model.ninfer", "--no-prefix-reuse", "--max-concurrency", "64",
+               "--kv-capacity", "131072"});
+    failures += check(wide_explicit.kv_capacity.mode == ninfer::KvCapacityMode::Explicit &&
+                          wide_explicit.kv_capacity.explicit_tokens == 131072,
+                      "a given --kv-capacity must stand past eight requests");
     // Without a named mode, what only the checkpoint catalog serves selects it: one of its
     // options, pipeline stages, disabled prefix reuse or a graft.
     for (const std::vector<std::string>& catalog_selector :
