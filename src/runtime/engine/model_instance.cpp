@@ -304,7 +304,8 @@ EngineOptions artifact_scoped_disk_tier(const EngineOptions& options,
 }
 
 // Past this many requests a request's Device KV lease is by default a bounded window of its output
-// (ContextCacheOptions::kv_lease_growth).
+// (ContextCacheOptions::kv_lease_growth), and a prefill step beside generating requests is cut to
+// about one decode round (EngineOptions::prefill_stall_round_budget).
 constexpr std::uint32_t kLeaseGrowthDefaultConcurrency = 8;
 
 // The options of `options` at `concurrency` requests: the counts its normalization derived from
@@ -316,6 +317,10 @@ void adopt_concurrency(EngineOptions& options, std::uint32_t concurrency) {
     ContextCacheOptions& cache = options.context_cache;
     if (cache.enabled && !cache.kv_lease_growth) {
         cache.kv_lease_growth = concurrency > kLeaseGrowthDefaultConcurrency;
+    }
+    if (!options.prefill_stall_round_budget) {
+        options.prefill_stall_round_budget =
+            options.prefill_stall_budget_ms == 0 && concurrency > kLeaseGrowthDefaultConcurrency;
     }
     if (!cache.enabled || cache.mode == ContextCacheMode::Hybrid) {
         cache.max_private_continuations = concurrency;
@@ -354,8 +359,10 @@ EngineOptions normalize_engine_options(EngineOptions options) {
         throw std::invalid_argument("Engine max_concurrency must be in [1," +
                                     std::to_string(kMaximumConcurrency) + "]");
     }
-    // An automatic count with a drafter looks no further than a speculative round's rows.
-    if (options.max_concurrency_auto && options.speculative.backend != SpeculativeBackend::None) {
+    // An automatic count with a block drafter looks no further than a speculative round's rows;
+    // MTP runs ordinary rounds past them.
+    if (options.max_concurrency_auto && options.speculative.backend != SpeculativeBackend::None &&
+        options.speculative.backend != SpeculativeBackend::Mtp) {
         options.max_concurrency = std::min(options.max_concurrency, kMaximumSpeculativeRows);
     }
     ContextCacheOptions& cache = options.context_cache;
@@ -380,6 +387,10 @@ EngineOptions normalize_engine_options(EngineOptions options) {
     if (cache.enabled && !options.max_concurrency_auto) {
         cache.kv_lease_growth =
             cache.kv_lease_growth.value_or(concurrency > kLeaseGrowthDefaultConcurrency);
+    }
+    if (!options.max_concurrency_auto) {
+        options.prefill_stall_round_budget = options.prefill_stall_round_budget.value_or(
+            options.prefill_stall_budget_ms == 0 && concurrency > kLeaseGrowthDefaultConcurrency);
     }
     // Injected grafts stay resident for the life of the Engine, each in a StateImage and a
     // shared-prefix slot of its own, so the pools grow by that many beyond what requests use.
@@ -810,7 +821,9 @@ ConstructedModel construct_model(const EngineOptions& requested, DeviceContext& 
     // the device cache of host or disk experts, which takes what automatic KV leaves
     // (expert_admission.h). Any other automatic pool stops at --max-context per request. A draft
     // step gathers its token's row over the bus on its round's critical path (MTP with 3 drafts
-    // decoded 0.15% to 0.39% slower), so drafting keeps the table on the device.
+    // decoded 0.15% to 0.39% slower), so drafting keeps the table on the device unless more than
+    // kMaximumSpeculativeRows requests may run: rounds past that run without drafts, and their KV
+    // takes the table's memory.
     if (options.embedding_residency == EmbeddingResidency::Auto) {
         const bool automatic_kv = options.kv_capacity.mode == KvCapacityMode::Automatic;
         const bool kv_fills_memory =
@@ -819,8 +832,9 @@ ConstructedModel construct_model(const EngineOptions& requested, DeviceContext& 
               options.context_cache.mode == ContextCacheMode::Hybrid) ||
              (options.expert_residency != ExpertResidency::Device &&
               options.expert_cache_bytes.value_or(1) != 0));
-        const bool drafts = options.speculative.backend != SpeculativeBackend::None ||
-                            options.speculative.lookup_ngram != 0;
+        const bool drafts = (options.speculative.backend != SpeculativeBackend::None ||
+                             options.speculative.lookup_ngram != 0) &&
+                            options.max_concurrency <= kMaximumSpeculativeRows;
         options.embedding_residency =
             kv_fills_memory && !drafts &&
                     models::qwen3_5::host_embedding_suits(reader, models::load_options(options))

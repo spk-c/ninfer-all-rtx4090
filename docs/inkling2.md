@@ -9,7 +9,7 @@ UD-Q3_K_XL and UD-Q8_K_XL), IsValorum's
 [APEX-I MiniPlus](https://huggingface.co/IsValorum/Inkling-2-Mini-APEX-I-MiniPlus-V2.1-GGUF),
 ISTA-DASLab's [GSQ-RCO](https://huggingface.co/ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF) IQ2_S and
 IQ3_S or another quantization of the release, with the release's vision tower (BF16 or Q8_0) and DSpark
-drafter. It is the engine's first looped
+drafter, and fine-tunes of the release such as [Tess 4.5](#tess-45). It is the engine's first looped
 transformer and its own model family: its own executor (`src/models/inkling2`) and Engine core
 (`src/runtime/engine/inkling2_core`), sharing the Qwen3.5 frontend in an Inkling dialect for
 tokenization, the chat template, output parsing and the serving protocols.
@@ -41,7 +41,10 @@ tokenization, the chat template, output parsing and the serving protocols.
   MiniPlus stores its sink and dynamic-tap projections in Q8_0, which the converter decodes to FP32
   exactly; it decodes such a vector from any other ggml block format as well (some GGUFs store
   Q4_K).
-  Vector kernels multiply up to eight tokens, integer matrix kernels the prompt chunks, the expert
+  Vector kernels multiply up to eight tokens (and the routed experts of decode and verification
+  calls of 9 to 64 of host or disk experts the device cache does not hold entirely, while the CPU
+  computes a share of the misses, the default, otherwise where they are no slower), integer
+  matrix kernels the prompt chunks and other wider calls, the expert
   products the routed experts only; a layer's query, gate, relative, key and value products of one
   format share vector launches ([GGUF products](gguf.md#products)). The NVFP4 experts' matrix
   kernel stages its tiles through `cp.async` where the card's
@@ -114,7 +117,7 @@ tokenization, the chat template, output parsing and the serving protocols.
   kernel and the far field one block a multiprocessor, and at 2.30k instead of 2.20k on another RTX
   3090 with two groups to a far-field block; after 114,754 tokens decode runs at 86.1 tok/s instead
   of 68.6 with the SIMT decode kernel ([measurements](#long-contexts)).
-- **Requests.** One to eight concurrent sequences (`--max-concurrency`), prompt chunks of 2048
+- **Requests.** One to 64 concurrent sequences (`--max-concurrency`), prompt chunks of 2048
   tokens, prefix reuse across turns and requests with host-memory images
   ([below](#prefix-reuse)), branched reads for [typed decisions](serving.md#typed-decisions) and
   reranking (the prompt opens the answer's text block, so the token read is the answer's: the
@@ -909,6 +912,42 @@ experts (100% hits) and the BF16 cache 2,341 (99.2%), and the 25-token prompt pr
   (-0.11%). Host, disk and DSpark runs gave the device run's 384 greedy tokens byte for byte; the
   image prompt gives the mailbox's 24 and the sun on the right.
 
+### Tess 4.5
+
+Migel Tissera's [Tess-4.5-26B-A3B](https://huggingface.co/migtissera/Tess-4.5-26B-A3B) is an
+agentic-coding fine-tune of Inkling 2 Mini. Its
+[NVFP4 GGUF](https://huggingface.co/migtissera/Tess-4.5-26B-A3B-GGUF) converts like the other
+quantizations ([converting](#converting)). The
+[published artifact](https://huggingface.co/WaveCut/Tess-4.5-26B-A3B-NVFP4-NInfer-v3) (17.7 GiB)
+keeps that GGUF byte for byte, with incoai's DFlash2 drafter of the base model, ggml-org's Q8_0
+vision tower, as in the Inkling 2 Mini artifacts (Tess's BF16 tower equals the base's, and the
+Q8_0 matrices are its Q8_0 form), and the DSpark drafter re-quantized to IQ4_NL from the
+repository's BF16 file (373 MB, 749 in BF16). On a rented RTX 3090 (350 W, PCIe 4.0 x16), November
+27, 2026, one run each:
+
+| Prompt, greedy, up to 384 tokens | `--spec none` | DSpark (a round) | DFlash2, `--draft-min-p 0.5` | Host experts, DSpark |
+|---|---:|---:|---:|---:|
+| agentic task with tools (a tool call, 46 tokens) | 115.4 tok/s | 203.2 (3.54) | 190.7 | 191.8 |
+| Python task | 116.1 | 142.8 (2.21) | 137.5 | 135.8 |
+| explanation | 116.4 | 139.8 (2.15) | 135.0 | 132.7 |
+| question in Russian | 116.2 | 113.1 (1.67) | 112.1 | 107.1 |
+
+- **Text.** Every drafted and host-memory run wrote its `--spec none` twin's text. In Russian both
+  drafters decode about 3% slower than `--spec none`. The speeds were measured on a file with a
+  4-bit tower, whose objects outside the tower equal the published file's byte for byte; from the
+  published file release `2026-11-27.5` wrote the same text with `--spec none`, DSpark and DFlash2.
+- **Drafter quantization.** At 7 drafts a round over the four prompts the IQ4_NL drafter had 666 of
+  3,637 drafts accepted, the BF16 drafter 667 of 3,628, Q8_0 666 of 3,635 and Q4_K 662 of 3,663.
+- **Vision tower.** Against the BF16 tower's output rows on nine images the Q8_0 tower has a mean
+  cosine of 0.99965, a first percentile of 0.9970 and a relative RMS error of 2.3%; on the five
+  rendered images its greedy answers state the same facts as the BF16 tower's.
+- **Memory.** 16.4 GiB of weights on the GPU, 16.8 GiB with DSpark; one sequence of 8,192 tokens
+  plans 18.0 and 18.4 GiB of the GPU. With `--vision --max-context 65536` the server leaves
+  2.64 GiB of the card free.
+- **Not measured.** No perplexity and no task benchmark. The GGUF was compared with the checkpoint
+  on two experts of layers 0 and 20 only: layer 0's NVFP4 values are equal, layer 20's Q8_0 differs
+  from the checkpoint's MXFP8 by 0.54-0.55% relative RMS.
+
 ### Across cards
 
 The release packages of master on cards rented from RunPod and Vast.ai, November 21, 2026:
@@ -1111,8 +1150,10 @@ threads compute, through the transport Gemma 4 and Flint use
 ([Gemma 4's expert residency](gemma4.md#expert-residency) describes the layer banks, the cache, its
 rounds and the growing KV): a whole-layer bank for a prompt chunk's missing experts, a cache of the
 experts decode routes most (`--expert-cache-mib`), and a CPU share of a decode call's misses
-(`--expert-dma-share`, `--expert-cpu-threads`) computed from the stored blocks into the same 2^-32
-fixed-point sums as the GPU's, so outputs do not depend on the split. A model whose calls run on
+(`--expert-dma-share`, `--expert-cpu-threads`; at 9 to 64 tokens when the call's experts take the
+vector kernels, [GGUF products](gguf.md#products)) computed from the stored blocks into the same
+2^-32 fixed-point sums
+as the GPU's, so outputs do not depend on the split. A model whose calls run on
 BF16 rows (UD-Q8_K_XL, [above](#what-runs)) has no CPU share: the GPU copies every miss. At startup the cache takes
 the most routed experts of the build's routing profile for this geometry, recorded over four chat
 requests unlike the measured ones (`--expert-profile PATH` reads another); from then on it follows
