@@ -1,11 +1,15 @@
 """Verify the stored quantized text blocks and the adapter factors."""
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import hashlib,json,numpy as np
 from tools.artifact.reader import Artifact
 from tools.convert.sources.gguf import GGUFFile
 from tools.reference.inkling2_rank1_adapter import Rank1Adapter
-root=Path(__file__).resolve().parent
-path=root.parent/"models"/"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-EXPERIMENTAL.ninfer"
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
+path=Path(_os.environ.get("NINFER_RANK1_MODELS", root / "models")).resolve()/"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-EXPERIMENTAL.ninfer"
 report=json.loads(Path(str(path)+".conversion.json").read_text(encoding="utf-8"))
 base=root/"inkling2-inputs"/"text"/"Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
 adapter=Rank1Adapter(root/"atomicchat-adapter"/"Inkling-2-Mini-Uncensored-LoRA.gguf")

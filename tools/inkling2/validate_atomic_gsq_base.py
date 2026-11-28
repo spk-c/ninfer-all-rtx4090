@@ -1,9 +1,13 @@
 """Resume the original GSQ-RCO source download and test the actual base rows."""
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import json, subprocess, sys
 from huggingface_hub import hf_hub_download
 from tools.reference.inkling2_rank1_adapter import sha256
-root = Path(__file__).resolve().parent
+root = _repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
 status = root / "atomicchat-adapter" / "base-validation.json"
 repo = "ISTA-DASLab/Inkling-2-Mini-GSQ-RCO-GGUF"
 revision = "f0da1097633dd7c2f5733e4077cff861be122245"
@@ -20,7 +24,7 @@ try:
         raise ValueError(f"Unexpected base digest: {digest}")
     state.update(status="validating",sha256=digest,bytes=p.stat().st_size)
     save()
-    subprocess.run([sys.executable,str(root/"test_atomic_rank1_reference.py"),"--base",str(p)],cwd=root,check=True)
+    subprocess.run([sys.executable,str(root/"tests/inkling2/test_atomic_rank1_reference.py"),"--base",str(p)],cwd=root,check=True)
     state["status"] = "row_checks_passed_not_runtime_validated"
     save()
 except BaseException as e:

@@ -44,6 +44,8 @@ Separate 163,047-token prompt screening reached 162.05 tok/s DFlash2 decode. Rep
 
 ## Inkling 2 Mini GSQ-RCO IQ3_S — experimental Rank-1 model
 
+[Rank-1 experiment tools and reproduction layout](docs/inkling2-rank1-tools.md).
+
 The experimental fixed AtomicChat Rank-1 implementation preserves the original ISTA-DASLab GSQ-RCO IQ3_S weights and adds native adapter support for Inkling 2 on SM89.
 
 | RTX 4090, RK8V4, DFlash2 K7 | Original | Rank-1 |

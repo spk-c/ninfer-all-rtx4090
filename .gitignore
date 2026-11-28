@@ -94,3 +94,9 @@ third_party/media-sources/
 # Per-machine startup scripts and local assistant scratch state.
 /0start*.ps1
 /.qwen/
+
+# Local Inkling Rank-1 experiment inputs and outputs
+/atomicchat-adapter/
+/inkling2-inputs/
+/build-rank1-sm89/
+/rank1_adapter_smoke.exe

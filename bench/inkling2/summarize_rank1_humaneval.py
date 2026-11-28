@@ -1,6 +1,10 @@
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import json, statistics, ast, re
-root=Path(__file__).resolve().parent
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
 folder=root/"atomicchat-adapter"/"humaneval"
 out={}
 for name in ("original","rank1"):

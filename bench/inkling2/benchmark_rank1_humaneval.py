@@ -2,10 +2,14 @@
 Official dataset pinned to a Git commit. Evaluation must use an isolated sandbox.
 """
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import subprocess,os,json,time,urllib.request,urllib.error,gzip,hashlib,argparse
-root=Path(__file__).resolve().parent
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
 apps=root/"build-rank1-sm89"/"apps"
-models=root.parent/"models"
+models=Path(_os.environ.get("NINFER_RANK1_MODELS", root / "models")).resolve()
 out=root/"atomicchat-adapter"/"humaneval"
 out.mkdir(exist_ok=True)
 revision="b9453e8f1865df0a0057a1383767caa400acfbcf"
@@ -32,7 +36,7 @@ def save():manifest_path.write_text(json.dumps(manifest,indent=2),encoding="utf-
 if args.prepare:
     print(json.dumps(manifest),flush=True);save();raise SystemExit(0)
 env=dict(os.environ)
-env["PATH"]=r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4\bin;C:\coding\ninfer-codex-deps\vcpkg\x64-windows\bin;"+env["PATH"]
+env["PATH"]=_os.pathsep.join(filter(None, [_os.environ.get("NINFER_RANK1_EXTRA_PATH"), env["PATH"]]))
 port=8082
 url=f"http://127.0.0.1:{port}"
 def call(path,data=None,timeout=60):

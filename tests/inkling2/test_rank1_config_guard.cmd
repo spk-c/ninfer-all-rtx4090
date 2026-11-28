@@ -1,8 +1,9 @@
 @echo off
 setlocal
-cd /d "C:\ninfer-all\inkling2-converter-466f027e"
-call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat"
+cd /d "%~dp0..\.." || exit /b 1
+if defined NINFER_RANK1_VCVARS call "%NINFER_RANK1_VCVARS%"
 if errorlevel 1 exit /b 1
+if defined NINFER_RANK1_EXTRA_PATH set "PATH=%NINFER_RANK1_EXTRA_PATH%;%PATH%"
 set "G=atomicchat-adapter\guard-test"
 set "FLAGS=/nologo /std:c++20 /EHsc /MD /O2 /Gy /Zc:__cplusplus /Zc:preprocessor /utf-8 /DNOMINMAX /Iinclude /Isrc /Ithird_party"
 set "LIBS=build-rank1-sm89\src\artifact\ninfer_artifact.lib build-rank1-sm89\src\models\ninfer_model_loading.lib build-rank1-sm89\src\core\ninfer_core.lib"

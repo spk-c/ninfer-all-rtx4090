@@ -1,10 +1,14 @@
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import subprocess,os,json,re
-root=Path(__file__).resolve().parent
+root=_repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
 apps=root/"build-rank1-sm89"/"apps"
-models=root.parent/"models"
+models=Path(_os.environ.get("NINFER_RANK1_MODELS", root / "models")).resolve()
 env=dict(os.environ)
-env["PATH"]=r"C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v13.4\bin;C:\coding\ninfer-codex-deps\vcpkg\x64-windows\bin;"+env["PATH"]
+env["PATH"]=_os.pathsep.join(filter(None, [_os.environ.get("NINFER_RANK1_EXTRA_PATH"), env["PATH"]]))
 cases={
 "unique":"Implement Python function stable_unique(xs) returning the first occurrence of each hashable item in input order. Return only Python code, no prose.",
 "brackets":"Implement Python function balanced(s) returning True only if a string contains a balanced arrangement of brackets (), [], {}. Ignore all other characters. Return only Python code, no prose.",

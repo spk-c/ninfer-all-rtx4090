@@ -1,11 +1,15 @@
 """Build the experimental artifact. Requires the matching patched NInfer runtime."""
 from pathlib import Path
+import os as _os, sys as _sys
+_repo = Path(__file__).resolve().parents[2]
+_sys.path.insert(0, str(_repo))
 import json, subprocess, sys
 from huggingface_hub import hf_hub_download
 from tools.reference.inkling2_rank1_adapter import sha256
-root = Path(__file__).resolve().parent
+root = _repo
+(root / "atomicchat-adapter").mkdir(exist_ok=True)
 inputs = root / "inkling2-inputs"
-out = root.parent/"models"/"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-v1-EXPERIMENTAL.ninfer"
+out = Path(_os.environ.get("NINFER_RANK1_MODELS", root / "models")).resolve()/"Inkling-2-Mini-GSQ-RCO-IQ3S-Rank1-v1-EXPERIMENTAL.ninfer"
 adapter = root/"atomicchat-adapter"/"Inkling-2-Mini-Uncensored-LoRA.gguf"
 base = inputs/"text"/"Inkling-2-Mini-GSQ-RCO-IQ3_S.gguf"
 state_path = root/"atomicchat-adapter"/"artifact-guarded-build.json"
@@ -26,6 +30,7 @@ try:
         for name in files:
             print("DOWNLOADING",role,name,flush=True)
             hf_hub_download(repo,name,revision=revision,local_dir=inputs/role)
+    out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists(): raise FileExistsError(out)
     temp=out.with_suffix(".partial.ninfer")
     if temp.exists(): raise FileExistsError(temp)
