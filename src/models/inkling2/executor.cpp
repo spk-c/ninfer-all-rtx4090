@@ -3393,8 +3393,9 @@ struct Executor::Impl {
         if (p.rank1_expert_a) {
             // The Rank-1 dot consumes the represented BF16 activation before GGUF quantization.
             situ(gu, pairs, pair_scale, middle, stream);
-            gguf::quantize_moe_matrix_activation(p.down_type, middle, width, routing, pairs, 1,
-                                                 act2, stream);
+            gguf::quantize_moe_matrix_activation(
+                gguf::moe_matrix_activation(p.down_type, width, options.nvfp4_a4), middle,
+                routing, pairs, 1, act2, stream);
         } else {
             situ_matrix(gu, pairs, pair_scale, p.down_type, routing, act2, stream);
         }
