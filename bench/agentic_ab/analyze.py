@@ -78,7 +78,7 @@ def load_arm(run_dir, arm):
         if "event" in c:
             events.append(c)
             continue
-        s = done.get(c["seed"])
+        s = done.get(c["seed"]) if c.get("status") == "ok" else None
         r = dict(c)
         r["server"] = s
         if s:

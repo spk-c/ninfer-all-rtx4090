@@ -784,7 +784,9 @@ def run_seed(seed, plan, run_dir, arms, model, flags, control_host, config, ctx)
     with open(os.path.join(run_dir, "config.json"), "w", encoding="utf-8") as f:
         json.dump(config, f, indent=1)
     log("=== seed %d: all arms finished in %.1f min" % (seed, config["total_seconds"] / 60))
-    if "control" in arms and len(arms) > 1:
+    if failures:
+        log("no comparison: one or more replay streams failed validation")
+    elif "control" in arms and len(arms) > 1:
         import analyze
         analyze.main([run_dir])
     else:
@@ -885,7 +887,7 @@ def main():
                              config, ctx)
         run_dirs.append(run_dir)
     log("all seeds finished in %.1f min" % ((time.time() - t0) / 60))
-    if len(seeds) > 1 and "control" in arms and len(arms) > 1:
+    if not failures and len(seeds) > 1 and "control" in arms and len(arms) > 1:
         import analyze
         analyze.aggregate(out_dir, run_dirs)
     if failures:

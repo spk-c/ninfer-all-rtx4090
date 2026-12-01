@@ -5,6 +5,7 @@ import sys
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bench" / "agentic_ab"))
+import analyze
 import runner
 
 
@@ -103,3 +104,23 @@ def test_scheduled_disconnect_accepts_missing_terminal(monkeypatch, tmp_path):
     result = post(monkeypatch, tmp_path, [event(delta={"content": "Partial"})], abort_after=1)
     assert result.status == "aborted"
     assert result.finish is None
+
+
+
+def test_server_done_does_not_override_invalid_client_stream(tmp_path):
+    arm = tmp_path / "control"
+    arm.mkdir()
+    client = [
+        {"seed": 1, "status": "error", "cls": "resume"},
+        {"seed": 2, "status": "ok", "cls": "resume"},
+    ]
+    server = [
+        {"event": "request_done", "timestamp_unix_ms": 10,
+         "request": {"sampling": {"seed": seed}}, "result": {"completion_tokens": 64}}
+        for seed in (1, 2)
+    ]
+    for name, rows in (("client.jsonl", client), ("request_log.jsonl", server)):
+        (arm / name).write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    broken, complete = analyze.load_arm(tmp_path, "control")["requests"]
+    assert broken["server"] is None
+    assert complete["completion"] == 64
