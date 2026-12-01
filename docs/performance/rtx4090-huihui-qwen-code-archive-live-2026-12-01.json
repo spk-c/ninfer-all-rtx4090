@@ -1,0 +1,2197 @@
+{
+  "date": "2026-12-01",
+  "scope": "One matched real CLI feasibility pair; changed reasoning trajectories, no throughput qualification",
+  "runtime": "released v0.1.8",
+  "qwen_code": "0.25.3",
+  "arms": [
+    {
+      "name": "archive",
+      "metadata": {
+        "archive": 512,
+        "rep": 0,
+        "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+        "exe_sha256": "cef25e16242dab1bf26484f458badf6ef6e826b173043e90f19247c5f5eac27d",
+        "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+        "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+        "args": [
+          "--model-id",
+          "qwen3.8-27b",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18589",
+          "--device",
+          "0",
+          "--max-context",
+          "196608",
+          "--kv-capacity",
+          "auto",
+          "--kv-headroom-mib",
+          "1024",
+          "--kv-dtype",
+          "rk8v4",
+          "--gdn-state-fp16",
+          "--max-concurrency",
+          "1",
+          "--kv-lease-growth",
+          "--spec",
+          "dflash2",
+          "--draft-tokens",
+          "7",
+          "--ngram-draft-tokens",
+          "24",
+          "--ngram-min-match",
+          "12",
+          "--prefill-chunk",
+          "4096",
+          "--use-alt-prefix-caching",
+          "--host-cache-mib",
+          "24576",
+          "--device-profile",
+          "auto",
+          "--structured-output",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--default-reasoning-effort",
+          "xhigh",
+          "--default-thinking-budget",
+          "16384",
+          "--recover-invariant-failures",
+          "--log-stats-interval-ms",
+          "5000",
+          "--request-log-jsonl",
+          "<isolated benchmark journal>",
+          "--request-log-max-mib",
+          "200",
+          "--request-log-keep",
+          "3",
+          "--ngram-archive-mib",
+          "512",
+          "--ngram-session-mib",
+          "128"
+        ],
+        "client_settings": {
+          "$version": 4,
+          "security": {
+            "auth": {
+              "selectedType": "openai"
+            },
+            "folderTrust": {
+              "enabled": false
+            }
+          },
+          "model": {
+            "name": "qwen3.8-27b",
+            "reasoningEffort": "xhigh",
+            "maxSessionTurns": 8,
+            "maxToolCalls": 4
+          },
+          "modelProviders": {
+            "openai": [
+              {
+                "id": "qwen3.8-27b",
+                "name": "Local Huihui benchmark",
+                "envKey": "ROADMAP_LOCAL_API_KEY",
+                "baseUrl": "http://127.0.0.1:18589/v1",
+                "generationConfig": {
+                  "contextWindowSize": 196608,
+                  "timeout": 90000,
+                  "streamIdleTimeoutMs": 90000,
+                  "maxRetries": 0,
+                  "schemaCompliance": "openapi_30",
+                  "samplingParams": {
+                    "temperature": 0
+                  },
+                  "customHeaders": {
+                    "X-NInfer-Draft-Session": "${session_id}"
+                  }
+                }
+              }
+            ]
+          },
+          "outboundCorrelation": {
+            "allowDynamicHeaderValues": true
+          },
+          "general": {
+            "enableAutoUpdate": false,
+            "batchAutoCollect": false
+          },
+          "telemetry": {
+            "enabled": false
+          },
+          "memory": {
+            "enableManagedAutoMemory": false,
+            "enableManagedAutoDream": false,
+            "enableAutoSkill": false
+          },
+          "context": {
+            "autoCompactThreshold": 0.1
+          },
+          "tools": {
+            "core": [
+              "read_file"
+            ],
+            "truncateToolOutputThreshold": -1,
+            "truncateToolOutputLines": -1,
+            "lspEnabled": false
+          },
+          "mcpServers": {}
+        }
+      },
+      "progress": [
+        {
+          "tag": "read",
+          "rc": 0,
+          "wall_s": 25.921463900012895,
+          "completed_total": 3,
+          "max_prompt": 32028,
+          "archive_accepted": 28,
+          "bound": 3
+        },
+        {
+          "tag": "generate",
+          "rc": 0,
+          "wall_s": 17.690862099989317,
+          "completed_total": 5,
+          "max_prompt": 32338,
+          "archive_accepted": 249,
+          "bound": 5
+        },
+        {
+          "tag": "repeat",
+          "rc": 0,
+          "wall_s": 4.068274399993243,
+          "completed_total": 6,
+          "max_prompt": 32338,
+          "archive_accepted": 249,
+          "bound": 6
+        }
+      ],
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "content_sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5",
+          "duration_ms": 24778,
+          "duration_api_ms": 24737
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "content_sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60",
+          "duration_ms": 16512,
+          "duration_api_ms": 16503
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "content_sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60",
+          "duration_ms": 3027,
+          "duration_api_ms": 3018
+        }
+      ],
+      "tool_names": [
+        "read_file"
+      ],
+      "compression_events": 2,
+      "requests": [
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": false,
+            "media_item_count": 0,
+            "message_count": 2,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 1,
+            "requested_output_tokens": 64000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 6763359973727349282,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 98,
+            "computed_prefill_tokens": 8171,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 41,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 0,
+            "prefix_reuse_path": "root",
+            "prompt_tokens": 8171,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 1,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": true,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 1,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              19,
+              14,
+              11,
+              9,
+              7,
+              5,
+              4,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "accepted_tokens": 79,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 150,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 17,
+            "ngram_archive": {
+              "bound": true,
+              "enabled": true,
+              "generation": 1,
+              "published": true,
+              "sampling_seed": 4927952787593288790,
+              "session_bytes": 223528,
+              "sources": 4,
+              "total_bytes": 249152
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 24,
+            "ngram_rounds": 1,
+            "rounds": 19
+          },
+          "timings_seconds": {
+            "decode": 0.4035908,
+            "prefill": 2.2830624,
+            "prepare": 0.0055978,
+            "total": 2.6970381999999997,
+            "ttft": 2.2899354,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 0.40250210000000003,
+              "host_exposed_seconds": 0.0029128,
+              "rounds": 19
+            },
+            "device_wait_exposed_seconds": 1.7530529000000001,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0016602000000000001,
+              "engine_commit_output": 0.00019160000000000002,
+              "engine_maintenance": 1.58e-05,
+              "program_post": 0.0050199,
+              "program_submit": 0.9288564,
+              "total": 0.9357439
+            },
+            "queue_wait_seconds": 0.0025874,
+            "units": {
+              "control": 0,
+              "prefill": 2
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": true,
+            "media_item_count": 0,
+            "message_count": 5,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 2,
+            "requested_output_tokens": 20000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 2691491199611430984,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 1818,
+            "computed_prefill_tokens": 23760,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 433,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 8268,
+            "prefix_reuse_path": "private_endpoint",
+            "prompt_tokens": 32028,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              325,
+              251,
+              211,
+              173,
+              146,
+              120,
+              107,
+              11,
+              10,
+              10,
+              10,
+              10,
+              9,
+              8,
+              7,
+              6,
+              4,
+              4,
+              3,
+              2,
+              2,
+              2,
+              2,
+              1
+            ],
+            "accepted_tokens": 1434,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 3179,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 211,
+            "ngram_archive": {
+              "bound": true,
+              "enabled": true,
+              "generation": 2,
+              "published": true,
+              "sampling_seed": 8933046981502124299,
+              "session_bytes": 727384,
+              "sources": 10,
+              "total_bytes": 753008
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 708,
+            "ngram_rounds": 31,
+            "rounds": 384
+          },
+          "timings_seconds": {
+            "decode": 8.446830800000004,
+            "prefill": 6.422162999999999,
+            "prepare": 0.0058414,
+            "total": 14.8833114,
+            "ttft": 6.4295637,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 8.432057200000001,
+              "host_exposed_seconds": 0.019304400000000003,
+              "rounds": 384
+            },
+            "device_wait_exposed_seconds": 13.0488917,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0020627,
+              "engine_commit_output": 0.0018290000000000001,
+              "engine_maintenance": 0.00012880000000000001,
+              "program_post": 0.0041363,
+              "program_submit": 1.8136258,
+              "total": 1.8217826000000001
+            },
+            "queue_wait_seconds": 0.0062731,
+            "units": {
+              "control": 0,
+              "prefill": 6
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": true,
+            "media_item_count": 0,
+            "message_count": 6,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 3,
+            "requested_output_tokens": 64000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 5704349846178442522,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 105,
+            "computed_prefill_tokens": 24164,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 92,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 4808,
+            "prefix_reuse_path": "shared_stable_prefix",
+            "prompt_tokens": 28972,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              19,
+              14,
+              10,
+              8,
+              6,
+              5,
+              5,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "accepted_tokens": 84,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 198,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 28,
+            "ngram_archive": {
+              "bound": true,
+              "enabled": true,
+              "generation": 3,
+              "published": true,
+              "sampling_seed": 1828465458250463748,
+              "session_bytes": 755048,
+              "sources": 15,
+              "total_bytes": 780672
+            },
+            "ngram_archive_accepted_tokens": 28,
+            "ngram_archive_drafted_tokens": 72,
+            "ngram_archive_rounds": 3,
+            "ngram_drafted_tokens": 72,
+            "ngram_rounds": 3,
+            "rounds": 21
+          },
+          "timings_seconds": {
+            "decode": 0.4758287,
+            "prefill": 6.4775223,
+            "prepare": 0.0024316,
+            "total": 6.9597644,
+            "ttft": 6.4813128,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 0.4748621,
+              "host_exposed_seconds": 0.0021115,
+              "rounds": 21
+            },
+            "device_wait_exposed_seconds": 5.13975,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.001461,
+              "engine_commit_output": 0.000145,
+              "engine_maintenance": 1.7500000000000002e-05,
+              "program_post": 0.004540300000000001,
+              "program_submit": 1.8063786000000002,
+              "total": 1.8125424
+            },
+            "queue_wait_seconds": 0.0049741,
+            "units": {
+              "control": 0,
+              "prefill": 6
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": true,
+            "media_item_count": 0,
+            "message_count": 8,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 4,
+            "requested_output_tokens": 20000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 16614311391614012106,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 1697,
+            "computed_prefill_tokens": 27530,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 237,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 4808,
+            "prefix_reuse_path": "shared_stable_prefix",
+            "prompt_tokens": 32338,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              234,
+              198,
+              174,
+              147,
+              126,
+              104,
+              85,
+              28,
+              25,
+              23,
+              21,
+              21,
+              21,
+              20,
+              20,
+              20,
+              19,
+              19,
+              18,
+              17,
+              17,
+              17,
+              17,
+              17
+            ],
+            "accepted_tokens": 1408,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 2798,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 579,
+            "ngram_archive": {
+              "bound": true,
+              "enabled": true,
+              "generation": 4,
+              "published": true,
+              "sampling_seed": 4017617640455267328,
+              "session_bytes": 861224,
+              "sources": 19,
+              "total_bytes": 886848
+            },
+            "ngram_archive_accepted_tokens": 221,
+            "ngram_archive_drafted_tokens": 312,
+            "ngram_archive_rounds": 13,
+            "ngram_drafted_tokens": 1104,
+            "ngram_rounds": 46,
+            "rounds": 288
+          },
+          "timings_seconds": {
+            "decode": 6.568950100000001,
+            "prefill": 7.4142416,
+            "prepare": 0.0020368,
+            "total": 13.9929036,
+            "ttft": 7.418149,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 6.558057300000001,
+              "host_exposed_seconds": 0.014582200000000002,
+              "rounds": 288
+            },
+            "device_wait_exposed_seconds": 11.893471900000002,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.001853,
+              "engine_commit_output": 0.0014041000000000001,
+              "engine_maintenance": 8.6e-05,
+              "program_post": 0.003729,
+              "program_submit": 2.0845302,
+              "total": 2.0916023
+            },
+            "queue_wait_seconds": 0.0054056,
+            "units": {
+              "control": 0,
+              "prefill": 7
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": false,
+            "media_item_count": 0,
+            "message_count": 4,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 5,
+            "requested_output_tokens": 64000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 17990104040547705336,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 641,
+            "computed_prefill_tokens": 1976,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 304,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 4808,
+            "prefix_reuse_path": "shared_stable_prefix",
+            "prompt_tokens": 6784,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              85,
+              83,
+              81,
+              79,
+              77,
+              76,
+              72,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "accepted_tokens": 553,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 619,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 1,
+            "ngram_archive": {
+              "bound": true,
+              "enabled": true,
+              "generation": 5,
+              "published": true,
+              "sampling_seed": 13983035487563907875,
+              "session_bytes": 915480,
+              "sources": 23,
+              "total_bytes": 941104
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 10,
+            "ngram_rounds": 1,
+            "rounds": 88
+          },
+          "timings_seconds": {
+            "decode": 1.8257327999999993,
+            "prefill": 0.5443311999999999,
+            "prepare": 0.0019429,
+            "total": 2.3750564,
+            "ttft": 0.5469575999999999,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 1.8223016,
+              "host_exposed_seconds": 0.0044053,
+              "rounds": 88
+            },
+            "device_wait_exposed_seconds": 2.1884626000000003,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0012906,
+              "engine_commit_output": 0.00040580000000000005,
+              "engine_maintenance": 2.8000000000000003e-05,
+              "program_post": 0.001711,
+              "program_submit": 0.177211,
+              "total": 0.1806464
+            },
+            "queue_wait_seconds": 0.0038682000000000005,
+            "units": {
+              "control": 0,
+              "prefill": 1
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": false,
+            "media_item_count": 0,
+            "message_count": 6,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 6,
+            "requested_output_tokens": 64000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 10554849974329500879,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 664,
+            "computed_prefill_tokens": 5968,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 327,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 4808,
+            "prefix_reuse_path": "shared_stable_prefix",
+            "prompt_tokens": 10776,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              60,
+              57,
+              56,
+              55,
+              53,
+              53,
+              49,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              12
+            ],
+            "accepted_tokens": 603,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 647,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 311,
+            "ngram_archive": {
+              "bound": true,
+              "enabled": true,
+              "generation": 6,
+              "published": true,
+              "sampling_seed": 15195079393014161242,
+              "session_bytes": 1015912,
+              "sources": 27,
+              "total_bytes": 1041536
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 311,
+            "ngram_rounds": 13,
+            "rounds": 61
+          },
+          "timings_seconds": {
+            "decode": 1.3718862,
+            "prefill": 1.5419943,
+            "prepare": 0.0020277,
+            "total": 2.9202279,
+            "ttft": 1.5451443,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 1.3692032,
+              "host_exposed_seconds": 0.0044762000000000005,
+              "rounds": 61
+            },
+            "device_wait_exposed_seconds": 2.4693121000000002,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0013292,
+              "engine_commit_output": 0.0003683,
+              "engine_maintenance": 2.44e-05,
+              "program_post": 0.0008396,
+              "program_submit": 0.44100940000000005,
+              "total": 0.4435709
+            },
+            "queue_wait_seconds": 0.0052061,
+            "units": {
+              "control": 0,
+              "prefill": 2
+            }
+          }
+        }
+      ],
+      "summary": {
+        "wall_s": 47.680600399995456,
+        "request_total_s": 43.8283019,
+        "max_prompt": 32338,
+        "output_tokens": 5023,
+        "archive_accepted": 249,
+        "cache_hit_tokens": 27500,
+        "prompt_tokens": 119069
+      }
+    },
+    {
+      "name": "control",
+      "metadata": {
+        "archive": 0,
+        "rep": 0,
+        "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+        "exe_sha256": "cef25e16242dab1bf26484f458badf6ef6e826b173043e90f19247c5f5eac27d",
+        "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+        "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+        "args": [
+          "--model-id",
+          "qwen3.8-27b",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18589",
+          "--device",
+          "0",
+          "--max-context",
+          "196608",
+          "--kv-capacity",
+          "auto",
+          "--kv-headroom-mib",
+          "1024",
+          "--kv-dtype",
+          "rk8v4",
+          "--gdn-state-fp16",
+          "--max-concurrency",
+          "1",
+          "--kv-lease-growth",
+          "--spec",
+          "dflash2",
+          "--draft-tokens",
+          "7",
+          "--ngram-draft-tokens",
+          "24",
+          "--ngram-min-match",
+          "12",
+          "--prefill-chunk",
+          "4096",
+          "--use-alt-prefix-caching",
+          "--host-cache-mib",
+          "24576",
+          "--device-profile",
+          "auto",
+          "--structured-output",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--default-reasoning-effort",
+          "xhigh",
+          "--default-thinking-budget",
+          "16384",
+          "--recover-invariant-failures",
+          "--log-stats-interval-ms",
+          "5000",
+          "--request-log-jsonl",
+          "<isolated benchmark journal>",
+          "--request-log-max-mib",
+          "200",
+          "--request-log-keep",
+          "3"
+        ],
+        "client_settings": {
+          "$version": 4,
+          "security": {
+            "auth": {
+              "selectedType": "openai"
+            },
+            "folderTrust": {
+              "enabled": false
+            }
+          },
+          "model": {
+            "name": "qwen3.8-27b",
+            "reasoningEffort": "xhigh",
+            "maxSessionTurns": 8,
+            "maxToolCalls": 4
+          },
+          "modelProviders": {
+            "openai": [
+              {
+                "id": "qwen3.8-27b",
+                "name": "Local Huihui benchmark",
+                "envKey": "ROADMAP_LOCAL_API_KEY",
+                "baseUrl": "http://127.0.0.1:18589/v1",
+                "generationConfig": {
+                  "contextWindowSize": 196608,
+                  "timeout": 90000,
+                  "streamIdleTimeoutMs": 90000,
+                  "maxRetries": 0,
+                  "schemaCompliance": "openapi_30",
+                  "samplingParams": {
+                    "temperature": 0
+                  },
+                  "customHeaders": {
+                    "X-NInfer-Draft-Session": "${session_id}"
+                  }
+                }
+              }
+            ]
+          },
+          "outboundCorrelation": {
+            "allowDynamicHeaderValues": true
+          },
+          "general": {
+            "enableAutoUpdate": false,
+            "batchAutoCollect": false
+          },
+          "telemetry": {
+            "enabled": false
+          },
+          "memory": {
+            "enableManagedAutoMemory": false,
+            "enableManagedAutoDream": false,
+            "enableAutoSkill": false
+          },
+          "context": {
+            "autoCompactThreshold": 0.1
+          },
+          "tools": {
+            "core": [
+              "read_file"
+            ],
+            "truncateToolOutputThreshold": -1,
+            "truncateToolOutputLines": -1,
+            "lspEnabled": false
+          },
+          "mcpServers": {}
+        }
+      },
+      "progress": [
+        {
+          "tag": "read",
+          "rc": 0,
+          "wall_s": 25.36205460000201,
+          "completed_total": 3,
+          "max_prompt": 32027,
+          "archive_accepted": 0,
+          "bound": 0
+        },
+        {
+          "tag": "generate",
+          "rc": 0,
+          "wall_s": 16.44530299998587,
+          "completed_total": 5,
+          "max_prompt": 32271,
+          "archive_accepted": 0,
+          "bound": 0
+        },
+        {
+          "tag": "repeat",
+          "rc": 0,
+          "wall_s": 4.150616099999752,
+          "completed_total": 6,
+          "max_prompt": 32271,
+          "archive_accepted": 0,
+          "bound": 0
+        }
+      ],
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "content_sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5",
+          "duration_ms": 24151,
+          "duration_api_ms": 24115
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "content_sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60",
+          "duration_ms": 15274,
+          "duration_api_ms": 15265
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "content_sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60",
+          "duration_ms": 3041,
+          "duration_api_ms": 3029
+        }
+      ],
+      "tool_names": [
+        "read_file"
+      ],
+      "compression_events": 2,
+      "requests": [
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": false,
+            "media_item_count": 0,
+            "message_count": 2,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 1,
+            "requested_output_tokens": 64000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 3743785302366334917,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 101,
+            "computed_prefill_tokens": 8167,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 46,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 0,
+            "prefix_reuse_path": "root",
+            "prompt_tokens": 8167,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 1,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": true,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 1,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              19,
+              15,
+              12,
+              10,
+              8,
+              7,
+              6,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "accepted_tokens": 82,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 150,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 12,
+            "ngram_archive": {
+              "bound": false,
+              "enabled": false,
+              "generation": 0,
+              "published": false,
+              "sampling_seed": null,
+              "session_bytes": 0,
+              "sources": 0,
+              "total_bytes": 0
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 24,
+            "ngram_rounds": 1,
+            "rounds": 19
+          },
+          "timings_seconds": {
+            "decode": 0.4062724,
+            "prefill": 2.2781198,
+            "prepare": 0.0048027,
+            "total": 2.6937243,
+            "ttft": 2.2832491999999998,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 0.4051443,
+              "host_exposed_seconds": 0.0033190000000000003,
+              "rounds": 19
+            },
+            "device_wait_exposed_seconds": 1.7747028,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0018893000000000002,
+              "engine_commit_output": 0.0005332000000000001,
+              "engine_maintenance": 1.8200000000000002e-05,
+              "program_post": 0.005224,
+              "program_submit": 0.9052322,
+              "total": 0.9128969
+            },
+            "queue_wait_seconds": 0.001271,
+            "units": {
+              "control": 0,
+              "prefill": 2
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": true,
+            "media_item_count": 0,
+            "message_count": 5,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 2,
+            "requested_output_tokens": 20000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 15123500572156083718,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 1723,
+            "computed_prefill_tokens": 23760,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 420,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 8267,
+            "prefix_reuse_path": "private_endpoint",
+            "prompt_tokens": 32027,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              299,
+              241,
+              208,
+              171,
+              142,
+              122,
+              108,
+              10,
+              8,
+              8,
+              7,
+              6,
+              5,
+              4,
+              3,
+              3,
+              3,
+              3,
+              2,
+              2,
+              2,
+              2,
+              1,
+              1
+            ],
+            "accepted_tokens": 1361,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 2991,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 178,
+            "ngram_archive": {
+              "bound": false,
+              "enabled": false,
+              "generation": 0,
+              "published": false,
+              "sampling_seed": null,
+              "session_bytes": 0,
+              "sources": 0,
+              "total_bytes": 0
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 660,
+            "ngram_rounds": 29,
+            "rounds": 362
+          },
+          "timings_seconds": {
+            "decode": 7.984977200000012,
+            "prefill": 6.4953710000000004,
+            "prepare": 0.0058717,
+            "total": 14.4935574,
+            "ttft": 6.502209000000001,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 7.971652400000001,
+              "host_exposed_seconds": 0.0173605,
+              "rounds": 362
+            },
+            "device_wait_exposed_seconds": 12.646350700000001,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0020686000000000003,
+              "engine_commit_output": 0.0016530000000000002,
+              "engine_maintenance": 0.0001044,
+              "program_post": 0.0041641000000000004,
+              "program_submit": 1.8272331000000002,
+              "total": 1.8352232
+            },
+            "queue_wait_seconds": 0.00568,
+            "units": {
+              "control": 0,
+              "prefill": 6
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": true,
+            "media_item_count": 0,
+            "message_count": 6,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 3,
+            "requested_output_tokens": 64000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 5918469926355965312,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 50,
+            "computed_prefill_tokens": 24156,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 37,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 4808,
+            "prefix_reuse_path": "shared_stable_prefix",
+            "prompt_tokens": 28964,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              10,
+              7,
+              6,
+              5,
+              5,
+              5,
+              2,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "accepted_tokens": 40,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 70,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 0,
+            "ngram_archive": {
+              "bound": false,
+              "enabled": false,
+              "generation": 0,
+              "published": false,
+              "sampling_seed": null,
+              "session_bytes": 0,
+              "sources": 0,
+              "total_bytes": 0
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 0,
+            "ngram_rounds": 0,
+            "rounds": 10
+          },
+          "timings_seconds": {
+            "decode": 0.2163859,
+            "prefill": 6.5210575,
+            "prepare": 0.0022993,
+            "total": 6.7426332,
+            "ttft": 6.524532499999999,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 0.2159036,
+              "host_exposed_seconds": 0.0016355,
+              "rounds": 10
+            },
+            "device_wait_exposed_seconds": 4.9128106,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0005543000000000001,
+              "engine_commit_output": 7.620000000000001e-05,
+              "engine_maintenance": 8.7e-06,
+              "program_post": 0.0037984000000000004,
+              "program_submit": 1.8185308,
+              "total": 1.8229684
+            },
+            "queue_wait_seconds": 0.0045253,
+            "units": {
+              "control": 0,
+              "prefill": 6
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": true,
+            "media_item_count": 0,
+            "message_count": 8,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 4,
+            "requested_output_tokens": 20000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 15357139799913470314,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 1567,
+            "computed_prefill_tokens": 27463,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 262,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 4808,
+            "prefix_reuse_path": "shared_stable_prefix",
+            "prompt_tokens": 32271,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              195,
+              158,
+              136,
+              113,
+              98,
+              89,
+              76,
+              32,
+              31,
+              31,
+              30,
+              30,
+              30,
+              27,
+              27,
+              27,
+              27,
+              27,
+              27,
+              27,
+              25,
+              25,
+              25,
+              25
+            ],
+            "accepted_tokens": 1338,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 2350,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 729,
+            "ngram_archive": {
+              "bound": false,
+              "enabled": false,
+              "generation": 0,
+              "published": false,
+              "sampling_seed": null,
+              "session_bytes": 0,
+              "sources": 0,
+              "total_bytes": 0
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 1069,
+            "ngram_rounds": 45,
+            "rounds": 228
+          },
+          "timings_seconds": {
+            "decode": 5.295690200000003,
+            "prefill": 7.429513600000001,
+            "prepare": 0.0019999,
+            "total": 12.734256499999999,
+            "ttft": 7.433176100000001,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 5.2868751000000005,
+              "host_exposed_seconds": 0.0119897,
+              "rounds": 228
+            },
+            "device_wait_exposed_seconds": 10.574477100000001,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0020407000000000003,
+              "engine_commit_output": 0.0011815,
+              "engine_maintenance": 6.99e-05,
+              "program_post": 0.0036828000000000004,
+              "program_submit": 2.1455281,
+              "total": 2.152503
+            },
+            "queue_wait_seconds": 0.0049952,
+            "units": {
+              "control": 0,
+              "prefill": 7
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": false,
+            "media_item_count": 0,
+            "message_count": 4,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 5,
+            "requested_output_tokens": 64000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 1701258562178220864,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 645,
+            "computed_prefill_tokens": 1962,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 308,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 4808,
+            "prefix_reuse_path": "shared_stable_prefix",
+            "prompt_tokens": 6770,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              86,
+              82,
+              80,
+              79,
+              78,
+              76,
+              74,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "accepted_tokens": 555,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 633,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 1,
+            "ngram_archive": {
+              "bound": false,
+              "enabled": false,
+              "generation": 0,
+              "published": false,
+              "sampling_seed": null,
+              "session_bytes": 0,
+              "sources": 0,
+              "total_bytes": 0
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 10,
+            "ngram_rounds": 1,
+            "rounds": 90
+          },
+          "timings_seconds": {
+            "decode": 1.8709846,
+            "prefill": 0.5480280999999999,
+            "prepare": 0.0018229,
+            "total": 2.4251576,
+            "ttft": 0.550473,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 1.8672194000000002,
+              "host_exposed_seconds": 0.0056806,
+              "rounds": 90
+            },
+            "device_wait_exposed_seconds": 2.2461043000000003,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0017093000000000002,
+              "engine_commit_output": 0.0004579,
+              "engine_maintenance": 3.1700000000000005e-05,
+              "program_post": 0.0009092000000000001,
+              "program_submit": 0.17008230000000002,
+              "total": 0.17319040000000002
+            },
+            "queue_wait_seconds": 0.0039197,
+            "units": {
+              "control": 0,
+              "prefill": 1
+            }
+          }
+        },
+        {
+          "request": {
+            "bad_word_count": 0,
+            "effective_thinking_budget": 16384,
+            "enable_thinking": true,
+            "has_tool_history": false,
+            "media_item_count": 0,
+            "message_count": 6,
+            "model": "qwen3.8-27b",
+            "preserve_thinking": null,
+            "preserve_thinking_semantic_change": false,
+            "protocol": "openai_chat_completions",
+            "request_id": 6,
+            "requested_output_tokens": 64000,
+            "requested_output_tokens_source": "client",
+            "requested_reasoning_effort": null,
+            "sampling": {
+              "frequency_penalty": 0.0,
+              "gumbel": false,
+              "min_p": 0.0,
+              "presence_penalty": 0.0,
+              "seed": 6268913299033111808,
+              "temperature": 0.0,
+              "top_k": 20,
+              "top_p": 0.949999988079071
+            },
+            "stream": true,
+            "thinking_budget": 16384,
+            "tool_choice": "auto",
+            "tool_count": 4
+          },
+          "result": {
+            "answer_now": false,
+            "answer_now_thinking_tokens": 0,
+            "bad_words_dropped_tokens": 0,
+            "bad_words_rewind_seconds": 0.0,
+            "bad_words_rewinds": 0,
+            "completion_tokens": 664,
+            "computed_prefill_tokens": 5954,
+            "effective_thinking_budget": 16384,
+            "finish_reason": "stop_token",
+            "model_thinking_tokens": 327,
+            "post_thinking_sampling": false,
+            "prefix_cache_hit_tokens": 4808,
+            "prefix_reuse_path": "shared_stable_prefix",
+            "prompt_tokens": 10762,
+            "reasoning_loop_coverage": 0.0,
+            "reasoning_loop_detected": false,
+            "reasoning_loop_thinking_tokens": 0,
+            "thinking_budget": 16384,
+            "thinking_control_applied": false,
+            "thinking_control_tokens": 0,
+            "tool_call_count": 0,
+            "tool_call_parse": {
+              "duplicate_parameters_repaired": 0,
+              "empty_arguments_omitted": 0,
+              "fallback_reason": "none",
+              "forced_call_closed": false,
+              "malformed_call_reported": false,
+              "marker_seen": false,
+              "recovered": false,
+              "recovered_call_count": 0,
+              "recovered_from_reasoning": false,
+              "schema_mismatch_arguments": 0,
+              "structured_call_count": 0,
+              "trailing_content_dropped": false
+            }
+          },
+          "speculative": {
+            "accepted_per_position": [
+              61,
+              58,
+              56,
+              55,
+              52,
+              52,
+              49,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              13,
+              12
+            ],
+            "accepted_tokens": 603,
+            "backend": "dflash2",
+            "draft_window": 7,
+            "drafted_tokens": 647,
+            "fallback_steps": 0,
+            "ngram_accepted_tokens": 311,
+            "ngram_archive": {
+              "bound": false,
+              "enabled": false,
+              "generation": 0,
+              "published": false,
+              "sampling_seed": null,
+              "session_bytes": 0,
+              "sources": 0,
+              "total_bytes": 0
+            },
+            "ngram_archive_accepted_tokens": 0,
+            "ngram_archive_drafted_tokens": 0,
+            "ngram_archive_rounds": 0,
+            "ngram_drafted_tokens": 311,
+            "ngram_rounds": 13,
+            "rounds": 61
+          },
+          "timings_seconds": {
+            "decode": 1.3777276,
+            "prefill": 1.5461158,
+            "prepare": 0.0019841,
+            "total": 2.9300504,
+            "ttft": 1.5491035,
+            "vision": 0.0
+          },
+          "engine_timing": {
+            "decode": {
+              "device_wait_exposed_seconds": 1.3749566000000002,
+              "host_exposed_seconds": 0.0045975,
+              "rounds": 61
+            },
+            "device_wait_exposed_seconds": 2.4861366,
+            "host_exposed_seconds": {
+              "engine_boundary": 0.0013437000000000002,
+              "engine_commit_output": 0.0003821,
+              "engine_maintenance": 2.6600000000000003e-05,
+              "program_post": 0.0007301,
+              "program_submit": 0.4341165,
+              "total": 0.436599
+            },
+            "queue_wait_seconds": 0.005234900000000001,
+            "units": {
+              "control": 0,
+              "prefill": 2
+            }
+          }
+        }
+      ],
+      "summary": {
+        "wall_s": 45.95797369998763,
+        "request_total_s": 42.0193794,
+        "max_prompt": 32271,
+        "output_tokens": 4750,
+        "archive_accepted": 0,
+        "cache_hit_tokens": 27499,
+        "prompt_tokens": 118961
+      }
+    }
+  ],
+  "wall_change_pct": 3.7482651242482623,
+  "excluded_runs": [
+    {
+      "reason": "unsupported --workflow-mode option in full CLI parser; zero requests",
+      "arm": "archive"
+    },
+    {
+      "reason": "60-second remote exec timeout before final repeat; five complete requests, excluded from full comparison",
+      "arm": "control"
+    }
+  ]
+}
