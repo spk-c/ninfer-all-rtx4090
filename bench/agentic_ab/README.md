@@ -15,6 +15,11 @@ README-style comparison table covering:
   decoding, and at the run's own batching, each with a 95 % interval, split into engine speed
   (decode rounds/s) and speculative acceptance (tokens per round).
 
+The replay checks finish, usage and the terminal SSE marker before counting a response as
+complete. Tool calls require an ID, a function name and a complete JSON argument object.
+Planned disconnects are recorded separately from transport and protocol failures. Completed
+assistant messages are fingerprinted in the client log for output comparison.
+
 Metrics come from each serve's own request log (`--request-log-jsonl`); the client only supplies
 the request classification.
 

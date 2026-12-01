@@ -34,6 +34,7 @@ stops another server; stop it before running.
 """
 import argparse
 import copy
+import hashlib
 import http.client
 import json
 import os
@@ -415,12 +416,15 @@ class ArmClient:
         conn = http.client.HTTPConnection(HOST, PORT, timeout=REQUEST_TIMEOUT_S)
         timer = None
         calls = {}
+        terminal = False
+        cancelled = threading.Event()
         try:
             r.t_send = time.time()
             conn.request("POST", "/v1/chat/completions", body=data,
                          headers={"Content-Type": "application/json"})
             if abort_after:
                 def cut():
+                    cancelled.set()
                     try:
                         conn.sock.shutdown(socket.SHUT_RDWR)
                     except Exception:
@@ -436,9 +440,14 @@ class ArmClient:
                 if not line.startswith("data:"):
                     continue
                 payload = line[5:].strip()
+                if terminal:
+                    raise ValueError("SSE emitted data after [DONE]")
                 if payload == "[DONE]":
-                    break
+                    terminal = True
+                    continue
                 ev = json.loads(payload)
+                if ev.get("error"):
+                    raise ValueError("SSE reported a server error")
                 if ev.get("usage"):
                     r.usage = ev["usage"]
                 for ch in ev.get("choices") or []:
@@ -457,10 +466,30 @@ class ArmClient:
                         e["arguments"] += fn.get("arguments") or ""
                     if ch.get("finish_reason"):
                         r.finish = ch["finish_reason"]
+            if not terminal or not r.finish or r.usage is None:
+                if cancelled.is_set() and not terminal:
+                    r.status = "aborted"
+                    return r
+                raise ValueError("SSE closed without [DONE], finish reason and usage")
             r.tool_calls = [calls[k] for k in sorted(calls)]
+            if r.tool_calls and r.finish != "tool_calls":
+                raise ValueError("SSE ended without completing its tool calls")
+            if r.finish == "tool_calls" and not r.tool_calls:
+                raise ValueError("SSE reported tool calls without a call")
+            for call in r.tool_calls:
+                if not call["id"] or not call["name"]:
+                    raise ValueError("SSE tool call lacks its ID or function name")
+                try:
+                    arguments = json.loads(call["arguments"])
+                except json.JSONDecodeError as error:
+                    raise ValueError("SSE tool arguments contain malformed JSON") from error
+                if not isinstance(arguments, dict):
+                    raise ValueError("SSE tool arguments must be a JSON object")
             r.status = "ok"
         except Exception as e:  # noqa: BLE001 - every failure is recorded, never raised
-            r.status = "aborted" if abort_after else "error"
+            r.status = ("aborted" if cancelled.is_set() and
+                        isinstance(e, (OSError, http.client.HTTPException)) and not terminal
+                        else "error")
             r.error = "%s: %s" % (type(e).__name__, e)
         finally:
             r.t_done = time.time()
@@ -478,6 +507,9 @@ class ArmClient:
                "messages": len(messages), "tool_calls": len(res.tool_calls),
                "content_chars": len(res.content), "reasoning_chars": len(res.reasoning),
                "tool_argument_chars": sum(len(t["arguments"]) for t in res.tool_calls)}
+        if res.status == "ok":
+            message = json.dumps(res.assistant_message(), sort_keys=True, ensure_ascii=False)
+            row["output_sha256"] = hashlib.sha256(message.encode("utf-8")).hexdigest()
         self.record(row)
         wall = (res.t_done - res.t_send) if res.t_send else 0
         if res.status == "ok":
