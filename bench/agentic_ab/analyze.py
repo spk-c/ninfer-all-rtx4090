@@ -709,7 +709,7 @@ def main(argv):
     problems = []
     for a in arms:
         if ms[a]["n_failed"]:
-            problems.append("%s: %d workload request(s) have no request_done record"
+            problems.append("%s: %d workload request(s) did not complete on both client and server"
                             % (a, ms[a]["n_failed"]))
         if ms[a]["context_guards"]:
             problems.append("%s: the client context guard fired %d time(s)"
@@ -728,8 +728,8 @@ def main(argv):
              "summaries) are byte-identical; assistant turns are each arm's own output fed back, "
              "as an agent client does, so prompt totals differ slightly (tokens: %s)."
              % per_arm(lambda m: m["prompt_tokens"], ntok))
-    L.append("- TTFT includes queueing behind other sessions (the serve runs 2 lanes and up to "
-             "7 requests are in flight). Average queue wait (s): %s; average TTFT without queue "
+    L.append("- TTFT includes queueing behind other sessions. Average queue wait (s): %s; "
+             "average TTFT without queue "
              "wait (s): %s."
              % (per_arm(lambda m: m["queue_mean"], f1),
                 per_arm(lambda m: m["service_ttft_mean"], f2)))
