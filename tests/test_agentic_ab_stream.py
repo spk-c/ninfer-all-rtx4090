@@ -124,3 +124,33 @@ def test_server_done_does_not_override_invalid_client_stream(tmp_path):
     broken, complete = analyze.load_arm(tmp_path, "control")["requests"]
     assert broken["server"] is None
     assert complete["completion"] == 64
+
+
+@pytest.mark.parametrize("scale", [0.1, 0.3, 1.0])
+def test_replay_preserves_cancellation_and_review_at_supported_scales(monkeypatch, scale):
+    class PublicFixtureCorpus:
+        commit = "fixture"
+        by_area = {area: [f"{area}/sample.py"] for area in ("engine", "python", "tests")}
+
+        def pick_file(self, _rng, area, **_kwargs):
+            return self.by_area[area][0]
+
+        def text(self, path):
+            return "\n".join(f"def fixture_case_{i}(): return {i}  # {path}" for i in range(80))
+
+        def lines(self, path):
+            return self.text(path).splitlines()
+
+        def commits(self, _area):
+            return ["0123456789abcdef"]
+
+        def diff(self, area, _commit):
+            return self.text(area)
+
+    monkeypatch.setattr(runner.workload, "Corpus", PublicFixtureCorpus)
+    plan = runner.workload.build_plan(seed=42, scale=scale)
+    session_c = next(actor for actor in plan["actors"] if actor["name"] == "C")
+    cancelled, = (step for step in session_c["steps"] if step.get("abort_after"))
+    assert cancelled["abort_seed"] != cancelled["seed"]
+    assert cancelled["retry_delay"] > cancelled["abort_after"]
+    assert any(step.get("actors") == ["review-1"] for step in session_c["steps"])

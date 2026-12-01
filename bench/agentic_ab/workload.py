@@ -616,8 +616,7 @@ def _loop(c, rng, area, n, start, copy_at=(), edit_at=(), extra=None):
                                    "byte-identical; only add a short comment above the first use "
                                    "of %s explaining its ownership." % (path, fn)),
                           "user_delay": rng.uniform(6, 14)})
-            continue
-        if k in edit_at:
+        elif k in edit_at:
             path = c.pick_file(rng, area, min_lines=60, max_lines=400)
             _, _, text, delay = obs_read(c, rng, area, 2600, path=path)
             steps.append({"op": "request", "cls": "loop", "copy": True, "obs": text, "delay": delay,
@@ -625,9 +624,9 @@ def _loop(c, rng, area, n, start, copy_at=(), edit_at=(), extra=None):
                                    "function shown above in a scope guard. old_string must contain "
                                    "that function's entire body exactly as shown." % path),
                           "user_delay": rng.uniform(5, 12)})
-            continue
-        _, _, text, delay = draw_obs(c, rng, area)
-        steps.append({"op": "request", "cls": "loop", "obs": text, "delay": delay})
+        else:
+            _, _, text, delay = draw_obs(c, rng, area)
+            steps.append({"op": "request", "cls": "loop", "obs": text, "delay": delay})
         if extra and k in extra:
             steps += extra[k]
     return steps
@@ -802,17 +801,19 @@ def build_plan(seed=42, scale=1.0):
     c_hist = build_resumed(c, rng, P["cc"], "tests", c_task, 25_000, "C")
     c_hist.append({"role": "user", "content": "Continue with the schema tests."})
     big = obs_big_log(c, rng, "tests", 16_000)
-    c_extra = {8: [{"op": "request", "cls": "loop", "obs": None, "delay": 12.0,
+    c_loops = n(16)
+    # Keep cancellation and review in the shortened replay, including at the minimum of two turns.
+    c_extra = {min(8, c_loops - 2): [{"op": "request", "cls": "loop", "obs": None, "delay": 12.0,
                     "user": "CI failed on the Windows runner, full log below:\n\n" + big,
                     "abort_after": 1.5, "retry_delay": 4.0}],
-               11: [{"op": "spawn", "actors": ["review-1"]},
+               min(11, c_loops - 1): [{"op": "spawn", "actors": ["review-1"]},
                     {"op": "request", "cls": "loop", "obs": _report_obs(c, rng, "tests", ["review-1"]),
                      "delay": 0.2}]}
     c_steps = [{"op": "wait", "signal": "B_resumed"},
                {"op": "request", "cls": "cold_resume", "obs": None, "delay": 0.0},
                {"op": "signal", "name": "C_resumed"},
                {"op": "lockstep"}]
-    c_steps += _loop(c, rng, "tests", n(16), 0, copy_at=(4, 13), extra=c_extra)
+    c_steps += _loop(c, rng, "tests", c_loops, 0, copy_at=(4, 13), extra=c_extra)
     c_steps.append({"op": "signal", "name": "C_done"})
     actors.append({"name": "C", "persona": "cc", "area": "tests", "initial": c_hist,
                    "steps": c_steps, "top": True})

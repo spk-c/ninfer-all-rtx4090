@@ -122,7 +122,7 @@ Several workload seeds (`--seeds`) show how much a result depends on the particu
    order). `--seeds 42,43,44` runs every arm once per workload seed, seed by seed, into
    `<out>/seed-<n>`, and writes a combined report to `<out>/report.md`; each seed replays
    different observations. `--ctx N` skips calibration, `--scale F` stretches or shrinks the
-   session loops (0.3 is a quick smoke run), `--dry-run` prints the plans and flags.
+   session loops (0.3 is a quick smoke run and retains the scheduled cancellation/retry), `--dry-run` prints the plans and flags.
    `python3 analyze.py <run_dir>` re-renders a report from whichever arms the run directory holds;
    every arm is compared with the control. `python3 analyze.py --aggregate <out> <run_dir>...`
    re-renders the combined report.
