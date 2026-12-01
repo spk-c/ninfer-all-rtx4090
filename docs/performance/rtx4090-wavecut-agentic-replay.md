@@ -87,3 +87,8 @@ with each trajectory. Periodic engine decode-round statistics were unavailable f
 runs; per-request drafting counts supplied the reported acceptance. Board telemetry reached
 17,594 MiB and 79.18 °C. These results establish a cold-prefill gain for this setup.
 The variation in wall time and continuing-turn latency does not justify a default change.
+
+The candidate ran first in all three Inkling pairs. A roughly four-second MSVC and
+CPU-only headless browser smoke overlapped the tail of the candidate's seed 43.
+The report retains that seed and its adverse latency result. The sample does not
+isolate the effect of this incidental host activity.
