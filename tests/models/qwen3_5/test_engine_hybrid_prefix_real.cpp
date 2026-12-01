@@ -616,16 +616,20 @@ int exercise_stop_string(const char* artifact, ninfer::SpeculativeBackend backen
     }
     const std::string stop = whole.substr(*cut, kStopBytes);
 
-    ninfer::Engine engine(options());
-    ninfer::RequestOptions stopped = request(240);
-    stopped.stop.strings.push_back(ninfer::StopString{.text = stop});
-    const ninfer::GenerationResult first =
-        engine.generate(engine.prepare(conversation({system, first_user})), stopped);
-    const std::vector<ninfer::ChatMessage> turns{
-        system, first_user, text_message(ninfer::ChatRole::Assistant, first.content), next_user};
-    const ninfer::GenerationResult second =
-        engine.generate(engine.prepare(conversation(turns)), request(12));
-    const ninfer::RuntimeStats stats = engine.runtime_stats();
+    ninfer::GenerationResult first, second;
+    ninfer::RuntimeStats stats;
+    std::vector<ninfer::ChatMessage> turns;
+    {
+        // Release the resident model before loading the independent reference.
+        ninfer::Engine engine(options());
+        ninfer::RequestOptions stopped = request(240);
+        stopped.stop.strings.push_back(ninfer::StopString{.text = stop});
+        first = engine.generate(engine.prepare(conversation({system, first_user})), stopped);
+        turns = {system, first_user, text_message(ninfer::ChatRole::Assistant, first.content),
+                 next_user};
+        second = engine.generate(engine.prepare(conversation(turns)), request(12));
+        stats = engine.runtime_stats();
+    }
 
     ninfer::Engine fresh(options());
     const ninfer::GenerationResult reference =
