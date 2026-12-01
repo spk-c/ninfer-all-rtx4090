@@ -1,6 +1,7 @@
 // Native Qwen greedy trace using the public Engine API; diagnostic only.
 #include "ninfer/engine.h"
 #include <fstream>
+#include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <iterator>
@@ -17,11 +18,12 @@ int main(int argc,char** argv){
   o.kv_capacity=KvCapacityPolicy::explicit_capacity(227008);
   o.prefill_chunk=4096;o.max_concurrency=1;
   o.kv_cache=KvCacheStorage::RotatedInt8KeyInt4ValueGroup64;
-  o.gdn_state_fp16=true;o.enable_vision=true;o.vision_residency=VisionResidency::Overlay;
+  o.gdn_state_fp16=std::getenv("ROADMAP_GDN_FP32")==nullptr;o.enable_vision=true;o.vision_residency=VisionResidency::Overlay;
   o.context_cache.mode=ContextCacheMode::Hybrid;
   o.context_cache.host_cache_budget_bytes=24ULL<<30;
   o.context_cache.kv_lease_growth=true;
   o.structured_output=true;
+  if(std::getenv("ROADMAP_GRAPH_OFF"))o.cuda_graph_mode=CudaGraphMode::Off;
   o.speculative.backend=k?SpeculativeBackend::DFlash2:SpeculativeBackend::None;
   o.speculative.draft_tokens=static_cast<unsigned>(k);
   o.speculative.ngram_draft_tokens=0;

@@ -43,6 +43,8 @@ bool select_kv_storage(std::string_view name) {
         kv_storage = ninfer::KvCacheStorage::Nvfp4Group16;
     } else if (name == "k8v4") {
         kv_storage = ninfer::KvCacheStorage::Fp8KeyNvfp4Value;
+    } else if (name == "rk8v4") {
+        kv_storage = ninfer::KvCacheStorage::RotatedInt8KeyInt4ValueGroup64;
     } else if (name == "rk4v4") {
         kv_storage = ninfer::KvCacheStorage::RotatedLloyd4KeyInt4Value;
     } else {
