@@ -1,0 +1,1093 @@
+{
+  "date": "2026-12-01",
+  "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer",
+  "model_sha256": "a410396311ccb27048008a7ccb8a38f91099f6f6a8e10d10bd8baed7248c046a",
+  "scope": "Targeted native Windows release follow-up; not full release qualification",
+  "runs": [
+    {
+      "case": "candidate-k7-n0-pdefault-a0-r0",
+      "metadata": {
+        "build": "candidate",
+        "rep": 0,
+        "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+        "exe_version": "ninfer-serve rtx4090-roadmap-20261201+rtx4090-v0.1.8-251-ga6854c9d9",
+        "exe_sha256": "58d6fd6628173b33db887fe05e3039bea475549e91865992632ff1d47612490d",
+        "dll_sha256": {
+          "ninfer-runtime.dll": "77689aa634ab789f94cacef6ea8c0a790d1c640dc856eab471684f1dc5348a23",
+          "ninfer_kernels.dll": "025e7f7994922d75be1c46425efadca629511304503fedf7188d7b64d5a9b6c2"
+        },
+        "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer",
+        "args": [
+          "--model-id",
+          "qwen3.8-27b",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18587",
+          "--device",
+          "0",
+          "--max-context",
+          "196608",
+          "--kv-capacity",
+          "auto",
+          "--kv-headroom-mib",
+          "1024",
+          "--kv-dtype",
+          "rk8v4",
+          "--gdn-state-fp16",
+          "--max-concurrency",
+          "1",
+          "--kv-lease-growth",
+          "--spec",
+          "dflash2",
+          "--draft-tokens",
+          "7",
+          "--ngram-draft-tokens",
+          "0",
+          "--ngram-min-match",
+          "12",
+          "--prefill-chunk",
+          "4096",
+          "--use-alt-prefix-caching",
+          "--host-cache-mib",
+          "24576",
+          "--device-profile",
+          "auto",
+          "--structured-output",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--default-reasoning-effort",
+          "xhigh",
+          "--default-thinking-budget",
+          "16384",
+          "--recover-invariant-failures",
+          "--log-stats-interval-ms",
+          "5000",
+          "--request-log-jsonl",
+          "<isolated benchmark journal>",
+          "--request-log-max-mib",
+          "200",
+          "--request-log-keep",
+          "3"
+        ],
+        "corpus_sha256": "8caa3ab4182f2704c0333a0bb03875a31871db9a3f67216903b0c96fa37f2b8f"
+      },
+      "requests": [
+        {
+          "label": "candidate",
+          "rep": 0,
+          "task": "mmq",
+          "prompt": 6857,
+          "output": 1024,
+          "prompt_sha256": "b26c42ee7eeccca07c39dcefccdba285ecc1e245a64f1d94ed796cd5fe23fcc3",
+          "output_sha256": "0d80ba2de7091d0b37321d84373554edb530bc0307adb285fa3807224a00514b",
+          "wall_s": 6.413760199997341,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 1610,
+              "draft_n_accepted": 792,
+              "predicted_ms": 4725.5146,
+              "predicted_n": 1024,
+              "predicted_per_second": 216.48435918492345,
+              "predicted_per_token_ms": 4.619271358748779,
+              "prompt_ms": 1686.1984,
+              "prompt_n": 6857,
+              "prompt_per_second": 4066.544008107231,
+              "prompt_per_token_ms": 0.2459090564386758
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 6857
+          }
+        },
+        {
+          "label": "candidate",
+          "rep": 0,
+          "task": "scheduler",
+          "prompt": 11502,
+          "output": 1024,
+          "prompt_sha256": "8e12634dc43eb5be6dd8e00b9b6b0daa17f46e7bf992101ad793519d9762f5f1",
+          "output_sha256": "9b337bbdcc00786737b26ec21723020cd2bb15aa5f65d71d30083f436fe42318",
+          "wall_s": 10.32513499999186,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 2513,
+              "draft_n_accepted": 662,
+              "predicted_ms": 7426.2883,
+              "predicted_n": 1024,
+              "predicted_per_second": 137.75387632069172,
+              "predicted_per_token_ms": 7.2593238514174,
+              "prompt_ms": 2879.6039,
+              "prompt_n": 11502,
+              "prompt_per_second": 3994.299354852242,
+              "prompt_per_token_ms": 0.2503567988175969
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 11502
+          }
+        }
+      ]
+    },
+    {
+      "case": "no-spec-kdefault-ndefault-pdefault-a0-r0",
+      "metadata": {
+        "build": "no-spec",
+        "rep": 0,
+        "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+        "exe_version": "ninfer-serve rtx4090-v0.1.8+rtx4090-v0.1.7-61-g71b5582b",
+        "exe_sha256": "cef25e16242dab1bf26484f458badf6ef6e826b173043e90f19247c5f5eac27d",
+        "dll_sha256": {
+          "ninfer-runtime.dll": "fcf23ebd320a3754f339eed4cb417fad08338dc996f9cc4b0d69f1f400b7604f",
+          "ninfer_kernels.dll": "5b080a988a5c4a9081434221ebcde7326a5c798dd9dec90b2fb6dcc0753c0a51"
+        },
+        "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer",
+        "args": [
+          "--model-id",
+          "qwen3.8-27b",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18587",
+          "--device",
+          "0",
+          "--max-context",
+          "196608",
+          "--kv-capacity",
+          "auto",
+          "--kv-headroom-mib",
+          "1024",
+          "--kv-dtype",
+          "rk8v4",
+          "--gdn-state-fp16",
+          "--max-concurrency",
+          "1",
+          "--kv-lease-growth",
+          "--spec",
+          "none",
+          "--ngram-draft-tokens",
+          "0",
+          "--ngram-min-match",
+          "12",
+          "--prefill-chunk",
+          "4096",
+          "--use-alt-prefix-caching",
+          "--host-cache-mib",
+          "24576",
+          "--device-profile",
+          "auto",
+          "--structured-output",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--default-reasoning-effort",
+          "xhigh",
+          "--default-thinking-budget",
+          "16384",
+          "--recover-invariant-failures",
+          "--log-stats-interval-ms",
+          "5000",
+          "--request-log-jsonl",
+          "<isolated benchmark journal>",
+          "--request-log-max-mib",
+          "200",
+          "--request-log-keep",
+          "3"
+        ],
+        "corpus_sha256": "8caa3ab4182f2704c0333a0bb03875a31871db9a3f67216903b0c96fa37f2b8f"
+      },
+      "requests": [
+        {
+          "label": "no-spec",
+          "rep": 0,
+          "task": "mmq",
+          "prompt": 6857,
+          "output": 1024,
+          "prompt_sha256": "b26c42ee7eeccca07c39dcefccdba285ecc1e245a64f1d94ed796cd5fe23fcc3",
+          "output_sha256": "90ef08caf70eef5b565d33ffebc21144269a3a12245ba06071d62eadf3684666",
+          "wall_s": 15.214755299995886,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "predicted_ms": 13541.6722,
+              "predicted_n": 1024,
+              "predicted_per_second": 75.54458451593592,
+              "predicted_per_token_ms": 13.23721622678397,
+              "prompt_ms": 1670.7214999999999,
+              "prompt_n": 6857,
+              "prompt_per_second": 4104.214855677622,
+              "prompt_per_token_ms": 0.24365196149919788
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 6857
+          }
+        },
+        {
+          "label": "no-spec",
+          "rep": 0,
+          "task": "scheduler",
+          "prompt": 11502,
+          "output": 1024,
+          "prompt_sha256": "8e12634dc43eb5be6dd8e00b9b6b0daa17f46e7bf992101ad793519d9762f5f1",
+          "output_sha256": "c88000acce4f00db1abe661b28d62ea6765ed610fbff7d7ca06f4f7df40edb2c",
+          "wall_s": 16.556045799981803,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "predicted_ms": 13674.228799999999,
+              "predicted_n": 1024,
+              "predicted_per_second": 74.81226290436211,
+              "predicted_per_token_ms": 13.36679257086999,
+              "prompt_ms": 2855.8186,
+              "prompt_n": 11502,
+              "prompt_per_second": 4027.5667369068888,
+              "prompt_per_token_ms": 0.2482888715006086
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 11502
+          }
+        }
+      ]
+    },
+    {
+      "case": "stable-k5-n0-pdefault-a0-r0",
+      "metadata": {
+        "build": "stable",
+        "rep": 0,
+        "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+        "exe_version": "ninfer-serve rtx4090-v0.1.8+rtx4090-v0.1.7-61-g71b5582b",
+        "exe_sha256": "cef25e16242dab1bf26484f458badf6ef6e826b173043e90f19247c5f5eac27d",
+        "dll_sha256": {
+          "ninfer-runtime.dll": "fcf23ebd320a3754f339eed4cb417fad08338dc996f9cc4b0d69f1f400b7604f",
+          "ninfer_kernels.dll": "5b080a988a5c4a9081434221ebcde7326a5c798dd9dec90b2fb6dcc0753c0a51"
+        },
+        "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer",
+        "args": [
+          "--model-id",
+          "qwen3.8-27b",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18587",
+          "--device",
+          "0",
+          "--max-context",
+          "196608",
+          "--kv-capacity",
+          "auto",
+          "--kv-headroom-mib",
+          "1024",
+          "--kv-dtype",
+          "rk8v4",
+          "--gdn-state-fp16",
+          "--max-concurrency",
+          "1",
+          "--kv-lease-growth",
+          "--spec",
+          "dflash2",
+          "--draft-tokens",
+          "5",
+          "--ngram-draft-tokens",
+          "0",
+          "--ngram-min-match",
+          "12",
+          "--prefill-chunk",
+          "4096",
+          "--use-alt-prefix-caching",
+          "--host-cache-mib",
+          "24576",
+          "--device-profile",
+          "auto",
+          "--structured-output",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--default-reasoning-effort",
+          "xhigh",
+          "--default-thinking-budget",
+          "16384",
+          "--recover-invariant-failures",
+          "--log-stats-interval-ms",
+          "5000",
+          "--request-log-jsonl",
+          "<isolated benchmark journal>",
+          "--request-log-max-mib",
+          "200",
+          "--request-log-keep",
+          "3"
+        ],
+        "corpus_sha256": "8caa3ab4182f2704c0333a0bb03875a31871db9a3f67216903b0c96fa37f2b8f"
+      },
+      "requests": [
+        {
+          "label": "stable",
+          "rep": 0,
+          "task": "mmq",
+          "prompt": 6857,
+          "output": 1024,
+          "prompt_sha256": "b26c42ee7eeccca07c39dcefccdba285ecc1e245a64f1d94ed796cd5fe23fcc3",
+          "output_sha256": "73a6cf2a4ae486ce4d32c36a2b306542162cedbd90925c1d1e14e5c918d9e860",
+          "wall_s": 6.629015699989395,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 1320,
+              "draft_n_accepted": 759,
+              "predicted_ms": 4935.6863,
+              "predicted_n": 1024,
+              "predicted_per_second": 207.26600878179798,
+              "predicted_per_token_ms": 4.82471779081134,
+              "prompt_ms": 1691.2408,
+              "prompt_n": 6857,
+              "prompt_per_second": 4054.4196899696362,
+              "prompt_per_token_ms": 0.24664442175878665
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 6857
+          }
+        },
+        {
+          "label": "stable",
+          "rep": 0,
+          "task": "scheduler",
+          "prompt": 11502,
+          "output": 1024,
+          "prompt_sha256": "8e12634dc43eb5be6dd8e00b9b6b0daa17f46e7bf992101ad793519d9762f5f1",
+          "output_sha256": "061b10983026bf7695db07a45dd50fc94a8753b37d5000a1d8341d2007f6c105",
+          "wall_s": 8.511255099991104,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 1488,
+              "draft_n_accepted": 724,
+              "predicted_ms": 5628.4013,
+              "predicted_n": 1024,
+              "predicted_per_second": 181.75676279514752,
+              "predicted_per_token_ms": 5.501858553274682,
+              "prompt_ms": 2880.1031,
+              "prompt_n": 11502,
+              "prompt_per_second": 3993.6070344148447,
+              "prompt_per_token_ms": 0.25040019996522345
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 11502
+          }
+        }
+      ]
+    },
+    {
+      "case": "stable-k5-n24-pdefault-a0-r0",
+      "metadata": {
+        "build": "stable",
+        "rep": 0,
+        "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+        "exe_version": "ninfer-serve rtx4090-v0.1.8+rtx4090-v0.1.7-61-g71b5582b",
+        "exe_sha256": "cef25e16242dab1bf26484f458badf6ef6e826b173043e90f19247c5f5eac27d",
+        "dll_sha256": {
+          "ninfer-runtime.dll": "fcf23ebd320a3754f339eed4cb417fad08338dc996f9cc4b0d69f1f400b7604f",
+          "ninfer_kernels.dll": "5b080a988a5c4a9081434221ebcde7326a5c798dd9dec90b2fb6dcc0753c0a51"
+        },
+        "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer",
+        "args": [
+          "--model-id",
+          "qwen3.8-27b",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18587",
+          "--device",
+          "0",
+          "--max-context",
+          "196608",
+          "--kv-capacity",
+          "auto",
+          "--kv-headroom-mib",
+          "1024",
+          "--kv-dtype",
+          "rk8v4",
+          "--gdn-state-fp16",
+          "--max-concurrency",
+          "1",
+          "--kv-lease-growth",
+          "--spec",
+          "dflash2",
+          "--draft-tokens",
+          "5",
+          "--ngram-draft-tokens",
+          "24",
+          "--ngram-min-match",
+          "12",
+          "--prefill-chunk",
+          "4096",
+          "--use-alt-prefix-caching",
+          "--host-cache-mib",
+          "24576",
+          "--device-profile",
+          "auto",
+          "--structured-output",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--default-reasoning-effort",
+          "xhigh",
+          "--default-thinking-budget",
+          "16384",
+          "--recover-invariant-failures",
+          "--log-stats-interval-ms",
+          "5000",
+          "--request-log-jsonl",
+          "<isolated benchmark journal>",
+          "--request-log-max-mib",
+          "200",
+          "--request-log-keep",
+          "3"
+        ],
+        "corpus_sha256": "8caa3ab4182f2704c0333a0bb03875a31871db9a3f67216903b0c96fa37f2b8f"
+      },
+      "requests": [
+        {
+          "label": "stable",
+          "rep": 0,
+          "task": "mmq",
+          "prompt": 6857,
+          "output": 1024,
+          "prompt_sha256": "b26c42ee7eeccca07c39dcefccdba285ecc1e245a64f1d94ed796cd5fe23fcc3",
+          "output_sha256": "8e49e1d8046bed6978606ccb2a2369cd70c98744a0d05df0f0871f3e23444f8e",
+          "wall_s": 6.483382800011896,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 1399,
+              "draft_n_accepted": 773,
+              "predicted_ms": 4776.908899999999,
+              "predicted_n": 1024,
+              "predicted_per_second": 214.15522494054682,
+              "predicted_per_token_ms": 4.669510166177908,
+              "prompt_ms": 1687.0026,
+              "prompt_n": 6857,
+              "prompt_per_second": 4064.605472451554,
+              "prompt_per_token_ms": 0.24602633804870935
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 6857
+          }
+        },
+        {
+          "label": "stable",
+          "rep": 0,
+          "task": "scheduler",
+          "prompt": 11502,
+          "output": 1024,
+          "prompt_sha256": "8e12634dc43eb5be6dd8e00b9b6b0daa17f46e7bf992101ad793519d9762f5f1",
+          "output_sha256": "c7d983574871dd4df6807a29156a8c7f732c5e135b59b74ac1837ed7972d8c95",
+          "wall_s": 8.525788499973714,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 1763,
+              "draft_n_accepted": 733,
+              "predicted_ms": 5657.3524,
+              "predicted_n": 1024,
+              "predicted_per_second": 180.82663544169532,
+              "predicted_per_token_ms": 5.530158748778104,
+              "prompt_ms": 2865.6674,
+              "prompt_n": 11502,
+              "prompt_per_second": 4013.724691148736,
+              "prompt_per_token_ms": 0.2491451399756564
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 11502
+          }
+        }
+      ]
+    },
+    {
+      "case": "stable-k7-n0-pdefault-a0-r0",
+      "metadata": {
+        "build": "stable",
+        "rep": 0,
+        "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+        "exe_version": "ninfer-serve rtx4090-v0.1.8+rtx4090-v0.1.7-61-g71b5582b",
+        "exe_sha256": "cef25e16242dab1bf26484f458badf6ef6e826b173043e90f19247c5f5eac27d",
+        "dll_sha256": {
+          "ninfer-runtime.dll": "fcf23ebd320a3754f339eed4cb417fad08338dc996f9cc4b0d69f1f400b7604f",
+          "ninfer_kernels.dll": "5b080a988a5c4a9081434221ebcde7326a5c798dd9dec90b2fb6dcc0753c0a51"
+        },
+        "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer",
+        "args": [
+          "--model-id",
+          "qwen3.8-27b",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18587",
+          "--device",
+          "0",
+          "--max-context",
+          "196608",
+          "--kv-capacity",
+          "auto",
+          "--kv-headroom-mib",
+          "1024",
+          "--kv-dtype",
+          "rk8v4",
+          "--gdn-state-fp16",
+          "--max-concurrency",
+          "1",
+          "--kv-lease-growth",
+          "--spec",
+          "dflash2",
+          "--draft-tokens",
+          "7",
+          "--ngram-draft-tokens",
+          "0",
+          "--ngram-min-match",
+          "12",
+          "--prefill-chunk",
+          "4096",
+          "--use-alt-prefix-caching",
+          "--host-cache-mib",
+          "24576",
+          "--device-profile",
+          "auto",
+          "--structured-output",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--default-reasoning-effort",
+          "xhigh",
+          "--default-thinking-budget",
+          "16384",
+          "--recover-invariant-failures",
+          "--log-stats-interval-ms",
+          "5000",
+          "--request-log-jsonl",
+          "<isolated benchmark journal>",
+          "--request-log-max-mib",
+          "200",
+          "--request-log-keep",
+          "3"
+        ],
+        "corpus_sha256": "8caa3ab4182f2704c0333a0bb03875a31871db9a3f67216903b0c96fa37f2b8f"
+      },
+      "requests": [
+        {
+          "label": "stable",
+          "rep": 0,
+          "task": "mmq",
+          "prompt": 6857,
+          "output": 1024,
+          "prompt_sha256": "b26c42ee7eeccca07c39dcefccdba285ecc1e245a64f1d94ed796cd5fe23fcc3",
+          "output_sha256": "0d80ba2de7091d0b37321d84373554edb530bc0307adb285fa3807224a00514b",
+          "wall_s": 6.470193399989512,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 1610,
+              "draft_n_accepted": 792,
+              "predicted_ms": 4751.8820000000005,
+              "predicted_n": 1024,
+              "predicted_per_second": 215.28312361291796,
+              "predicted_per_token_ms": 4.645045943304008,
+              "prompt_ms": 1716.2713999999999,
+              "prompt_n": 6857,
+              "prompt_per_second": 3995.2888569954616,
+              "prompt_per_token_ms": 0.2502947936415342
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 6857
+          }
+        },
+        {
+          "label": "stable",
+          "rep": 0,
+          "task": "scheduler",
+          "prompt": 11502,
+          "output": 1024,
+          "prompt_sha256": "8e12634dc43eb5be6dd8e00b9b6b0daa17f46e7bf992101ad793519d9762f5f1",
+          "output_sha256": "9b337bbdcc00786737b26ec21723020cd2bb15aa5f65d71d30083f436fe42318",
+          "wall_s": 10.346496700018179,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 2513,
+              "draft_n_accepted": 662,
+              "predicted_ms": 7461.186900000001,
+              "predicted_n": 1024,
+              "predicted_per_second": 137.10955290504785,
+              "predicted_per_token_ms": 7.293437829912024,
+              "prompt_ms": 2882.4443,
+              "prompt_n": 11502,
+              "prompt_per_second": 3990.3633176883936,
+              "prompt_per_token_ms": 0.2506037471744045
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 11502
+          }
+        }
+      ]
+    },
+    {
+      "case": "stable-k7-n24-pdefault-a0-r0",
+      "metadata": {
+        "build": "stable",
+        "rep": 0,
+        "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+        "exe_version": "ninfer-serve rtx4090-v0.1.8+rtx4090-v0.1.7-61-g71b5582b",
+        "exe_sha256": "cef25e16242dab1bf26484f458badf6ef6e826b173043e90f19247c5f5eac27d",
+        "dll_sha256": {
+          "ninfer-runtime.dll": "fcf23ebd320a3754f339eed4cb417fad08338dc996f9cc4b0d69f1f400b7604f",
+          "ninfer_kernels.dll": "5b080a988a5c4a9081434221ebcde7326a5c798dd9dec90b2fb6dcc0753c0a51"
+        },
+        "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer",
+        "args": [
+          "--model-id",
+          "qwen3.8-27b",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          "18587",
+          "--device",
+          "0",
+          "--max-context",
+          "196608",
+          "--kv-capacity",
+          "auto",
+          "--kv-headroom-mib",
+          "1024",
+          "--kv-dtype",
+          "rk8v4",
+          "--gdn-state-fp16",
+          "--max-concurrency",
+          "1",
+          "--kv-lease-growth",
+          "--spec",
+          "dflash2",
+          "--draft-tokens",
+          "7",
+          "--ngram-draft-tokens",
+          "24",
+          "--ngram-min-match",
+          "12",
+          "--prefill-chunk",
+          "4096",
+          "--use-alt-prefix-caching",
+          "--host-cache-mib",
+          "24576",
+          "--device-profile",
+          "auto",
+          "--structured-output",
+          "--vision",
+          "--vision-residency",
+          "overlay",
+          "--default-reasoning-effort",
+          "xhigh",
+          "--default-thinking-budget",
+          "16384",
+          "--recover-invariant-failures",
+          "--log-stats-interval-ms",
+          "5000",
+          "--request-log-jsonl",
+          "<isolated benchmark journal>",
+          "--request-log-max-mib",
+          "200",
+          "--request-log-keep",
+          "3"
+        ],
+        "corpus_sha256": "8caa3ab4182f2704c0333a0bb03875a31871db9a3f67216903b0c96fa37f2b8f"
+      },
+      "requests": [
+        {
+          "label": "stable",
+          "rep": 0,
+          "task": "mmq",
+          "prompt": 6857,
+          "output": 1024,
+          "prompt_sha256": "b26c42ee7eeccca07c39dcefccdba285ecc1e245a64f1d94ed796cd5fe23fcc3",
+          "output_sha256": "7c90c8609edc464060bb5cfc31e8026836df68b63904f454dcd6081458fc181c",
+          "wall_s": 6.66782069997862,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 1796,
+              "draft_n_accepted": 785,
+              "predicted_ms": 4974.2022,
+              "predicted_n": 1024,
+              "predicted_per_second": 205.66112089291425,
+              "predicted_per_token_ms": 4.862367741935484,
+              "prompt_ms": 1691.6891,
+              "prompt_n": 6857,
+              "prompt_per_second": 4053.345263027349,
+              "prompt_per_token_ms": 0.24670980020417094
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 6857
+          }
+        },
+        {
+          "label": "stable",
+          "rep": 0,
+          "task": "scheduler",
+          "prompt": 11502,
+          "output": 1024,
+          "prompt_sha256": "8e12634dc43eb5be6dd8e00b9b6b0daa17f46e7bf992101ad793519d9762f5f1",
+          "output_sha256": "399869a109704f36eaea4f92d672be0487ab73ab1067c7944d4cc4579c7dea93",
+          "wall_s": 9.584843899996486,
+          "result": {
+            "stop_type": "limit",
+            "timings": {
+              "cache_n": 0,
+              "draft_n": 2259,
+              "draft_n_accepted": 702,
+              "predicted_ms": 6682.0909,
+              "predicted_n": 1024,
+              "predicted_per_second": 153.09579221677453,
+              "predicted_per_token_ms": 6.53185816226784,
+              "prompt_ms": 2877.6834999999996,
+              "prompt_n": 11502,
+              "prompt_per_second": 3996.96491987392,
+              "prompt_per_token_ms": 0.25018983655016513
+            },
+            "tokens_cached": 0,
+            "tokens_evaluated": 11502
+          }
+        }
+      ]
+    }
+  ],
+  "first_divergence": [
+    {
+      "case": "candidate-k7-n0-pdefault-a0-r0",
+      "task": "mmq",
+      "first_difference_1based": 208,
+      "control_id": 17758,
+      "draft_id": 8570
+    },
+    {
+      "case": "candidate-k7-n0-pdefault-a0-r0",
+      "task": "scheduler",
+      "first_difference_1based": 37,
+      "control_id": 6761,
+      "draft_id": 791
+    },
+    {
+      "case": "stable-k5-n0-pdefault-a0-r0",
+      "task": "mmq",
+      "first_difference_1based": 130,
+      "control_id": 3905,
+      "draft_id": 369
+    },
+    {
+      "case": "stable-k5-n0-pdefault-a0-r0",
+      "task": "scheduler",
+      "first_difference_1based": 37,
+      "control_id": 6761,
+      "draft_id": 791
+    },
+    {
+      "case": "stable-k5-n24-pdefault-a0-r0",
+      "task": "mmq",
+      "first_difference_1based": 208,
+      "control_id": 17758,
+      "draft_id": 8570
+    },
+    {
+      "case": "stable-k5-n24-pdefault-a0-r0",
+      "task": "scheduler",
+      "first_difference_1based": 37,
+      "control_id": 6761,
+      "draft_id": 791
+    },
+    {
+      "case": "stable-k7-n0-pdefault-a0-r0",
+      "task": "mmq",
+      "first_difference_1based": 208,
+      "control_id": 17758,
+      "draft_id": 8570
+    },
+    {
+      "case": "stable-k7-n0-pdefault-a0-r0",
+      "task": "scheduler",
+      "first_difference_1based": 37,
+      "control_id": 6761,
+      "draft_id": 791
+    },
+    {
+      "case": "stable-k7-n24-pdefault-a0-r0",
+      "task": "mmq",
+      "first_difference_1based": 208,
+      "control_id": 17758,
+      "draft_id": 8570
+    },
+    {
+      "case": "stable-k7-n24-pdefault-a0-r0",
+      "task": "scheduler",
+      "first_difference_1based": 37,
+      "control_id": 6761,
+      "draft_id": 791
+    }
+  ],
+  "native_logprob_probe": {
+    "source_sha256": "0550ef6859efa4746250c827303bcf67823690d060e8ebce93ffb304197602bb",
+    "exe_sha256": "bc328571239cdd4e1a70a2a4d9055db6faeb74304d79aa5f5a937df95389f4fa",
+    "prompt_sha256": "c758e98dd0b91965cf549c334c6690c745aaf1232a1060480acf2732dc7f9dc0",
+    "context": 196608,
+    "physical_kv": 227008,
+    "ngram": 0,
+    "results": {
+      "0": {
+        "row37": {
+          "id": 6761,
+          "logprob": -1.67275429,
+          "top": {
+            "6761": -1.67275429,
+            "791": -1.70573044,
+            "63520": -1.91618347,
+            "6937": -2.5249958,
+            "10856": -2.61605644,
+            "11330": -2.96759987,
+            "3817": -3.08162308,
+            "1510": -3.16247749,
+            "264": -3.57188988,
+            "2468": -3.83872032,
+            "2713": -3.92741585,
+            "1754": -3.96108437,
+            "10885": -4.22716713,
+            "43303": -4.66952896,
+            "28258": -4.94003487,
+            "16401": -5.02120018,
+            "7658": -5.14407539,
+            "1350": -5.21462059,
+            "10839": -5.36903572,
+            "829": -5.43069077
+          }
+        },
+        "output_sha256": "794acc97a65378e7e59233a4818588af74ce3a4f76638c6244ed8ef3784ca357",
+        "logprobs_on_off_exact": true
+      },
+      "7": {
+        "row37": {
+          "id": 791,
+          "logprob": -1.6667614,
+          "top": {
+            "791": -1.6667614,
+            "6761": -1.70296669,
+            "63520": -1.92259789,
+            "6937": -2.51207161,
+            "10856": -2.69015884,
+            "3817": -2.95878792,
+            "11330": -2.99566841,
+            "1510": -3.10988235,
+            "264": -3.66307068,
+            "2468": -3.83241653,
+            "2713": -3.90806389,
+            "1754": -4.0400753,
+            "10885": -4.19633293,
+            "43303": -4.68098831,
+            "28258": -4.97043037,
+            "16401": -5.03346634,
+            "7658": -5.12087059,
+            "1350": -5.23116493,
+            "10839": -5.35772133,
+            "1558": -5.37699127
+          }
+        },
+        "output_sha256": "af459abe106b2561186782504ffc9c4a8bdebc670a40764d559bc0c756fcad9c",
+        "logprobs_on_off_exact": true
+      }
+    }
+  },
+  "ctest": {
+    "passed": 18,
+    "tests": [
+      {
+        "name": "ninfer_public_api_test",
+        "seconds": 0.0
+      },
+      {
+        "name": "ninfer_startup_speculative_calibration_test",
+        "seconds": 0.0
+      },
+      {
+        "name": "ninfer_prefill_pacing_test",
+        "seconds": 0.58
+      },
+      {
+        "name": "ninfer_cli_options_test",
+        "seconds": 0.07
+      },
+      {
+        "name": "ninfer_openai_schema_test",
+        "seconds": 0.08
+      },
+      {
+        "name": "ninfer_openai_responses_test",
+        "seconds": 0.07
+      },
+      {
+        "name": "ninfer_anthropic_schema_test",
+        "seconds": 0.06
+      },
+      {
+        "name": "ninfer_serve_options_test",
+        "seconds": 0.1
+      },
+      {
+        "name": "ninfer_text_completion_test",
+        "seconds": 0.07
+      },
+      {
+        "name": "ninfer_serve_metrics_test",
+        "seconds": 0.07
+      },
+      {
+        "name": "ninfer_request_log_test",
+        "seconds": 0.1
+      },
+      {
+        "name": "ninfer_ngram_proposer_test",
+        "seconds": 0.25
+      },
+      {
+        "name": "ninfer_ngram_archive_test",
+        "seconds": 0.09
+      },
+      {
+        "name": "ninfer_ngram_graph_planning_test",
+        "seconds": 0.11
+      },
+      {
+        "name": "ninfer_target_logprobs_test",
+        "seconds": 0.22
+      },
+      {
+        "name": "ninfer_readout_logprobs_test",
+        "seconds": 0.21
+      },
+      {
+        "name": "ninfer_dflash2_ops_test",
+        "seconds": 1.93
+      },
+      {
+        "name": "ninfer_speculative_round_test",
+        "seconds": 67.74
+      }
+    ],
+    "log_sha256": "1e1dbf3ee6a3daeec0ae7c88a3e44f5179fc6a07b03d34535a27294b63f71799"
+  },
+  "near_limit": {
+    "case": "candidate-k7-n24-pdefault-a0-r0",
+    "metadata": {
+      "build": "candidate",
+      "rep": 0,
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "exe_version": "ninfer-serve rtx4090-roadmap-20261201+rtx4090-v0.1.8-251-ga6854c9d9",
+      "exe_sha256": "58d6fd6628173b33db887fe05e3039bea475549e91865992632ff1d47612490d",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "77689aa634ab789f94cacef6ea8c0a790d1c640dc856eab471684f1dc5348a23",
+        "ninfer_kernels.dll": "025e7f7994922d75be1c46425efadca629511304503fedf7188d7b64d5a9b6c2"
+      },
+      "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer",
+      "args": [
+        "--model-id",
+        "qwen3.8-27b",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "18587",
+        "--device",
+        "0",
+        "--max-context",
+        "196608",
+        "--kv-capacity",
+        "auto",
+        "--kv-headroom-mib",
+        "1024",
+        "--kv-dtype",
+        "rk8v4",
+        "--gdn-state-fp16",
+        "--max-concurrency",
+        "1",
+        "--kv-lease-growth",
+        "--spec",
+        "dflash2",
+        "--draft-tokens",
+        "7",
+        "--ngram-draft-tokens",
+        "24",
+        "--ngram-min-match",
+        "12",
+        "--prefill-chunk",
+        "4096",
+        "--use-alt-prefix-caching",
+        "--host-cache-mib",
+        "24576",
+        "--device-profile",
+        "auto",
+        "--structured-output",
+        "--vision",
+        "--vision-residency",
+        "overlay",
+        "--default-reasoning-effort",
+        "xhigh",
+        "--default-thinking-budget",
+        "16384",
+        "--recover-invariant-failures",
+        "--log-stats-interval-ms",
+        "5000",
+        "--request-log-jsonl",
+        "<isolated benchmark journal>",
+        "--request-log-max-mib",
+        "200",
+        "--request-log-keep",
+        "3"
+      ],
+      "corpus_sha256": "fbd5ee75ed3e9282d29f24e33c1050e5f3419b58299d3e5a293bc31ec4a0389c"
+    },
+    "requests": [
+      {
+        "label": "candidate",
+        "rep": 0,
+        "task": "fixed",
+        "prompt": 195000,
+        "output": 1024,
+        "prompt_sha256": "4288e18dc45fac03e0505d43b15e8cc9ad50d04a1a11ead96ff86bd71efbc2db",
+        "output_sha256": "561ade99cb778518cc50880ae8cf75cf6a42bcc42f6cf3c2a3cf44f8d26fd22b",
+        "wall_s": 77.35493860000861,
+        "result": {
+          "stop_type": "limit",
+          "timings": {
+            "cache_n": 0,
+            "draft_n": 983,
+            "draft_n_accepted": 982,
+            "predicted_ms": 2024.1066999999998,
+            "predicted_n": 1024,
+            "predicted_per_second": 505.40813881007364,
+            "predicted_per_token_ms": 1.9785989247311826,
+            "prompt_ms": 75265.6348,
+            "prompt_n": 195000,
+            "prompt_per_second": 2590.8238270781185,
+            "prompt_per_token_ms": 0.3859776143589744
+          },
+          "tokens_cached": 0,
+          "tokens_evaluated": 195000
+        }
+      }
+    ],
+    "peak_board_mib": 22696,
+    "peak_temp_c": 78.47,
+    "physical_kv_tokens": 227008
+  }
+}
