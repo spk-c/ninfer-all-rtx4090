@@ -111,3 +111,18 @@ at peak temperatures of 80.95 and 80.87 °C, respectively. These timed samples
 establish exact greedy outputs and small elapsed differences for these uncached
 C1 prompts. The fixed corpus produced substantial n-gram reuse during generation
 and does not qualify sampled reasoning throughput.
+
+## Post-thinking sampling smoke
+
+On the native Inkling candidate, explicit request sampling and equivalent
+server defaults both passed natural and budget-forced closure over OpenAI
+Chat Completions SSE. All four streams ended with a finish reason, usage, and
+`[DONE]`. The two configurations produced identical reasoning text, answer
+text, usage, and draft counts for each case.
+
+Natural closure recorded 460 model thinking tokens, 463 fallback steps, and
+42 DFlash2 rounds after sampling switched. The budget of eight recorded eight
+model thinking tokens, 27 control tokens, nine fallback steps, and 210 DFlash2
+rounds. The raw `/completion` control used no post-thinking sampler in either
+server configuration and returned the same 96 greedy IDs. This is a protocol
+and scheduling smoke on the sync candidate with DFlash2 K5 and RK8V4.
