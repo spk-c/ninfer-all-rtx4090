@@ -1025,8 +1025,11 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
         float * dst_partial = nullptr, const int partial_stride = 0) {
 
     // async_tiles: 0 for the synchronous loop, else the staging copy's width in bytes.
-    static_assert(!async_tiles || (ggml_cuda_mmq_async_tiles_supported(type, J, fallback) &&
-                                   ggml_cuda_mmq_async_word_supported(type, async_tiles)),
+    static_assert(!async_tiles ||
+                  (async_tiles == -1 && (type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ3_XXS) &&
+                   J == 128 && !fallback && prec_src1 == GGML_PREC_Q8) ||
+                  (ggml_cuda_mmq_async_tiles_supported(type, J, fallback) &&
+                   ggml_cuda_mmq_async_word_supported(type, async_tiles)),
                   "async tiles are staged for steps of whole 8-byte words at J = 16, 32, 64 and 128 only");
 
     constexpr int              warp_size  = ggml_cuda_get_physical_warp_size();
@@ -1059,7 +1062,26 @@ static __device__ __forceinline__ void mul_mat_q_process_tile(
     constexpr int sz = sizeof(block_q8_1_mmq) / sizeof(int);
 
 #if defined(MMQ_ASYNC_TILES_AVAILABLE)
-    if constexpr (async_tiles) { // NInfer
+    if constexpr (async_tiles == -1) { // Experimental IQ3 activation-only staging.
+        int * tile_y_next = tile_x + I*ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
+        ggml_cuda_mmq_stage_tile_y<J, nwarps * warp_size>(tile_y, y + ncols_y * (kb0_start * qk / ne_block) * sz);
+        for (int kb0 = kb0_start; kb0 < kb0_stop; kb0 += blocks_per_iter) {
+            // Keep the ordinary IQ3 weight loader; its 98/110-byte blocks need no new alignment.
+            load_tiles(x, tile_x, offset_x + kb0, tile_x_max_i, stride_row_x);
+            cp_async_wait_all();
+            __syncthreads();
+            ggml_cuda_mmq_stage_tile_y<J, nwarps * warp_size>(tile_y_next, y + ncols_y * ((kb0 * qk / ne_block) * sz + sz));
+            vec_dot(tile_x, tile_y, sum, 0);
+            cp_async_wait_all();
+            __syncthreads();
+            const int next = kb0 + blocks_per_iter;
+            if (next < kb0_stop) {
+                ggml_cuda_mmq_stage_tile_y<J, nwarps * warp_size>(tile_y, y + ncols_y * (next * qk / ne_block) * sz);
+            }
+            vec_dot(tile_x, tile_y_next, sum, MMQ_TILE_NE_K);
+            __syncthreads();
+        }
+    } else if constexpr (async_tiles) { // NInfer
         int * tile_y_next = tile_x + I*ggml_cuda_mmq_get_sram_stride(type, J, fallback, prec_src1);
         int * x_raw       = tile_y_next + J*MMQ_TILE_Y_K;
 

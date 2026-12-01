@@ -8,6 +8,8 @@
 #include "../../common/device_route_lookup.h"
 
 #include <climits>
+#include <cstdlib>
+#include <cstdio>
 #include <cstdint>
 #include <mutex>
 #include <type_traits>
@@ -239,6 +241,31 @@ void matrix_product_impl(const void* weight, std::int64_t row_bytes, int rows, i
     const int stride_row      = static_cast<int>(row_bytes / block_bytes);
     const auto run = [&](auto tile) {
         constexpr int J = decltype(tile)::value;
+        // Isolated experimental DLL only. Preserve default and stream-K geometry.
+        if constexpr ((type == GGML_TYPE_IQ3_S || type == GGML_TYPE_IQ3_XXS) && J == 128) {
+            static const bool enabled = [] {
+                const char* value = std::getenv("NINFER_IQ3_ACTIVATION_STAGE");
+                return value && value[0] == '1' && value[1] == '\0';
+            }();
+            if (enabled && device_facts().cc == 890 && columns >= 1024 && columns % 128 == 0 &&
+                k % 256 == 0 && rows % launch.I == 0 &&
+                reinterpret_cast<std::uintptr_t>(activation) % 16 == 0) {
+                MatrixLaunch staged = launch;
+                staged.shared += GGML_PAD(J * sizeof(block_q8_1_mmq), launch.threads * sizeof(int));
+                if (staged.shared <= device_facts().shared_per_block_optin) {
+                    static const bool reported = [&] {
+                        std::fprintf(stderr, "EXPERIMENT IQ3 activation-only type=%d rows=%d k=%d columns=%d shared=%zu\\n",
+                                     int(type), rows, k, columns, staged.shared);
+                        return true;
+                    }();
+                    (void)reported;
+                    launch_matrix<type, J, Dst, accumulate, -1>(staged, x, stride_row, rows, k, y,
+                                                                   columns, out, out_column_stride, f,
+                                                                   stream, partial);
+                    return;
+                }
+            }
+        }
         if constexpr (async_matrix_built<type>()) {
             constexpr int word = ggml_cuda_mmq_async_word(type);
             if (launch.async == word) {
