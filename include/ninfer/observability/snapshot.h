@@ -68,8 +68,9 @@ struct RuntimeStats {
     // Decode batch executions and the sum of their batch sizes.
     std::uint64_t decode_rounds             = 0;
     std::uint64_t decode_row_rounds         = 0;
-    // Prefill passes that computed the last prompt chunks of several requests at once, and the
-    // sum of the requests in them.
+    // Prefill passes that computed prompt steps of several requests at once (a Qwen3.5-core
+    // model's last chunks, the GGUF families' next steps of text prompts), and the sum of the
+    // requests in them.
     std::uint64_t shared_prefill_passes     = 0;
     std::uint64_t shared_prefill_requests   = 0;
     std::uint32_t running_requests          = 0;
@@ -171,6 +172,10 @@ struct RuntimeStats {
     std::uint32_t host_state_occupied_slots            = 0;
     std::uint32_t device_main_kv_occupied_pages        = 0;
     std::uint32_t device_backend_kv_occupied_pages     = 0;
+    // Tokens the device KV holds in an Engine without KV pages (Gemma 4, Flint, DeepSeek-V4.1,
+    // Inkling 2, Qwen3.8-Flash-Next): the sum of its sequences' cached lengths, a retained
+    // conversation's included. Zero where KV pages count the occupancy.
+    std::uint64_t device_kv_occupied_tokens            = 0;
     // Un-written growth reservation held by active requests, split out of the occupied totals
     // above. Occupancy alone cannot distinguish KV that exists from KV a request is merely still
     // entitled to, which is what made context-cache starvation invisible in the request log.
@@ -324,6 +329,8 @@ struct LoadSummary {
     std::string architecture;
     std::string model_name;
     std::string cuda_sync_mode;
+    // How the process reaches its GPUs: WDDM with Windows' GPU scheduling, WSL2 or native Linux.
+    std::string driver_model;
     std::vector<std::string> weight_formats;
     std::string prefill_signature;
     // SHA-256 (hex) over the control vectors every request runs with (EngineOptions::

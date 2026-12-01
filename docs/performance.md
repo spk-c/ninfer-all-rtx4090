@@ -913,6 +913,24 @@ The [MXFP8 tune](https://huggingface.co/WaveCut/Qwen3.8-27B-MXFP8-CRACK-NInfer-v
 large for 16 GB. On the TITAN RTX (engine, `rk8v4`) it prompts at 810 tok/s (512 tokens) and 832
 (2,048) and decodes at 30.9.
 
+## Looped Qwen3.8-27B
+
+Jason Titus's [loop adapter](looped-qwen.md) (three passes over layers 24-39 with LoopCD) on each base,
+one RTX 4090 (450 W), November 30, 2026. CLI, the code prompt of [the guide](looped-qwen.md#drafting),
+384 tokens, decode in tok/s:
+
+| Base with the overlay | `T = 1` | `T = 3` | MTP 3, `T = 3` | DFlash2 7, `T = 3` |
+|---|---:|---:|---:|---:|
+| Official Qwen3.8-27B | 54.2 | 35.0 | 100.2 | 167.2 |
+| Qwen3.8-27B GSQ-RCO IQ3_S | 70.3 | 44.5 | 121.4 | 171.4 |
+| Ternary Bonsai 2.5 PTQ1_0 | 123.6 | 73.1 | 152.1 | |
+| Ternary Bonsai 2.5 PQ2_0 | 105.6 | 64.3 | 162.7 | |
+| Ternary Bonsai 2 | 105.6 | 64.3 | 169.6 | 252.7 |
+
+Prompts through `ninfer-serve` after a warm-up request: the official artifact reads 2,278 tokens at
+2,706 tok/s at `T = 1` and 1,672 at `T = 3`, Bonsai 2.5 PTQ1_0 at 4,709 and 2,840. Draft counts,
+two cards, the RTX PRO 6000 and AIME 2025 are in [the guide's measurements](looped-qwen.md#measurements).
+
 ## Qwen3.6-35B-A3B
 
 - **One RTX 3090** (capped at 315 W, the official `groupwise-int` artifact, 19.6 GiB of weights),
@@ -1137,6 +1155,22 @@ A round of more than eight requests decodes without drafts; eight or fewer verif
 
 At `--max-concurrency 8` eight requests decode 139.4 tok/s.
 
+### Prompt spans with device experts
+
+`ninfer-serve --max-concurrency 32 --max-context 2048 --kv-dtype bf16 --ngram-table <table>`, the
+experts on the GPU, `serve_load.py --profile chat`: N short-chat requests of 256 tokens arrive
+together, EOS ignored; the median first token, tok/s over the whole load (`aggregate_tps`) and while
+all N decode at once (`steady_tps`). A40, GSQ-RCO Coder IQ1_M with the IQ4_NL table, November 28,
+one run each. Before is `4d26602349`, whose prompt steps with device experts were one chunk each;
+current packs the prompts' chunks into [spans](qwen3-8-flash-next.md#execution).
+
+| N | Build | First token, ms | Aggregate | Steady |
+|---:|---|---:|---:|---:|
+| 8 | before | 1,249.5 | 141.24 | 153.24 |
+| | current | 618.9 | 148.54 | 154.44 |
+| 32 | before | 6,070.0 | 187.44 | 216.27 |
+| | current | 2,767.1 | 204.96 | 218.88 |
+
 ### Quality
 
 The first 72 KB of the WikiText sample in `perplexity-1m`, 2,560-token windows advancing by 1,024,
@@ -1286,6 +1320,119 @@ with a 7,168 MiB cache Gemma 4 26B decoded 387.14 at 64 requests against 571.85 
 kernels. Flint on the RTX 3090 (`--max-context 1024`: 64 sequences of 2,048 tokens do not fit
 beside the cache) decoded 120.17 / 125.54 / 153.92 at 32 / 48 / 64 requests with the route table's
 kernel and 125.27 / 129.15 / 167.15 on the vector kernels, 167.54 with the default.
+
+### Shared prompt passes
+
+`ninfer-serve --max-concurrency 64 --max-context 2048 --kv-dtype rk8v4` (Gemma 4 31B
+`--max-concurrency 16`: 64 sequences of 2,048 tokens do not fit beside its weights; DeepSeek-V4.1
+`--kv-dtype bf16 --expert-residency host` with its Engram table; Inkling 2 host rows
+`--expert-residency host --expert-cache-mib 4096`), `serve_load.py --profile chat`: N short-chat
+requests of 256 tokens arrive together, EOS ignored; the median and the last first token (ms),
+tok/s over the whole load (`aggregate_tps`) and while all N decode at once (`steady_tps`). A40, November 28, one run each
+(Inkling 2 with host experts: two loads on one server each, both shown). Before is `4d26602349`,
+which prefilled the prompts one at a time; current runs their steps in [shared prompt
+passes](serving.md#execution-behavior).
+
+| Model | N | Build | First token, median | Last first token | Aggregate | Steady |
+|---|---:|---|---:|---:|---:|---:|
+| Gemma 4 26B-A4B, QAT Q4_0 | 8 | before | 361.8 | 654.2 | 392.88 | 436.23 |
+|  |  | current | 198.8 | 199.9 | 424.06 | 439.30 |
+|  | 64 | before | 3,332.4 | 7,853.3 | 938.82 | 1,444.24 |
+|  |  | current | 846.1 | 905.6 | 1,377.42 | 1,483.37 |
+| Gemma 4 31B, QAT Q4_0 | 8 | before | 832.5 | 1,538.4 | 150.80 | 167.63 |
+|  |  | current | 521.6 | 522.4 | 161.77 | 167.72 |
+|  | 16 | before | 1,649.4 | 3,209.5 | 264.36 | 328.38 |
+|  |  | current | 873.8 | 875.9 | 308.79 | 328.73 |
+| Flint, UD-Q4_K_XL | 8 | before | 317.7 | 566.0 | 415.28 | 456.80 |
+|  |  | current | 185.9 | 187.2 | 444.86 | 461.00 |
+|  | 64 | before | 3,247.8 | 7,849.9 | 819.50 | 1,132.88 |
+|  |  | current | 613.7 | 698.9 | 1,175.54 | 1,229.03 |
+| Inkling 2 Mini, UD-IQ4_XS | 8 | before | 632.9 | 1,042.4 | 206.33 | 223.64 |
+|  |  | current | 347.4 | 348.7 | 216.91 | 223.60 |
+|  | 64 | before | 5,692.6 | 13,685.4 | 500.57 | 726.81 |
+|  |  | current | 1,358.7 | 1,417.3 | 724.27 | 768.95 |
+| Inkling 2 Mini, host experts | 8 | before | 3,297.9 | 5,161.8 | 98.70 | 127.77 |
+|  |  | current | 1,371.7 | 1,372.8 | 119.05 | 128.42 |
+|  | 64 | before | 25,171.0 / 26,544.2 | 63,474.4 / 64,780.4 | 132.67 / 131.54 | 216.34 / 216.57 |
+|  |  | current | 2,587.4 / 2,710.8 | 2,724.3 / 2,851.4 | 207.75 / 198.01 | 213.26 / 203.41 |
+| DeepSeek-V4.1-Flash, IQ1_M, host experts | 8 | before | 2,518.5 | 4,519.5 | 72.21 | 83.17 |
+|  |  | current | 2,746.9 | 2,747.9 | 76.10 | 84.09 |
+|  | 64 | before | 19,640.3 | 54,196.8 | 116.62 | 149.15 |
+|  |  | current | 5,813.1 | 6,187.2 | 166.69 | 176.57 |
+
+A shared pass gives all its prompts their first tokens together: DeepSeek-V4.1's eight first
+tokens came after one 2.7 s pass, later than the median of eight passes one after another and
+1.8 s before the last of them.
+
+Steady decode is the same code in both builds; its window differs. Before, the last prompts
+prefilled while the first requests decoded, so the window began late and, at 64 requests, without
+the prefill rounds the earlier tok/s figures include. With host experts the device cache then held
+the replies' experts when all 64 decoded: 63-68% of the routes hit it. Current starts all 64 replies
+within 3 s of a cache that the prompts' routes placed: it decoded 320 tok/s for the first 5 s
+(72% hits), fell to 179-192 tok/s while the cache traded the prompts' experts for the replies'
+(48-58% hits, 25-60 s into the load) and recovered to 205 tok/s (62%); the whole load took 78.9 and
+82.7 s against 123.5 and 124.6 s.
+
+### Prompt spans with host and disk experts
+
+`ninfer-serve --max-concurrency 1 --max-context 16384 --expert-residency host|disk`, with
+`--expert-cache-mib 2048` or the automatic cache, `serve_load.py --profile document
+--prompt-tokens 12000 --clients 1`: one document prompt of 10,615 to 11,726 tokens with the chat
+template, a warm load and a timed one; the timed load's first token (ms) and the server's prefill
+rate, and the decode rate of a 96-token greedy answer over a fixed 48,000-character document, whose
+text both builds give the same. One RTX 4090 (PCIe 4.0 x16, 450 W, a 96-thread host with 503 GB of
+RAM, disk experts read from a warm page cache), November 28, one run each. Before is `fffc5c73b1`,
+which ran a prompt chunk by chunk; current runs it in [spans](gemma4.md#expert-residency) (the span
+column, tokens; none where the cache holds every expert).
+
+| Model | Experts | Build | Span | First token, ms | Prefill tok/s | Decode tok/s |
+|---|---|---|---:|---:|---:|---:|
+| Gemma 4 26B-A4B, QAT Q4_0 | host, 2 GiB cache | before | | 2,606 | 4,250 | 166.1 |
+| | | current | 16,384 | 1,094 | 10,200 | 170.0 |
+| | disk, 2 GiB cache | before | | 9,331 | 1,190 | 14.4 |
+| | | current | 16,384 | 2,463 | 4,500 | 14.0 |
+| | host, automatic cache | before | | 739 | 15,900 | 329.3 |
+| | | current | | 737 | 15,900 | 330.1 |
+| Inkling 2 Mini, UD-IQ4_XS | host, 2 GiB cache | before | | 6,310 | 1,870 | 64.5 |
+| | | current | 16,384 | 2,447 | 4,910 | 62.9 |
+| | disk, 2 GiB cache | before | | 22,271 | 548 | 6.0 |
+| | | current | 16,384 | 6,037 | 2,260 | 6.3 |
+| | host, automatic cache | before | | 1,669 | 7,280 | 173.3 |
+| | | current | | 1,673 | 7,270 | 173.3 |
+| Flint, UD-Q4_K_XL | host, 2 GiB cache | before | | 4,989 | 2,130 | 86.6 |
+| | | current | 16,384 | 1,445 | 7,380 | 90.7 |
+| | disk, 2 GiB cache | before | | 15,030 | 707 | 11.7 |
+| | | current | 16,384 | 3,248 | 3,280 | 12.1 |
+| | host, automatic cache | before | | 1,031 | 10,800 | 175.6 |
+| | | current | 16,384 | 857 | 13,300 | 175.1 |
+
+The automatic caches of Gemma 4 26B (3,840 slots) and Inkling 2 (3,072) hold every expert on this
+card, so a chunk copies nothing and the current build runs those prompts chunk by chunk; Flint's
+(10,471 of 12,032 experts) does not. The costs, measured in the same runs:
+
+- **Memory.** With a fixed cache a span's rows stay in the workspace: 264 MiB more for Gemma 4 26B,
+  192 MiB for Flint and 3,600 MiB for Inkling 2 (a whole call's buffers for each of 8 chunks; peak
+  12,138 MiB against 8,538). Beside the automatic cache the span borrows them, and the first decode
+  steps after it miss the experts it displaced: Flint's first request (4 tokens) decoded at 112.9
+  and 117.9 tok/s against 144.4, its later ones at the same rate.
+- **Spans beside a cache that holds every expert.** A first version ran spans there too: Gemma 4
+  26B's first token came 781 to 830 ms after the prompt against 724 to 749, and its first request
+  decoded at 109.3 tok/s against 245.5 (Inkling 2: 1,688 against 1,669 ms).
+- **A span is one prompt step.** Other requests decode before and after it, not between its
+  chunks. With `--max-concurrency 2` and the 2 GiB cache, a streaming 400-token greedy essay while
+  a 48,000-character document prefilled: the essay's longest gap grew from 515, 1,064 and 950 ms
+  to 1,085, 2,409 and 1,538 ms (Gemma 4, Inkling 2, Flint), its gaps over 200 ms summed 1.09, 2.41
+  and 1.54 s against 1.89, 6.23 and 5.19 s, and the document's first token came after 2.38, 4.59
+  and 2.38 s against 4.37, 9.03 and 6.62 s.
+- **A message checkpoint moves to a span's end.** Two questions over one message of 4,357 to 4,866
+  tokens with host experts and a 2 GiB cache: before, the first question kept a checkpoint at a
+  chunk end and the second reused 2,048 (Gemma 4, Flint) or 4,096 (Inkling 2) tokens; current runs
+  the message in one span and keeps none. With 8 output tokens the first question took 860, 1,720
+  and 1,250 ms against 1,540, 3,370 and 2,720 (Gemma 4, Inkling 2, Flint), the second 730, 1,560
+  and 1,090 ms against 1,010, 1,160 and 1,760: Inkling 2's second question is 400 ms slower. A
+  lab build that kept the checkpoint at the chunk end, its span ending there, took 1,240, 2,730
+  and 2,000 ms for the first question and 720, 1,160 and 1,040 ms for the second, slower over the
+  two on all three.
 
 ## Flint
 
@@ -1511,4 +1658,7 @@ a verification evaluates K+1 columns in one pass where plain decode evaluates on
 evaluates several requests together, and the different reduction orders can flip a near-tied
 argmax. MTP and DFlash2 outputs differ from each other and from plain greedy decoding, and DFlash2's
 output varies with the draft count, without a measurable perplexity cost
-([batch composition](device-profiles.md#batch-composition)).
+([batch composition](device-profiles.md#batch-composition)). Plain decode and MTP give the same
+output with CUDA Graphs and eagerly; DFlash2's eager rounds give another output than its graphed
+ones (RTX 4090, the official and GSQ-RCO IQ3_S Qwen3.8-27B artifacts, with and without a loop
+adapter).

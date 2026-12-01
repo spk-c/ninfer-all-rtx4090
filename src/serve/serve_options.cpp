@@ -1,6 +1,7 @@
 #include "serve/serve_options.h"
 #include "product/hub/hub.h"
 #include "product/kv_resident_options.h"
+#include "product/loop_depth_options.h"
 #include "product/loop_kv_options.h"
 #include "product/option_layers.h"
 #include "product/ngram_table_options.h"
@@ -257,6 +258,7 @@ std::string serve_usage_text(const char* argv0) {
            "  --tensor-split A,B,...        relative share of each --devices entry (default:\n"
            "                                by each card's measured bandwidth and free memory)\n" +
            std::string(product::kTensorAttentionHelp) +
+           std::string(product::kExpertPlacementHelp) +
            std::string(product::kTensorParallelTransportHelp) +
            std::string(product::kTensorParallelPartialsHelp) +
            std::string(product::kInvariantAttentionHelp) +
@@ -274,6 +276,8 @@ std::string serve_usage_text(const char* argv0) {
            std::string(ninfer::product::kHybridExpertHelp) +
            std::string(ninfer::product::kNgramTableHelp) +
            "  --no-cuda-graph               decode without CUDA Graphs (on by default)\n"
+           "  --cuda-graph                  CUDA Graphs also for host or disk experts on\n"
+           "                                Windows and WSL2, which decode eagerly by default\n"
            "  --cuda-graph-allowance-mib N  CUDA Graph driver-state allowance taken from the\n"
            "                                KV sizing budget (default 0: computed per\n"
            "                                profile)\n"
@@ -386,6 +390,7 @@ std::string serve_usage_text(const char* argv0) {
            "                                fp16: Flash-Next, Gemma 4 and Flint; mxfp8:\n"
            "                                Inkling 2 (its default)\n" +
            std::string(product::kKvResidentHelp) + std::string(product::kLoopKvHelp) +
+           std::string(product::kLoopDepthHelp) +
            "\n"
            "CONTEXT CACHE\n"
            "  The hybrid prefix cache is the default. Pipeline --devices, --no-prefix-reuse,\n"
@@ -1383,6 +1388,10 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
                                           [&] { return require_value(arg.c_str()); })) {
             continue;
         }
+        if (product::parse_loop_depth_option(arg, options.loop_depth,
+                                             [&] { return require_value(arg.c_str()); })) {
+            continue;
+        }
         if (arg == "--stage-layers") {
             options.stage_layers = parse_stage_layers(require_value("--stage-layers"));
             continue;
@@ -1392,6 +1401,11 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
         }
         if (arg == "--tensor-split") {
             options.tensor_split = product::parse_tensor_split(require_value("--tensor-split"));
+            continue;
+        }
+        if (arg == "--expert-placement") {
+            options.expert_placement =
+                product::parse_expert_placement(require_value("--expert-placement"));
             continue;
         }
         if (arg == "--tensor-attention") {
@@ -1552,7 +1566,9 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
             vision_max_merged_explicit       = true;
             continue;
         }
-        if (product::switch_option(arg, "cuda-graph", [&](bool on) { options.use_cuda_graph = on; })) {
+        if (product::switch_option(arg, "cuda-graph", [&](bool on) {
+                options.cuda_graph_mode = on ? CudaGraphMode::On : CudaGraphMode::Off;
+            })) {
             continue;
         }
         if (arg == "--gpu-clock-floor") {
@@ -2073,6 +2089,7 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
     product::check_tensor_split(options.tensor_split, options.devices.size(),
                                 options.tensor_parallel);
     product::check_tensor_attention(options.tensor_attention, options.tensor_parallel);
+    product::check_expert_placement(options.expert_placement, options.tensor_parallel);
     product::check_tensor_parallel_transport(options.tensor_parallel_transport,
                                              options.tensor_parallel);
     product::check_tensor_parallel_partials(options.tensor_parallel_prompt_partials,
@@ -2175,7 +2192,7 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
         throw product::OptionConflict({"default-reasoning-effort", "thinking"},
                                       "--default-reasoning-effort conflicts with --no-thinking");
     }
-    if (options.cuda_graph_allowance_mib != 0 && !options.use_cuda_graph) {
+    if (options.cuda_graph_allowance_mib != 0 && options.cuda_graph_mode == CudaGraphMode::Off) {
         throw product::OptionConflict(
             {"cuda-graph-allowance-mib", "cuda-graph"},
             "--cuda-graph-allowance-mib requires CUDA graphs (omit --no-cuda-graph)");

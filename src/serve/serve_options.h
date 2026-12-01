@@ -99,6 +99,7 @@ struct ServeOptions {
     // The relative size of each device's tensor-parallel share. Empty lets the engine choose.
     std::vector<double> tensor_split;
     TensorAttention tensor_attention = TensorAttention::Heads;
+    ExpertPlacement expert_placement = ExpertPlacement::Contiguous;
     TensorParallelTransport tensor_parallel_transport = TensorParallelTransport::Auto;
     TensorParallelPartials tensor_parallel_prompt_partials = TensorParallelPartials::Fp32;
     bool invariant_attention         = false;
@@ -111,6 +112,7 @@ struct ServeOptions {
     KvCacheStorage kv_cache                = KvCacheStorage::BFloat16;
     bool kv_cache_automatic                = false; // no --kv-dtype (EngineOptions::kv_cache_automatic)
     LoopKvCache loop_kv                    = LoopKvCache::PerPass; // Inkling 2: --loop-kv
+    LoopDepthOptions loop_depth; // --loop-adapter, --loop-passes, --loop-cd-omega, --loop-cd-ref
     SpeculativeOptions speculative;
     bool ngram_native_sessions = false;
     ContextCacheOptions context_cache;
@@ -125,7 +127,7 @@ struct ServeOptions {
     bool enable_vision      = false;
     VisionResidency vision_residency       = VisionResidency::Resident;
     std::uint32_t vision_max_merged_tokens = 16384;
-    bool use_cuda_graph     = true;
+    CudaGraphMode cuda_graph_mode = CudaGraphMode::Auto;
     std::uint32_t gpu_clock_floor_mhz = 0;
     bool lm_head_q4         = false;
     bool lm_head_q6         = false;

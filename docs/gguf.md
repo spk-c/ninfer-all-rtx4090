@@ -47,9 +47,40 @@ sums](flint.md#f16-activation-sums)).
   idle (every format but `Q2_K` and `IQ2_XS`, whose slice products the compiler forms differently
   in another position). A `[gate; up]` pair of one type is one launch that writes
   `silu(gate) * up`. A layer's separate products of one input format (Inkling's query, gate,
-  relative, key and value rows; Gemma 4's and Flint's query, key and value parts of one block
-  type) share launches of up to four products and 10 blocks per SM, each product's rows computed
-  as alone, so the outputs are the same bits. `PTQ1_0` has kernels of its own: its bytes hold five
+  relative, key and value rows; Gemma 4's and Flint's query, key and value parts; the Qwen3.8-27B's
+  5120-wide inputs) share launches of up to four products and 10 blocks per SM by block type, K and
+  row size, whatever products of other types lie between them, each product's rows computed as
+  alone, so the outputs are the same bits. Below sm_90 the products at the 27B's widths (K = 5120,
+  6144, 10240 and 17408) in `IQ2_XXS`, `IQ2_XS`, `IQ2_S`, `IQ3_XXS`, `IQ3_S`, `IQ4_XS`, `Q2_K` and
+  `Q4_K` take kernels compiled for their K; on sm_90 and newer the kernel of a runtime K is faster
+  and takes them (there the compiled `IQ3_XXS` kernel at K = 17408 holds 248 registers a thread, two
+  blocks per SM). On an RTX 5090, greedy decode of the 27B in IQ3_S went from 108.3 to 109.3-109.4
+  tok/s, both orders, with the same tokens; at the runtime K an RTX 4090 ran 68.4-68.8 against 69.4
+  and an RTX A5000 45.1 against 46.3-46.5. On an RTX 5090, greedy decode of the 27B in IQ3_S ran
+  105.9 tok/s with only neighbouring products sharing and 106.7 with these launches, Inkling 2 Mini
+  224.3 and 226.0, in both orders; Gemma 4 26B-A4B ran 439.0 and 439.1 (438.8 in the reverse order),
+  and Flint 422.1 and 421.9 (421.7). In a graph captured on an sm_90+ device the launches
+  of one input's groups run as parallel branches of the graph, the group of fewest rows first; below
+  sm_90 they keep their order, since an RTX 3090 ran Inkling 2 2.6% and 4.0% slower with branches.
+  On an RTX 5090, greedy decode of the 27B in IQ3_S went from 105.7-106.1 to 107.9 tok/s and
+  Inkling 2 Mini from 224.0 to 226.2-226.4, both orders, with the same tokens; Ternary Bonsai 2.5
+  27B ran 189.0-189.1 either way. A Qwen3.5-core GDN layer's output gate (`z`) products that read
+  the norm's `q8_1` take a branch of the captured graph on every architecture
+  (`core/graph_branch.h`): the branch forks from the start of the layer's query, key and value
+  products and joins before the gated norm, so they run beside the convolution and the recurrence.
+  Greedy decode of the 27B in IQ3_S went from 108.4 to 109.9-110.0 tok/s on an RTX 5090, from
+  69.0-69.3 to 69.8-70.2 on an RTX 4090 and from 46.8-46.9 to 47.4 on an RTX A5000, both orders,
+  with the same tokens with and without MTP drafts; Ternary Bonsai 2.5 27B went from 78.4 to
+  79.0-79.1 on the A5000 and from 189.9-190.0 to 189.6 on the 5090, and Qwen3.6-35B-A3B's groupwise
+  artifact ran 435.8-436.0 either way on the 5090. The attention layer's gate products that read
+  the norm's `q8_1` take a branch the same way: it forks from the start of the query, key and value
+  products and joins before the attention, which applies the gate, so they run beside the query
+  and key norms and the rotation. Greedy decode of the 27B in IQ3_S went from 47.3-47.4 to
+  47.5-47.7 tok/s on an RTX A5000 and from 108.7 to 108.9 on an RTX 5090, Ternary Bonsai 2.5 27B
+  from 79.0-79.2 to 79.3-79.4 on the A5000 and from 185.2 to 186.5 on the 5090, with the same
+  tokens; an RTX 4090 ran the 27B 70.0-70.2 either way, and Qwen3.6-35B-A3B's groupwise artifact
+  ran 435.9-436.0 on the 5090. Qwen3.8-Flash-Next quantizes its GDN input
+  inside the projection and keeps its order. `PTQ1_0` has kernels of its own: its bytes hold five
   values that lie 16 (or 8) apart, so a slice's eight words come from different bytes and digits in
   each slice. One column (up to eight before sm_80) takes the lane kernel
   (`src/ops/linear/gguf/ggml_bridge_ptq1.cuh`): a lane takes whole 128-value blocks and walks their
@@ -99,6 +130,19 @@ sums](flint.md#f16-activation-sums)).
   Inkling 2 at 211.5, against 167.8-181.5 and 79.4-81.5 on either kernel and 78.7 on the vector
   kernels before wide calls had the CPU share ([host experts at up to 64
   requests](performance.md#gemma-4-flint-and-inkling-2-with-host-experts-at-up-to-64-requests)).
+- **Activations from their producers.** In a Qwen3.5-core call of up to eight columns, the kernel
+  that produces a GGUF product's input (the RMSNorm, the fused Hadamard rotations of Bonsai's
+  rotated rows, the SiLU and sigmoid gates, the GDN gating) writes its `q8_1` form, and the product
+  reads it without a separate quantization launch. The kernels compute `d = amax / 127` and the
+  codes `round(x / d)` without a division, by a correctly rounded reciprocal and one FMA
+  correction, which gives the division's bits for every BF16 input (`ninfer_q8_1_value_test` checks
+  every pair of BF16 values; magnitudes below 2^-112 keep the division). The RMSNorm of a 5,120-wide
+  row splits its `q8_1` stores over five CTAs: on an RTX 5090 it takes 1.55 µs, against 1.04 µs
+  plus 0.88 µs for the separate quantization. Single-request decode on an RTX 5090 went from 183.3
+  to 189.0-189.1 tok/s for Ternary Bonsai 2.5 27B (`PTQ1_0`) and from 104.8-104.9 to 105.3-105.4
+  for the GSQ-RCO IQ3_S Qwen3.8-27B, both orders of an A/B, with the same greedy tokens. The decode
+  GDN input projection's parts reading the GDN gating's `q8_1` as well (a prompt call's did before)
+  took them to 190.2 and 105.8 tok/s.
 - **Token table** rows are dequantized exactly; a Bonsai table of `PTQ1_0` rows, stored rotated,
   is restored by its Hadamard signs as it is gathered.
 

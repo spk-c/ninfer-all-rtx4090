@@ -9,6 +9,7 @@
 #include "core/arena.h"
 #include "ops/common/device_route.h"
 #include "runtime/engine/context_cache/context_cost.h"
+#include "runtime/engine/cuda_graph_mode.h"
 #include "runtime/engine/device_profile.h"
 #include "runtime/engine/diagnostics.h"
 #include "runtime/engine/prefill_pacing.h"
@@ -121,7 +122,7 @@ void validate_options(const EngineOptions& options) {
         throw std::invalid_argument(
             "Engine media_live_bytes must be nonzero when Vision is enabled");
     }
-    if (options.cuda_graph_allowance_bytes != 0 && !options.use_cuda_graph) {
+    if (options.cuda_graph_allowance_bytes != 0 && options.cuda_graph_mode == CudaGraphMode::Off) {
         throw std::invalid_argument(
             "Engine cuda_graph_allowance_bytes requires CUDA graphs to be enabled");
     }
@@ -203,6 +204,12 @@ std::string control_vectors_digest(const models::qwen3_5::Steering* steering) {
 
 std::shared_ptr<const models::qwen3_5::Steering>
 load_engine_steering(const EngineOptions& options, const models::qwen3_5::TextConfig& text) {
+    // A loop adapter's visits have no steering sites or graft states of their own yet.
+    if (text.loop && (!options.lora_adapters.empty() || !options.control_vectors.empty() ||
+                      !options.grafts.empty())) {
+        throw std::invalid_argument(
+            "a model with a loop adapter runs without --lora, control vectors or grafts");
+    }
     if (options.lora_adapters.empty() && options.control_vectors.empty()) { return nullptr; }
     return std::make_shared<const models::qwen3_5::Steering>(models::qwen3_5::load_steering(
         options.lora_adapters, options.control_vectors, options.control_vector_layers, text));
@@ -229,6 +236,21 @@ std::string hybrid_cache_fingerprint(const EngineOptions& options, const std::st
            std::to_string(options.rope_scaling_original_context);
     out += ";build=" + options.context_cache.hybrid.persistent_identity;
     if (!control_vectors.empty()) { out += ";control=" + control_vectors; }
+    if (!options.loop_depth.adapter.empty()) {
+        const auto& adapter     = options.loop_depth.adapter;
+        const auto adapter_size = std::filesystem::file_size(adapter, error);
+        const auto adapter_time = std::filesystem::last_write_time(adapter, error);
+        out += ";loop_adapter=" + std::filesystem::absolute(adapter).string() + "," +
+               std::to_string(error ? 0U : adapter_size) + "," +
+               std::to_string(
+                   error ? 0LL : static_cast<long long>(adapter_time.time_since_epoch().count()));
+    }
+    if (!options.loop_depth.defaulted()) {
+        out += ";loop=" + std::to_string(options.loop_depth.passes) + "," +
+               (options.loop_depth.cd_omega ? std::to_string(*options.loop_depth.cd_omega)
+                                            : std::string("auto")) +
+               "," + std::to_string(static_cast<int>(options.loop_depth.cd_reference));
+    }
     return out;
 }
 
@@ -349,7 +371,7 @@ EngineOptions normalize_engine_options(EngineOptions options) {
         options.kv_capacity          = KvCapacityPolicy::explicit_capacity(options.max_context);
         options.speculative          = {};
         options.enable_vision        = false;
-        options.use_cuda_graph       = false;
+        options.cuda_graph_mode      = CudaGraphMode::Off;
         options.context_cache        = ContextCacheOptions{.enabled = false};
         break;
     default:
@@ -594,7 +616,9 @@ ModelInstance::ModelInstance(std::unique_ptr<models::qwen3_5::Model> source,
            .long_anchor_min_spacing_tokens = options.context_cache.long_anchor_min_spacing_tokens,
            .progress_anchor_tokens         = options.context_cache.progress_anchor_tokens,
            .grafts = models::qwen3_5::load_prompt_grafts(options.grafts, model->config().text),
-           .steering = steering})),
+           .steering = steering,
+           .loop_cd  = model->config().text.loop && model->config().text.loop->passes > 1 &&
+                      model->config().text.loop->cd_omega != 0})),
       capacity(options.max_context) {}
 
 ModelInstance::~ModelInstance() = default;
@@ -802,7 +826,12 @@ ConstructedModel construct_model(const EngineOptions& requested, DeviceContext& 
     }
     StartupPhaseScope inspect(options.startup_observer, StartupPhase::ArtifactInspect);
     // Shared so a suspendable model can keep its files open and upload the weights again on resume.
-    const auto retained_reader = std::make_shared<artifact::Reader>(options.artifact_path);
+    // A loop adapter overlay joins the artifact's directory: its components replace the
+    // artifact's of the same names (artifact::Reader).
+    std::vector<std::filesystem::path> overlays;
+    if (!options.loop_depth.adapter.empty()) { overlays.push_back(options.loop_depth.adapter); }
+    const auto retained_reader =
+        std::make_shared<artifact::Reader>(options.artifact_path, overlays);
     const artifact::Reader& reader = *retained_reader;
     inspect.complete();
     // An automatic draft head is the artifact's optimized proposal head when it stores one: it
@@ -932,6 +961,9 @@ ConstructedModel construct_model(const EngineOptions& requested, DeviceContext& 
         StartupPhaseScope frontend(options.startup_observer, StartupPhase::FrontendInitialize);
         instance = std::make_unique<ModelInstance>(std::move(model), options);
         frontend.complete();
+        // CudaGraphMode::Auto resolves before planning prices the graphs.
+        options.cuda_graph_mode = resolved_cuda_graph_mode(
+            resolve_cuda_graphs(options, !instance->model->expert_sources().layers.empty()));
         planning.emplace(options.startup_observer, StartupPhase::TargetFinalize);
         overlay_window_bytes =
             models::qwen3_5::prepare_vision_overlay(instance->parameters, device, options);
@@ -1249,7 +1281,8 @@ ConstructedModel construct_model(const EngineOptions& requested, DeviceContext& 
             *instance->model, device, reserved, options.expert_cache_bytes, std::move(profile),
             models::qwen3_5::execution::NativeExpertCpu{options.hybrid_experts.dma_share,
                                                         options.hybrid_experts.cpu_threads},
-            ExpertDiskReads{options.hybrid_experts.mirror, options.hybrid_experts.direct});
+            ExpertDiskReads{options.hybrid_experts.mirror, options.hybrid_experts.direct},
+            options.cuda_graph_mode == CudaGraphMode::On);
         experts->set_route_bias(options.hybrid_experts.route_bias,
                                 options.hybrid_experts.route_bias_prompts);
         if (const std::string cpu = experts->cpu_description(); !cpu.empty()) {

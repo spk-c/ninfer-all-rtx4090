@@ -214,16 +214,17 @@ struct MoeSplitRouting {
                                                     int vector_pairs, void* workspace,
                                                     cudaStream_t stream);
 
-// Expert parallelism: a device's part of a MoE call runs the routed experts [begin, end) it holds.
-// moe_keep_experts copies ids into `out` with -1 for every pair of another device's expert, which
-// moe_sort_routes then leaves out. moe_weighted_rows sums the FP32 rows [pairs][row_values] of a
+// Expert parallelism: a device's part of a MoE call runs the routed experts it holds.
+// moe_keep_experts copies ids into `out` with -1 for every pair of an expert whose `held` entry (an
+// INT32 flag per expert, on the device) is 0: another device's, which moe_sort_routes then leaves
+// out. moe_local_experts takes a device holding experts [begin, end). moe_weighted_rows sums the FP32 rows [pairs][row_values] of a
 // matrix product weighted into the 2^-32 fixed-point sum [tokens][row_values] (token =
 // p / per_token), each contribution rounded as MoeOutput::weighted rounds it; a pair whose `ids`
 // entry is negative is skipped and its row never read. The parts' sums then add as integers
 // (add_fixed_parts: sums += each of `count` parts of n values, up to 8 parts), independent of how
 // the experts are divided.
-void moe_keep_experts(const std::int32_t* ids, int pairs, int begin, int end, std::int32_t* out,
-                      cudaStream_t stream);
+void moe_keep_experts(const std::int32_t* ids, int pairs, const std::int32_t* held,
+                      std::int32_t* out, cudaStream_t stream);
 // The same with each kept id less `begin`: ids into tables of the device's experts alone.
 void moe_local_experts(const std::int32_t* ids, int pairs, int begin, int end, std::int32_t* out,
                        cudaStream_t stream);
@@ -336,6 +337,15 @@ void moe_matrix_product(GgmlType type, const MoeTable& table, const MoeRouting& 
 // cores over the blocks' values rounded to FP16 (ggml_bridge_sm70.cuh); there it takes any rows
 // that are whole 32-row warps and any k of whole blocks, and needs no `tail`.
 [[nodiscard]] std::size_t moe_matrix_activation_bytes(int k, int pairs);
+// The form of that activation for weights of `type` over k values on the current device: the
+// type's schedule (matrix_activation_layout), k up to its whole 256-value step, and whether the
+// device takes Volta's FP16 plane. quantize_moe_glu_activation (matrix_activation.cuh) writes it
+// from a functor of the middle values.
+struct MoeMatrixActivation {
+    int layout = 0, k = 0, k_padded = 0;
+    bool sm70  = false;
+};
+[[nodiscard]] MoeMatrixActivation moe_matrix_activation(GgmlType type, int k);
 void quantize_moe_matrix_activation(GgmlType type, const __nv_bfloat16* x, int k,
                                     const MoeRouting& routing, int pairs, int column_group,
                                     void* out, cudaStream_t stream);

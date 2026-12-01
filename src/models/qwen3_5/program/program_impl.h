@@ -16,6 +16,7 @@
 #include "core/decode_graph.h"
 #include "models/qwen3_5/program/graph_profile_index.h"
 #include "models/qwen3_5/program/flat_draft_graph.h"
+#include "models/qwen3_5/execution/expert_read_ahead.h"
 #include "models/qwen3_5/execution/expert_runtime.h"
 #include "models/qwen3_5/frontend/prepared_prompt.h"
 #include "models/qwen3_5/frontend/steering.h"
@@ -1105,6 +1106,8 @@ public:
     std::unique_ptr<execution::NativeExpertRuntime> experts;
     // LoRA adapters and control vectors on every rank; null without either.
     std::unique_ptr<execution::SteeringView> steering;
+    // One device with resident MoE experts: ordinary decode reads its guessed experts ahead.
+    std::unique_ptr<execution::ExpertReadAhead> read_ahead;
     ExpertDeliveryStats expert_startup_stats;
     // One device with host or disk experts: free KV pages fund the elastic expert cache. Declared
     // after the arena, the decoder's pools and the experts, whose recall hooks it clears first.
@@ -1904,7 +1907,8 @@ private:
                           std::span<const TokenId> penalized = {});
     void set_device_i32(Tensor& tensor, std::int32_t value);
     // Writes the adapter scales `prompt` runs under to the lane scales of the sequence's KV table
-    // row on every rank, ahead of its passes; a no-op without adapters.
+    // row on every rank, and its LoopCD-Hidden weight, ahead of its passes; a no-op without
+    // either.
     void write_lane_scales(const SequenceState& sequence, const PreparedPromptData& prompt);
     // Binds and uploads the loaded adapters and control vectors on every rank, before the graphs
     // that read them are captured.
