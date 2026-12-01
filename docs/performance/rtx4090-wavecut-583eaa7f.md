@@ -2,7 +2,7 @@
 
 The fork integration includes WaveCut `583eaa7f343cf43bb1f1b4825dfb9baeee0fcdfc` from the common ancestor `4d26602349a95c9de2684219b85ae092c5c7a0f9`. The control source is fork `a5a9733db48a2c2523107111ce457e58b015a964`.
 
-The native Windows x64 Release build uses MSVC 19.51 and CUDA 13.4.92, with SM89, the shared runtime and separate kernel DLL. The archive built from runtime source `92fd1eb788b0` passed its integrity check. All six launchers passed `--help` with the Toolkit removed from PATH. The archive SHA-256 is `bdbdf5d9d4b952a808a9db1fb8ae1124209f7d474bf6a67c27b8d5522df36489`. The published release remains v0.1.8.
+The native Windows x64 Release build uses MSVC 19.51 and CUDA 13.4.92, with SM89, the shared runtime and separate kernel DLL. The archive built from runtime source `a6854c9d9442` passed its integrity check. All six launchers passed `--help` with the Toolkit removed from PATH. The archive SHA-256 is `63a8e9c24f8898eb6acaff3cdd85589933ee8f236e13a6956d108f53030f168c`. The published release remains v0.1.8.
 
 | Contract | Integration | Evidence |
 | --- | --- | --- |
@@ -23,6 +23,13 @@ The focused native CPU group passed 17 CTests. The Windows DLL, portable runtime
 
 ## GPU validation
 
-The initial GPU group on the RTX 4090 (driver 621.40) passed expert delivery, graph planning, Inkling departure replay and Inkling shared prompt. It skipped pressure replay without the opt-in flag and failed the aggregate Qwen hybrid and Inkling span tests. The Qwen stop-string oracle loaded two full 27B engines simultaneously on a 24 GiB board. The Inkling automatic cache held all routed experts, leaving nothing for the prompt-span fixture to stream. Reruns isolate those requirements. Pressure replay passed with its opt-in flag set.
+The initial GPU group on the RTX 4090 (driver 621.40) passed expert delivery, graph planning, Inkling departure replay and Inkling shared prompt. It skipped pressure replay without the opt-in flag and failed the aggregate Qwen hybrid and Inkling span tests. The Qwen stop-string oracle loaded two full 27B engines simultaneously on a 24 GiB board. The Inkling automatic cache held all routed experts, leaving nothing for the prompt-span fixture to stream. With a 512 MiB fixed expert cache, the Inkling span test passed its independent chunked comparison. Pressure replay passed with its opt-in flag set. Loading the two Qwen oracle engines sequentially allowed both stop-string cases to pass. The aggregate Qwen run still reported shared-prefill token and log-probability differences and an MTP log-probability difference with drafting disabled.
+
+On the experimental Rank-1 artifact, DSpark K3 and K5 initially hit an illegal memory access during
+CUDA Graph warmup. The fused GGUF activation route had removed the BF16 matrix operand consumed by
+the Rank-1 correction. The Rank-1 matrix path now materializes that operand before quantizing it for
+the base down projection. Both widths completed 32-token greedy generation after rebuilding, using
+the same RK8V4 fixture as v0.1.8. The respective acceptance counts (18 and 20) also matched v0.1.8.
+The standalone shared-prompt test for the Rank-1 artifact still needs a relink and rerun.
 
 No performance conclusion follows from this qualification. The matched control build and long-context replay matrix establish that separately.
