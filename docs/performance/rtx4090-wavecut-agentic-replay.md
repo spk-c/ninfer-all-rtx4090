@@ -23,4 +23,9 @@ Each arm completed 54 requests per seed (324 completions across the six starts) 
 | Prompt tokens served from cache | 81.2% | 81.2% | −0.0 to +0.1 percentage points |
 | Workload duration (s) | 285.14 | 278.03 | −6.4% to +0.8% |
 
+For continuing turns, mean queue wait rose by 0.251, 0.210 and 0.338 seconds in seeds 42–44
+respectively. Mean prefill time changed by +0.026, −0.019 and −0.004 seconds. Queue wait accounts
+for most of the measured TTFT increase. These timings do not identify a scheduler regression
+independently of the changed sampling trajectories and interleaving.
+
 The full-duration one-second NVML samples for seeds 43 and 44 reached a board-wide 21,431 MiB and 82.3 °C. Seed 42 telemetry began during its first arm. The comparison has insufficient uninterrupted two-request decode windows for a steady C2 rate. Different generated text and shorter candidate completions in each seed limit interpretation of wall-time differences. The results show mixed latency effects and no basis for a production performance or settings change. Contexts above the actual measured prompts, isolated output-ID equivalence, and Inkling remain separate qualification cases.
