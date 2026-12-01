@@ -279,7 +279,7 @@ std::unique_ptr<Model> load_model(const artifact::Reader& reader, const LoadOpti
         if (!rank1) { return std::nullopt; }
         return Rank1Weights{vector(prefix + "_a", {a}), vector(prefix + "_b", {b_size})};
     };
-    if (rank1 && (offload || !ends.empty() || !options.dspine.empty())) {
+    if (rank1 && (offload || device.size() != 1 || !options.dspine.empty())) {
         throw artifact::ArtifactError("Experimental Inkling2 rank1 requires device experts, "
                                       "one GPU; external DSpine is not qualified");
     }
