@@ -801,6 +801,8 @@ def main():
                     help="any of treatment, alt, control; they run in that order")
     ap.add_argument("--ctx", type=int, help="skip calibration and run every arm at this context")
     ap.add_argument("--scale", type=float, default=1.0, help="stretch the session loop lengths")
+    ap.add_argument("--use-launch-cache", action="store_true",
+                    help="preserve the launch script's cache policy for both builds")
     ap.add_argument("--seeds", default="42",
                     help="comma-separated workload seeds; with more than one, each seed runs "
                          "every arm into <out>/seed-<n> and a combined report is written to <out>")
@@ -811,6 +813,9 @@ def main():
     unknown = set(arms) - {"treatment", "alt", "control"}
     if unknown:
         raise SystemExit("unknown arm(s): %s" % ", ".join(sorted(unknown)))
+    if args.use_launch_cache and "alt" in arms:
+        ap.error("--use-launch-cache cannot be combined with the alternate hybrid arm")
+    force_catalog = not args.use_launch_cache
     seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
     if not seeds or len(set(seeds)) != len(seeds):
         raise SystemExit("--seeds needs distinct integers")
@@ -828,7 +833,7 @@ def main():
     base = without(bat_flags, {"--request-log-jsonl"})
     base = set_flag(set_flag(base, "--host", HOST), "--port", str(PORT))
     treat_flags = list(base)
-    if ORIGINAL_CACHE_FLAG not in dict(treat_flags):
+    if force_catalog and ORIGINAL_CACHE_FLAG not in dict(treat_flags):
         treat_flags.append((ORIGINAL_CACHE_FLAG, None))
     for extra in TREATMENT_EXTRA_FLAGS:
         if extra not in dict(treat_flags):
@@ -842,7 +847,7 @@ def main():
     ctrl_flags = [f for f in base if f[0] in ctrl_supported]
     # A control build that knows the flag may default to the hybrid cache; an older one runs the
     # catalog without it.
-    if ORIGINAL_CACHE_FLAG in ctrl_supported and ORIGINAL_CACHE_FLAG not in dict(ctrl_flags):
+    if force_catalog and ORIGINAL_CACHE_FLAG in ctrl_supported and ORIGINAL_CACHE_FLAG not in dict(ctrl_flags):
         ctrl_flags.append((ORIGINAL_CACHE_FLAG, None))
     dropped = [f[0] for f in treat_flags if f[0] not in ctrl_supported]
 
@@ -866,7 +871,7 @@ def main():
     ctx = args.ctx or (calibrate_ctx(model, without(ctrl_flags, {"--max-context"}), bat_ctx, out_dir)
                        if "control" in arms else bat_ctx)
     control_host = []
-    if "control" in arms and "--host-cache-mib" in dict(treat_flags) and \
+    if force_catalog and "control" in arms and "--host-cache-mib" in dict(treat_flags) and \
             "--host-cache-mib" not in ctrl_supported:
         control_host = host_translation(original_cache_split(model, treat_flags, ctx, out_dir))
         log("control host cache = original-cache --host-cache-mib split: %s"
@@ -876,7 +881,7 @@ def main():
               "alt_extra_flags": ALT_EXTRA_FLAGS if "alt" in arms else None,
               "control_flags_base": ctrl_flags, "dropped_for_control": dropped,
               "scale": args.scale, "agent_max_tokens": AGENT_MAX_TOKENS, "sampling": SAMPLING,
-              "bat_max_context": bat_ctx}
+              "bat_max_context": bat_ctx, "use_launch_cache": args.use_launch_cache}
     flags = {"treatment": treat_flags, "alt": alt_flags, "control": ctrl_flags}
     failures = []
     run_dirs = []

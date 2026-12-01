@@ -123,6 +123,9 @@ Several workload seeds (`--seeds`) show how much a result depends on the particu
    `<out>/seed-<n>`, and writes a combined report to `<out>/report.md`; each seed replays
    different observations. `--ctx N` skips calibration, `--scale F` stretches or shrinks the
    session loops (0.3 is a quick smoke run and retains the scheduled cancellation/retry), `--dry-run` prints the plans and flags.
+   `--use-launch-cache` keeps the supplied cache policy for both arms. Use it for families such
+   as Inkling 2 that manage their own cache and reject the Qwen catalog flag. It runs without
+   the alternate hybrid arm.
    `python3 analyze.py <run_dir>` re-renders a report from whichever arms the run directory holds;
    every arm is compared with the control. `python3 analyze.py --aggregate <out> <run_dir>...`
    re-renders the combined report.

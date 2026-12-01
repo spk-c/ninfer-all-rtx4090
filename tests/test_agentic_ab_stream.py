@@ -165,3 +165,24 @@ def test_comparison_summary_prints_on_windows_code_page(monkeypatch):
         analyze.print_console("Delta: −1.5%")
         stream.flush()
         assert buffer.getvalue() == b"Delta: \\u22121.5%\n"
+
+
+@pytest.mark.parametrize("use_launch_cache", [False, True])
+def test_replay_can_preserve_separate_family_cache_policy(monkeypatch, tmp_path, capsys,
+                                                         use_launch_cache):
+    launch = tmp_path / "launch.bat"
+    launch.write_text("ninfer-serve.exe model.ninfer --max-context 128000\n")
+    monkeypatch.setattr(runner, "LAUNCH_BAT", str(launch))
+    monkeypatch.setattr(runner, "MODEL", None)
+    monkeypatch.setattr(runner, "help_flags", lambda _exe: {
+        "--max-context", "--host", "--port", "--use-original-prefix-caching",
+    })
+    monkeypatch.setattr(runner.workload, "build_plan", lambda **_kwargs: {})
+    monkeypatch.setattr(runner.workload, "summarize", lambda _plan: "Pinned plan")
+    argv = ["runner.py", "--dry-run", "--out", str(tmp_path / "output")]
+    if use_launch_cache:
+        argv.append("--use-launch-cache")
+    monkeypatch.setattr(sys, "argv", argv)
+    runner.main()
+    printed = capsys.readouterr().out
+    assert ("--use-original-prefix-caching" in printed) == (not use_launch_cache)
