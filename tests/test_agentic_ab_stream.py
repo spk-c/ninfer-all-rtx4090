@@ -1,3 +1,4 @@
+import io
 import json
 from pathlib import Path
 import sys
@@ -154,3 +155,13 @@ def test_replay_preserves_cancellation_and_review_at_supported_scales(monkeypatc
     assert cancelled["abort_seed"] != cancelled["seed"]
     assert cancelled["retry_delay"] > cancelled["abort_after"]
     assert any(step.get("actors") == ["review-1"] for step in session_c["steps"])
+
+
+
+def test_comparison_summary_prints_on_windows_code_page(monkeypatch):
+    buffer = io.BytesIO()
+    with io.TextIOWrapper(buffer, encoding="cp1252", newline="\n") as stream:
+        monkeypatch.setattr(analyze.sys, "stdout", stream)
+        analyze.print_console("Delta: −1.5%")
+        stream.flush()
+        assert buffer.getvalue() == b"Delta: \\u22121.5%\n"
