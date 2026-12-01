@@ -40,3 +40,19 @@ the same readout failure on both builds. These tests remain failed, including th
 difference. Their tolerances and assertions remain in place.
 
 No performance conclusion follows from this qualification. The matched control build and long-context replay matrix establish that separately.
+
+## SM89 route review
+
+| Upstream work | Applicability before profiling |
+| --- | --- |
+| #538, #539 | Qwen GGUF producers can write the Q8_1 activation read by vector products, including GDN input projections. These changes apply to mixed GGUF storage; the measured request must still reach a vector route. |
+| #543, #552 | The Qwen 27B feed-forward width 17408 and hidden width 5120 remain in the static-K list below SM90. Dynamic K does not become the SM89 default. |
+| #546, #551, #553 | The generic multi-product branch chooses SM90 or newer. The explicit GDN and attention gate branches are separate projection paths and need a device trace on this model. |
+| #548 | The linear-add specialization takes one column and K=4096. Neither the 27B's hidden width 5120 nor its feed-forward width 17408 qualifies for that specialization. |
+| #530, #533, #532, #545 | Shared prompt work, spans and Inkling routing affect the corresponding separate-engine routes. Device-resident runs cannot measure gains from host expert span delivery. |
+| #593, #594, #595 | Inkling controller prefill changed FP32 tiles, input scaling and the normalization schedule. Qwen timings do not qualify those paths. |
+| #596, #576 | Fused activation quantization can apply to native GGUF MoE. The wider BF16/MXFP8 expert-bank route is distinct from the chosen Inkling IQ1_S and Q2_0 expert banks. |
+
+The BF16 Inkling DSpark fix for upstream #490 is present as 68e7038a3. The upstream commit
+reports a greedy comparison on an RTX 4090 using its BF16 drafter and IQ2_S target artifact.
+The local IQ3_S replay uses a different component and does not reproduce that qualification.
