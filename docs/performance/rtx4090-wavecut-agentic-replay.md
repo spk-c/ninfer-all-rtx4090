@@ -57,3 +57,33 @@ configuration. They do not isolate the effect of draft width from prefill size.
 A separate live C2 check disconnected a streaming 16K request during generation. Both builds
 recorded the expected transport cancellation and served an 8K retry with the same 128 greedy
 token IDs as before the disconnect. The retry's output hash also matched across the builds.
+
+## Inkling 2 replay
+
+The same exact native build pair ran seeds 42–44 against
+`Inkling-2-Mini-GSQ-RCO-IQ3S-Vision-DFlash2-DSpark-ninfer-v3.ninfer` on the RTX 4090.
+Both builds used the model family's default cache policy, C1, RK8V4, prefill 2048,
+adaptive DSpark K3, and no n-gram drafts. The context and physical KV capacity were 176,128
+tokens, with 100,715 tokens in the longest observed prompt. These are closed-loop,
+repository-derived agent trajectories. The matched observations and seeds do not force
+identical sampled assistant output.
+
+| Seed | Control / candidate workload seconds | Candidate continuing TTFT | Candidate cold prefill rate at 32K+ | Control / candidate DSpark acceptance | Control / candidate output tokens |
+| ---: | --- | ---: | ---: | --- | --- |
+| 42 | 275.78 / 282.49 | −4.0% | +3.2% | 66.8% / 63.4% | 12,798 / 15,371 |
+| 43 | 285.33 / 291.36 | +6.3% | +2.7% | 64.6% / 63.4% | 16,635 / 16,460 |
+| 44 | 299.16 / 280.31 | −11.0% | +2.9% | 64.1% / 65.1% | 14,840 / 13,532 |
+
+Each arm of each seed completed 58 streams with zero unexpected client failures. The
+additional scheduled disconnect occurred before the first content token. All six matching
+server records reported `cancelled` with zero completion tokens, and every retry completed.
+The replay validates stream termination and tool-call JSON when emitted. It does not score
+task completion or require every turn to emit a tool call.
+
+Average TTFT on new long prompts fell 2.3–3.2% per seed and average continuing-turn
+TTFT changed −11.0% to +6.3%. Mean cold 32K+ prefill increased from 6,147 to 6,323 tokens/s.
+Wall time changed +2.4%, +2.1%, and −6.3%. Output length and draft acceptance varied
+with each trajectory. Periodic engine decode-round statistics were unavailable for these
+runs; per-request drafting counts supplied the reported acceptance. Board telemetry reached
+17,594 MiB and 79.18 °C. These results establish a cold-prefill gain for this setup.
+The variation in wall time and continuing-turn latency does not justify a default change.
