@@ -92,3 +92,22 @@ The candidate ran first in all three Inkling pairs. A roughly four-second MSVC a
 CPU-only headless browser smoke overlapped the tail of the candidate's seed 43.
 The report retains that seed and its adverse latency result. The sample does not
 isolate the effect of this incidental host activity.
+
+## Near-limit Qwen fixed-token screen
+
+The same native pair used C1, P1024, DFlash2 K5, RK4V4, FP16 GDN, and the original
+prefix policy with caching disabled per measured request. Both arms took three
+alternating repetitions at each length under the 176,128-token logical limit. All
+nine matched output-ID hashes and input-ID hashes were exact.
+
+| Prompt / output tokens | Median control / candidate wall time (s) | Paired candidate change, median (min to max) |
+| --- | --- | --- |
+| 65,536 / 512 | 21.000 / 21.031 | +0.08% (−0.74 to +0.15%) |
+| 131,072 / 1024 | 49.875 / 49.938 | +0.10% (+0.03 to +0.16%) |
+| 174,000 / 1024 | 72.281 / 72.250 | −0.04% (−0.26 to +0.15%) |
+
+Peak board memory was 18,664 MiB on the control and 18,663 MiB on the candidate,
+at peak temperatures of 80.95 and 80.87 °C, respectively. These timed samples
+establish exact greedy outputs and small elapsed differences for these uncached
+C1 prompts. The fixed corpus produced substantial n-gram reuse during generation
+and does not qualify sampled reasoning throughput.
