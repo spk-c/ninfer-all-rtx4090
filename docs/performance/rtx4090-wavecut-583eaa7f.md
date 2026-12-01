@@ -30,6 +30,13 @@ CUDA Graph warmup. The fused GGUF activation route had removed the BF16 matrix o
 the Rank-1 correction. The Rank-1 matrix path now materializes that operand before quantizing it for
 the base down projection. Both widths completed 32-token greedy generation after rebuilding, using
 the same RK8V4 fixture as v0.1.8. The respective acceptance counts (18 and 20) also matched v0.1.8.
-The standalone shared-prompt test for the Rank-1 artifact still needs a relink and rerun.
+The relinked standalone shared-prompt test passed on the Rank-1 artifact.
+
+All three Qwen hybrid mismatches reproduced on the exact pre-sync fork control with the same
+artifact, RK4V4 and FP16 GDN. In shared prefill, token 9175 replaced 9405 in one of four
+non-speculative reads on both builds, and the maximum log-probability difference was 1.16878.
+With MTP, the maximum difference was 1.81071 on both builds. Disabling MTP drafting also produced
+the same readout failure on both builds. These tests remain failed, including the greedy-token
+difference. Their tolerances and assertions remain in place.
 
 No performance conclusion follows from this qualification. The matched control build and long-context replay matrix establish that separately.
