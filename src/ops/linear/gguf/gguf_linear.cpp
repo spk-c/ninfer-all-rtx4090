@@ -1,4 +1,5 @@
 #include "ops/linear/gguf/gguf_linear.h"
+#include "ops/linear/gguf/shared_prefill_arithmetic.h"
 
 #include "core/graph_branch.h"
 #include "core/layout.h"
@@ -555,7 +556,9 @@ void gguf_project(const Tensor& x, std::span<const GgufProduct> products,
                 gguf::matrix_product(type, w.qdata, row_bytes(w), w.n, k, found->data, t, out,
                                      stride, fixup, stream, k % 256 != 0);
             } catch (const std::invalid_argument& e) { refuse_matrix(e, w, t); }
-        } else if (t <= kDequantizedVectorColumns) {
+        } else if (t <= kDequantizedVectorColumns ||
+                   (type == gguf::GgmlType::IQ1_M && t <= 256 &&
+                    shared_prefill_vector_arithmetic())) {
             for (std::int32_t first = 0; first < t; first += gguf::kMaxVectorColumns) {
                 const std::int32_t columns = std::min(gguf::kMaxVectorColumns, t - first);
                 gguf::quantize_vector_activation(xb + std::int64_t(first) * k, k, columns,

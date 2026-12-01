@@ -1,6 +1,7 @@
 #include "../../../../tools/bench/qwen_cache_trace.h"
 #include "models/qwen3_5/program/internal.h"
 #include "models/qwen3_5/execution/text.h"
+#include "ops/linear/gguf/shared_prefill_arithmetic.h"
 #include "models/qwen3_5/execution/expert_read_ahead.h"
 #include "models/qwen3_5/execution/attention.h"
 #include "models/qwen3_5/execution/gdn.h"
@@ -54,10 +55,12 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -2026,9 +2029,25 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
             }
         }
     } else {
-        projection_basis = gdn_norm_control(x, w.input_norm, config.rms_norm_eps, p, h, g, beta,
-                                            work_, ctx_.execution_view(), vector_input,
-                                            input_form == ops::GgufVectorInput::Transposed);
+        if (ops::detail::shared_prefill_vector_arithmetic() && active_segments_.size() > 1 &&
+            vector_input == nullptr && &config == &config_) {
+            // Match the individual control projections' SIMT/MMA arithmetic; the much larger
+            // QKV and output projections stay packed. The segment eligibility is established
+            // once in prefill_final_batch.
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                const Tensor part = x.slice(1, segment.column, segment.columns);
+                Tensor hp = h.slice(1, segment.column, segment.columns);
+                Tensor gp = g.slice(1, segment.column, segment.columns);
+                Tensor bp = beta.slice(1, segment.column, segment.columns);
+                projection_basis = gdn_norm_control(part, w.input_norm, config.rms_norm_eps, p,
+                    hp, gp, bp, work_, ctx_.execution_view(), nullptr, false);
+            }
+        } else {
+            projection_basis = gdn_norm_control(x, w.input_norm, config.rms_norm_eps, p, h, g, beta,
+                                                work_, ctx_.execution_view(), vector_input,
+                                                input_form == ops::GgufVectorInput::Transposed);
+        }
     }
     const LoopLora* const qkv_update = input_updates[0];
     if (&config != &config_) {
@@ -4039,6 +4058,25 @@ PrefillChunkResult TextContext::prefill_final_batch(std::span<const PrefillSegme
             active_segments_, std::span<const SegmentBinding>(bindings.data(), bindings.size()));
         ScopedValue<const Tensor*> scoped_column_rows(
             active_column_rows_, column_rows ? &column_rows_device : nullptr);
+        // The current experiment is restricted to the tested dense 27B geometry, independent
+        // text-only lanes and small suffixes. Long or mixed-width requests, branches, adapters
+        // and loop variants retain the established dispatch. Default off.
+        const char* experimental = std::getenv("NINFER_EXPERIMENTAL_SHARED_PREFILL_ARITHMETIC");
+        const bool compatible = experimental != nullptr && std::string_view(experimental) == "1" &&
+            config_.hidden_size == 5120 && config_.gdn &&
+            config_.gdn->linear_num_value_heads == 48 &&
+            !column_rows && steering_ == nullptr && !parameters_.text.loop &&
+            std::all_of(parameters_.text.layers.begin(), parameters_.text.layers.end(),
+                        [](const BlockParameters& block) {
+                            return std::holds_alternative<DenseParameters>(block.ffn);
+                        }) &&
+            segments.size() >= 2 && segments.size() <= 4 && columns > 64 && columns <= 256 &&
+            std::all_of(segments.begin(), segments.end(), [](const PrefillSegment& segment) {
+                return segment.output == SegmentOutput::Sample &&
+                       segment.state_destination_slot >= 0 &&
+                       segment.ids.size() >= 9 && segment.ids.size() <= 64;
+            });
+        ops::detail::ScopedSharedPrefillVectorArithmetic arithmetic(compatible);
         embed_input(ids_device, x, s);
         run_layers(x, Phase::Prefill);
     }
