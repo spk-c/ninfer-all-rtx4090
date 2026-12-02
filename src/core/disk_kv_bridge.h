@@ -52,6 +52,8 @@ struct DiskKVBridgeStats {
     std::uint64_t restore_misses = 0;
     std::uint64_t evicted_pages  = 0;
     std::uint64_t queue_drops    = 0;
+    std::uint64_t direct_restore_batches = 0;
+    std::uint64_t direct_fallback_batches = 0;
 };
 
 class DiskKVBridge {

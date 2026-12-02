@@ -589,3 +589,124 @@ gdn-linear-fold.exe
 ```
 Evidence: `build-linear-fold-sm89-v2.log`, `linear-fold-sm89/run2.log`.
 Production profile and runtime unchanged.
+
+
+## Sixth handoff: DirectStorage qualification, transfer calibration and graph reservation
+
+### R12: DirectStorage SDK works, current writable store cannot use it
+
+Downloaded the project's pinned Microsoft.Direct3D.DirectStorage 1.3.0
+SDK into ignored local evidence, built the real reader/store/bridge
+with MSVC on Windows 10 Pro build 19045.7846, and ran
+`tools/bench/disk_kv_directstorage_probe.cpp` on a fresh synthetic cache.
+No production cache was opened or modified. The standalone reader
+contract passes: invalid later empty range leaves the earlier
+destination intact; valid read after rejection, out-of-file read
+failure, recovery, empty batch. Actual disk-tier probe deliberately
+fails when a read silently falls back.
+
+Two safety issues corrected in the optional reader:
+- Validate all ranges before enqueueing any request (including zero
+  length, null destination, uint32 size limit and offset overflow).
+  EnqueueRequest can implicitly submit before the final explicit Submit.
+- After cancellation fails to settle a timed-out batch, close/reset
+  the queue before returning false and permitting reuse of borrowed
+  destinations. Microsoft documents that no requests can complete
+  after Close returns. Close can itself block on the driver; this
+  does not promise a hard timeout. The stuck-driver path was not
+  artificially induced on this system.
+
+References:
+https://learn.microsoft.com/en-us/windows/win32/dstorage/dstorage/nf-dstorage-idstoragequeue-enqueuerequest
+https://learn.microsoft.com/en-us/windows/win32/dstorage/dstorage/nf-dstorage-idstoragequeue-close
+
+Separate successful DirectStorage restore and fallback batch counters
+were added to DiskKVBridgeStats; they are internal statistics, not
+yet exported in the serve journal. The 1,671,168-byte synthetic page
+stride matches the observed RK8V4 host page-group geometry. Two runs
+of the probe: standalone reader contract PASS, 0 direct / 6 fallback
+batches each at the initial eight-page point; normal CRC-checked
+positioned reads succeeded. The second probe calls the native
+IDStorageFactory directly against the same file with store closed
+and writable: 0x00000000 vs 0x80070020 (sharing violation).
+Normal reads about 7.3--7.5 GB/s on this warm synthetic fixture;
+no DirectStorage bandwidth number, since all bridge reads fell back.
+The file layout and persistent writable mapping are unchanged.
+Current SDK lacks an alternate share-write OpenFile overload.
+A read-only immutable cache generation/segment design, compatible
+with concurrent spill and CRC verification, is needed before
+enabling DirectStorage on this path. Do not remove locking or change
+file permissions to bypass this. No full DirectStorage-enabled model
+build or cold disk-to-GPU restore qualification yet. Evidence:
+`directstorage-probe-run1.log`, `directstorage-probe-run2.log`.
+Normal standalone native MSVC disk store and bridge regression tests
+both passed (SDK flag off).
+
+Reproduce the isolated probe with the official SDK package's
+native/include, native/lib/x64/dstorage.lib and two x64 runtime DLLs
+next to the probe executable. Use a fresh output directory:
+```cmd
+cl /std:c++20 /EHsc /O2 /MD /DNOMINMAX /DWIN32_LEAN_AND_MEAN /DNINFER_DIRECTSTORAGE=1 /I src /I <sdk>/native/include /Fe:disk-kv-probe.exe tools/bench/disk_kv_directstorage_probe.cpp src/core/direct_storage_reader.cpp src/core/disk_kv_bridge.cpp src/core/disk_kv_store.cpp /link <sdk>/native/lib/x64/dstorage.lib delayimp.lib /DELAYLOAD:dstorage.dll
+disk-kv-probe.exe <fresh-directory>
+```
+
+### R13: production KV transfer primitive calibration
+
+Built and executed `ninfer_context_transfer_bench --suite transfer`
+without loading model weights. Existing synthetic page-major and
+head-major fixtures, actual production copy primitives. First run
+2 warmups / 9 samples, repeat 5 warmups / 21 samples. Both reject
+the full fit (threshold 35% p95 error; no preset written).
+
+| Direction | Initial train / validation p95 | Repeat train / validation p95 | Gate |
+| --- | ---: | ---: | --- |
+| D2H | 23.31 / 21.86% | 27.16 / 24.97% | PASS twice |
+| H2D | 27.43 / 26.34% | 26.81 / 27.90% | PASS twice |
+| D2D | 43.53 / 24.87% | 44.57 / 38.61% | FAIL twice |
+
+This is a cost model fit problem, not a demonstrated transfer
+correctness error. Do not weaken the acceptance threshold. Need
+isolate contiguous vs many-copy D2D latency and quantify WDDM
+submission overhead before altering the model. Evidence:
+`kv-transfer-sm89.json`, `kv-transfer-sm89-repeat.json`.
+
+### R14: graph allowance startup screen on the real RC2 profile
+
+Added `bench/agentic_ab/graph_budget_startup.py` and two regression
+tests. The initial six starts failed before loading weights because
+the journal was relative to the installed executable directory;
+fixed by resolving the output path. Six fresh starts in v2 all
+reach ready. Fixed K7/N24, P4096, C1, RK8V4, FP16, 196608 logical
+tokens, 8192 MiB host budget, installed RC2. Automatic arms keep
+the original 1024 MiB KV headroom; explicit arms pin physical KV
+capacity at 196608 and remove auto headroom.
+
+| Arm | Planned graph MiB | Net observed MiB | Physical KV tokens | Startup free MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Explicit default | 960 | unknown | 196608 | 2371.71 |
+| Explicit 256 | 256 | 29.03 | 196608 | 2376.71 |
+| Explicit 128 | 128 | 7.21 | 196608 | 2376.71 |
+| Auto default | 960 | 128 | 227008 | 1629.19 |
+| Auto 256 | 256 | 128 | 255296 | 925.19 |
+| Auto 128 | 128 | 128 | 260416 | 797.19 |
+
+The explicit default has a nonpositive net free-byte decrease;
+correctly marked unknown, not zero graph allocation. All five
+other observations are within their allowance, but the counters
+are device-wide WDDM observations, not allocator accounting.
+The automatic 256 MiB candidate gains 28288 physical KV tokens
+(+12.46%), or about 704.44 MiB of KV payload, at the same logical
+context. This spends reserve on cache, not higher model context
+or faster token generation. Automatic 128 MiB consumes all its
+observed allowance and leaves less than 800 MiB startup free;
+do not pursue it as the first candidate. The 256 MiB candidate
+still leaves less than nominal 1024 MiB free after startup.
+Require repeat startup, near-limit prefill/decode, edit/branch
+cache pressure and scored agentic replay with correct results,
+OOM/driver stability and headroom before changing the launcher.
+No startup-only performance conclusion or default change.
+Evidence: `graph-budget-startup-v2/results.json`.
+
+Selected Python regression suite 51/51. Native store/bridge tests
+2/2. Full DS bridge qualification blocked by writable-file sharing.
+Keep installed runtime and all production defaults unchanged.

@@ -111,6 +111,18 @@ public:
     bool read(const std::string& path, std::span<const FileRangeRead> reads) override {
         std::lock_guard lock(mutex_);
         if (broken_) { return false; }
+        // Validate the entire call before enqueueing anything: EnqueueRequest can
+        // submit implicitly, so a later invalid range must not leave requests
+        // writing into borrowed buffers after read() returns.
+        for (const FileRangeRead& range : reads) {
+            const auto size = range.destination.size();
+            if (size == 0 || range.destination.data() == nullptr ||
+                size > std::numeric_limits<UINT32>::max() ||
+                range.offset > std::numeric_limits<std::uint64_t>::max() - size) {
+                return false;
+            }
+        }
+        if (reads.empty()) { return true; }
         IDStorageFile* file = open_file(path);
         if (file == nullptr) { return false; }
         // A batch never exceeds the queue: the status for a batch is enqueued behind its reads.
@@ -119,7 +131,6 @@ public:
             const std::size_t end = std::min(reads.size(), begin + batch_capacity);
             for (std::size_t index = begin; index < end; ++index) {
                 const FileRangeRead& range = reads[index];
-                if (range.destination.size() > std::numeric_limits<UINT32>::max()) { return false; }
                 const auto size = static_cast<UINT32>(range.destination.size());
                 DSTORAGE_REQUEST request{};
                 request.Options.CompressionFormat = DSTORAGE_COMPRESSION_FORMAT_NONE;
@@ -166,13 +177,18 @@ private:
         return true;
     }
 
-    // A stuck batch must not hold a restore forever: it is cancelled, and the caller falls back
-    // to mapped reads. A batch that does not even settle after cancellation could still write
-    // into the caller's buffers later, so the reader takes no more work.
+    // Returning false permits the caller to reuse the destination immediately.
+    // If cancellation does not settle the requests, close the queue before
+    // returning: IDStorageQueue::Close guarantees no more request completions.
+    // Close itself may block on the driver; safety takes priority over a deadline.
     bool wait_for_batch() {
         if (!wait_until_complete(std::chrono::seconds(10))) {
             queue_->CancelRequestsWithTag(~UINT64{0}, batch_tag_);
-            if (!wait_until_complete(std::chrono::seconds(10))) { broken_ = true; }
+            if (!wait_until_complete(std::chrono::seconds(10))) {
+                broken_ = true;
+                queue_->Close();
+                queue_.reset();
+            }
             return false;
         }
         if (FAILED(status_->GetHResult(0))) {

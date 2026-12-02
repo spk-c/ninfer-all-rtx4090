@@ -270,12 +270,16 @@ bool DiskKVBridge::restore_pages(std::span<const DiskKVIdentity> ids, DiskKVKind
     if (target.store == nullptr || destination.size() != ids.size() * target.stride) {
         return false;
     }
-    if (direct_reader_ != nullptr && !ids.empty() &&
-        restore_pages_direct(target, ids, destination)) {
+    if (direct_reader_ != nullptr && !ids.empty()) {
+        const bool restored = restore_pages_direct(target, ids, destination);
         std::lock_guard lock(stats_mutex_);
-        stats_.restores += ids.size();
-        stats_.restore_bytes += destination.size();
-        return true;
+        if (restored) {
+            ++stats_.direct_restore_batches;
+            stats_.restores += ids.size();
+            stats_.restore_bytes += destination.size();
+            return true;
+        }
+        ++stats_.direct_fallback_batches;
     }
     constexpr std::size_t kReaders = 8;
     std::atomic<std::size_t> next{0};
