@@ -903,7 +903,9 @@ curl http://127.0.0.1:8080/v1/load -H 'Authorization: Bearer local-secret'
 - `capacity` is fixed once the Engine is ready. `max_admitted_requests` is
   `max_concurrency + max_pending_requests`, the ingress bound described in
   [Execution behavior](#execution-behavior); `kv_capacity_tokens` is the resolved page-aligned Main
-  KV pool and `kv_page_tokens` its page size.
+  KV pool and `kv_page_tokens` its page size. An Engine without KV pages (Gemma 4, Flint,
+  DeepSeek-V4.1, Inkling 2, Qwen3.8-Flash-Next; `kv_capacity_pages` 0) gives each sequence a cache
+  of `max_context` positions, so its `kv_capacity_tokens` is `max_context` times `max_concurrency`.
 - `requests.admitted` counts requests holding ingress capacity, from preparation until the response
   is released; a new generation request is rejected with `server_overloaded` (HTTP 429, or 529 on
   Anthropic endpoints) when it would exceed `max_admitted_requests`. `running` counts occupied execution lanes (at most
@@ -913,14 +915,18 @@ curl http://127.0.0.1:8080/v1/load -H 'Authorization: Bearer local-secret'
   fits.
 - `occupancy` reports current Main KV pages (and tokens), Device and Host StateImage slots, and Host
   KV bytes in use. Main KV occupancy includes retained reusable prefixes, which the resource planner
-  may evict under pressure, so a full pool does not by itself mean new requests will wait.
+  may evict under pressure, so a full pool does not by itself mean new requests will wait. Gemma 4,
+  Flint, DeepSeek-V4.1, Inkling 2 and Qwen3.8-Flash-Next keep their device KV without pages
+  (`kv_capacity_pages` 0): their `device_main_kv_tokens` is the sum of their sequences' cached
+  lengths, a retained conversation's included, and their pages and StateImage slots stay 0.
 - `counters` are monotonic since startup; derive rates by differencing two polls.
   `computed_prefill_tokens` excludes prefix-reused prompt tokens (reported separately in
   `reused_prompt_tokens`). `committed_decode_tokens` counts tokens committed by decode rounds and
   excludes each request's first token, which prefill emits; with speculative decoding a round commits
   several tokens per row. `decode_row_rounds` is the sum of decode batch sizes over `decode_rounds`.
-  `shared_prefill_passes` counts prefill passes that computed the last prompt chunks of several
-  requests at once, and `shared_prefill_requests` the requests those passes completed.
+  `shared_prefill_passes` counts prefill passes that computed prompt steps of several requests at
+  once (a Qwen3.5-core model's last chunks, or the next steps of text prompts on Gemma 4, Flint,
+  Inkling 2 and DeepSeek-V4.1), and `shared_prefill_requests` the requests in those passes.
 - Gauges and counters come from the snapshot the Engine publishes at execution boundaries, so they
   can trail the instant of the poll by up to one boundary.
 
@@ -1074,8 +1080,8 @@ they advance during a long request rather than at its completion, and their rati
 | `llamacpp:predicted_tokens_seconds` | gauge | decoded tokens over decode seconds |
 | `llamacpp:n_decode_total` | counter | decode rounds executed |
 | `llamacpp:n_busy_slots_per_decode` | gauge | average requests per decode round |
-| `llamacpp:kv_cache_usage_ratio` | gauge | occupied share of the device KV cache |
-| `llamacpp:kv_cache_tokens` | gauge | tokens held in the device KV cache |
+| `llamacpp:kv_cache_usage_ratio` | gauge | occupied share of the device KV cache: pages over the pool's pages, or for an Engine without KV pages its tokens over `kv_capacity_tokens` |
+| `llamacpp:kv_cache_tokens` | gauge | tokens held in the device KV cache, a retained conversation's included |
 | `llamacpp:requests_processing` | gauge | requests holding an execution lane |
 | `llamacpp:requests_deferred` | gauge | requests waiting for admission |
 | `ninfer:requests_total` | counter | requests completed with an outcome |
@@ -1110,7 +1116,7 @@ they advance during a long request rather than at its completion, and their rati
 | `ninfer:context_transfer_bytes_total{object,direction}` | counter | context-cache bytes moved between Device and Host: `object` `state`, `main_kv` or `backend_kv`, `direction` `d2h` or `h2d` |
 | `ninfer:context_transfer_seconds_total` | counter | time admissions waited for context-cache transfers |
 | `ninfer:context_historical_fork_hits_total` | counter | admissions that forked a historical checkpoint instead of the latest endpoint |
-| `ninfer:context_occupancy{pool}` | gauge | `device_state_slots`, `host_state_slots`, `device_main_kv_pages`, `device_backend_kv_pages`, `host_kv_bytes` in use |
+| `ninfer:context_occupancy{pool}` | gauge | `device_state_slots`, `host_state_slots`, `device_main_kv_pages`, `device_backend_kv_pages`, `device_kv_tokens`, `host_kv_bytes` in use; an Engine without KV pages (Gemma 4, Flint, DeepSeek-V4.1, Inkling 2, Qwen3.8-Flash-Next) has only `device_kv_tokens` and `host_kv_bytes` |
 | `ninfer:gpu_utilization_percent{device}` | gauge | share of NVML's last sample period in which a kernel ran, 0-100 |
 | `ninfer:gpu_memory_utilization_percent{device}` | gauge | share of that period in which device memory was read or written, 0-100 |
 | `ninfer:gpu_memory_used_bytes{device}`, `ninfer:gpu_memory_total_bytes{device}` | gauge | device memory in use by all processes, and the device's total |
@@ -1935,7 +1941,7 @@ own visibility threshold. `/v1/decisions` keeps its existing choice/predicate/sc
 
 ### Read configuration and responses
 
-Four fields change how the questions are asked, in both endpoints:
+Five settings change how the questions are asked, in both endpoints:
 
 - `conversation`: an OpenAI chat completion request body (`messages`, and `tools` and
   `chat_template_kwargs` as the agent sent them). Its messages come first, rendered as that
@@ -1955,20 +1961,32 @@ Four fields change how the questions are asked, in both endpoints:
 - `recheck_margin` (0 to 1, default 0): an answer whose `margin` lies below it is read again alone,
   outside any shared pass, and that read is its answer, so near ties do not depend on what else ran
   with them.
+- `reasoning_margin` (0 to 1, default 0) with `reasoning_budget` (1 to 65,536 tokens, default
+  1,024): an answer whose `margin` still lies below `reasoning_margin` after any recheck is asked
+  again with thinking on. The model reasons about the same question greedily in up to
+  `reasoning_budget` tokens (the family's control span closes a reasoning cut short), and the
+  labels are read exactly at the first token of the answer that follows, which becomes the answer:
+  a read whose prompt is the question's, continued by the generated tokens up to that answer.
+  `diagnostics.<id>.reasoning` then holds `tokens` (those generated before the answer),
+  `one_pass_probabilities` (the answer without reasoning, in the question's option order) and
+  `one_pass_margin`, from which a client can mix the two. A reasoning that reaches no answer leaves
+  the answer as it was. Each such question costs a generation and a read; a lane's worth
+  (`--max-concurrency`) of the generations run at once.
 
 The response holds `answers` by question id: a `choice` with the most likely option, its
 `probabilities` by option (summing to 1) and `confidence`; a `noul` with `noul` (the probability of
 yes) and the same `probabilities` and `confidence`; a `score` with `score` (the expected level index,
 weighted by probability), the `legend` and `probabilities` by level index, and `confidence`. Every
 choice/noul/score answer also carries `margin`, its most likely option's probability less the
-second's, by which a client can send a near tie on to a generation with reasoning. Probabilities are the softmax over
+second's, by which `reasoning_margin` or a client sends a near tie on to reasoning. Probabilities are the softmax over
 the labels; `confidence` is the chosen label's probability over
 the whole vocabulary, its share of the labels times `diagnostics.<id>.label_mass`, the probability
 the model put on the labels at all. `diagnostics.<id>.argmax_is_label` says whether the model's most
 likely token was one of the labels, and `readout` whether the labels were read exactly (`exact`) or
 from the top alternatives (`top_k`, where a label outside them counts as likely as the least likely
 alternative, its upper bound). `usage.input_tokens` sums the prompts of every read and
-`output_tokens` counts one token per label read (including subsequent digits and optional rechecks).
+reasoning, and `output_tokens` counts one token per label read (including subsequent digits and
+optional rechecks) and every token a reasoning generated.
 The probabilities are those of a general chat model
 under this prompt, not calibrated to any data. The Qwen3.5 family reads them from FP32 logits; the
 other families' head logits are BF16, so two options such a model scores within one BF16 step (about
@@ -2718,13 +2736,14 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--tensor-parallel` | the `--devices` share every layer instead of dividing the layers: GDN heads, KV heads with their query heads and cache, and dense FFN rows or MoE experts per device, the head, the shared expert and MTP on the first; Qwen3.5-core models in every weight format, MoE experts on the devices ([tensor parallelism](maintainer/pipeline-stages.md#tensor-parallelism)); Qwen3.8-Flash-Next by GDN key heads, sparse-attention KV heads and GGUF expert banks on the devices ([its tensor parallelism](maintainer/pipeline-stages.md#tensor-parallelism-of-qwen38-flash-next)); Gemma 4, Flint and Inkling 2 divide only their routed experts on the devices, DeepSeek-V4.1-Flash its host or disk experts ([expert parallelism](maintainer/pipeline-stages.md#expert-parallelism-of-the-other-moe-families)) | off |
 | `--tensor-split A,B,...` | with `--tensor-parallel`, the relative size of each device's share, one positive number per `--devices` entry; shares end on whole stored blocks, so the split is the nearest one the weights allow; on a Qwen MoE divided by whole experts the first device's share includes the shared expert it runs, so it takes fewer routed experts | by each card's measured copy bandwidth (cards of one model take the mean of theirs), capped by its free memory beside the Engine's reservation |
 | `--tensor-attention heads\|positions` | with `--tensor-parallel` on a Qwen3.5-core model, how attention divides: `heads` gives each device a range of KV heads with their query heads and cache planes, the devices past the KV heads holding none; `positions` gives every device every head of the cache pages `p % devices == device`, and the devices merge their partial outputs ([attention by positions](maintainer/pipeline-stages.md#attention-by-positions)) | `heads` |
+| `--expert-placement contiguous\|hot` | with `--tensor-parallel` over Gemma 4, Flint or Inkling 2 device experts, which routed experts each device holds: `contiguous` a run of consecutive experts per device, the same for every layer; `hot` each layer's most routed experts on the first device, the next most routed on the next, by the `--expert-profile` counts or the family's built-in profile. Each device holds as many experts either way (`--tensor-split`), and the results do not change; `hot` decodes faster where the split gives the first device a small share and slower at an even split ([measurements](maintainer/pipeline-stages.md#expert-parallelism-of-the-other-moe-families)) | `contiguous` |
 | `--tensor-parallel-transport auto\|host\|peer-read\|peer-write` | with `--tensor-parallel` on a Qwen3.5-core model or Qwen3.8-Flash-Next, how the devices exchange their partial sums: through pinned host memory (`host`, any cards), by reading or by writing each other's memory (`peer-read`, `peer-write`, which need peer access between every pair of devices), or `auto`: each exchange size takes whichever route was fastest when the engine timed them on these devices at startup, which the startup log lists ([choosing a route](maintainer/pipeline-stages.md#tensor-parallelism)) | `auto` |
 | `--tensor-parallel-prompt-partials fp32\|bf16\|int8` | with `--tensor-parallel` on a Qwen3.5-core model or Qwen3.8-Flash-Next, how a prompt chunk's partial sums cross between the GPUs: as computed (`fp32`), rounded to BF16 (`bf16`, half their bytes) or to 8-bit blocks of 32 values with a scale (`int8`, 9/32 of their bytes). Rounding speeds up prefill where host transfers bound it, but rounds each device's partial, so prompt outputs and perplexity differ slightly ([rounded prompt partials](maintainer/pipeline-stages.md#tensor-parallelism)); decode and verification keep FP32 | `fp32` |
 | `--invariant-attention` | Qwen3.5-core models: every text attention call of 1 to 16 columns per sequence (64 for one sequence verifying a lookup window longer than 15) reduces its keys in fixed segments of the context, so a column's attention output is the same bytes at any decode width, verification window and batch ([invariant attention](maintainer/qwen3_5-model.md#invariant-attention)); MTP attention keeps its tuned splits | off |
 | `--expert-residency device\|host\|disk` | routed MoE experts on GPU, in pinned host memory, or in artifact files: [native Qwen](maintainer/qwen3_5-model.md#routed-expert-residency), [Gemma 4](gemma4.md#expert-residency), [Flint](flint.md#expert-residency), [Inkling 2](inkling2.md#expert-residency), [DeepSeek-V4.1](deepseek-v41.md#expert-residency) and [Flash-Next](qwen3-8-flash-next.md#run). Native Qwen, Gemma 4, Flint, Inkling 2 and DeepSeek-V4.1 bring misses into whole-layer device banks | `device` |
 | `--embedding-residency auto\|device\|host` | Qwen3.5 family: the input token embedding in the GPU's weight arena, or in pinned host memory mapped into the GPU, which the gather reads in place over the bus each step. The table's VRAM goes to the KV cache (Qwen3.8-27B: 388 MiB for an IQ2_S table, 1.26 GiB for Q8); output is unchanged. `host` excludes `--embedding-q4/q6` and is refused for an artifact whose embedding is tied to the output head and for the other families. `auto` selects `host` where the freed VRAM goes to a pool that takes all free memory (`--kv-capacity auto` with the hybrid prefix cache, both defaults, or the device cache of host or disk experts: Qwen3.6-35B-A3B NVFP4 with host experts on an RTX 5070 Ti decoded 0.3–1.2% and prefilled 0.9–3.5% faster with the same answers), no drafting reads the table or more than eight requests may run (`--spec none` without `--lookup-ngram`, the default, or `--max-concurrency` above 8: a draft step gathers its token's row over the bus on the round's critical path, and MTP with 3 drafts decoded 0.15–0.39% slower; rounds of more than eight requests run without drafts, and Qwen3.8-27B with MTP 3 at `--max-concurrency 64 --max-context 2048` on an RTX 5090 held 106,368 tokens of KV against 57,728 with the table on the device, at 210.8, 883.9 and 1,369.7 tok/s for 1, 8 and 64 requests against 200.1, 877.9 and 1,374.2), the table is untied and not transcoded, no Vision overlay borrows it, the driver is a Linux one (not Windows or WSL2, where WDDM charges pinned memory to the GPU's shared segment) and the host keeps 4 GiB available beside it and every routed expert that is off the GPU; `device` otherwise, and always for the other families. The startup log names a host table | `auto` |
 | `--expert-cache-mib N\|auto` | with host or disk experts, device memory for the most used experts; native Qwen, Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 allow `0` and then keep only their layer banks, and Flash-Next disk mode needs a cache. With automatic KV, native Qwen gives the cache priority over KV beyond one request's context | `auto` (what is free after startup) |
-| `--expert-host-mib N` | Host experts: pin at most `N` MiB of them, in the artifact's order; the rest are read from the artifact's files as disk experts are, with the same results. By default the pinned block holds as many as fit the host's available memory and, on Windows and WSL2, what the GPU's shared memory segment can still lock (WDDM's budget, about half of Windows' memory however much WSL2 is given) less 4 GiB for what startup pins later. `N` replaces that segment estimate: the block then ends at `N` MiB, the available memory or the first part the host refuses, and a block that takes the whole segment can make a later startup pin fail. A part the host refuses ends the block, and the startup line names what ended it. Qwen3.8-Flash-Next GGUF experts that do not all fit run as disk experts, each copied from its pinned bytes where the block holds it ([Flash-Next](qwen3-8-flash-next.md#host-experts-that-do-not-all-fit)). Needs `--expert-residency host` | as many as fit |
+| `--expert-host-mib N` | Host experts: pin at most `N` MiB of them, in the artifact's order; the rest are read from the artifact's files as disk experts are, with the same results. By default the pinned block holds as many as fit the host's available memory and, on Windows and WSL2, what the GPU's shared memory segment can still lock (WDDM's budget, about half of Windows' memory however much WSL2 is given) less 4 GiB for what startup pins later. `N` replaces that segment estimate: the block then ends at `N` MiB, the available memory or the first part the host refuses, and a block that takes the whole segment can make a later startup pin fail. A part the host refuses ends the block and gives up to 4 GiB of the parts before it back for what startup pins later; the startup line names what ended it. Qwen3.8-Flash-Next GGUF experts that do not all fit run as disk experts, each copied from its pinned bytes where the block holds it ([Flash-Next](qwen3-8-flash-next.md#host-experts-that-do-not-all-fit)). Needs `--expert-residency host` | as many as fit |
 | `--expert-misses staged\|mapped` | Qwen3.8-Flash-Next only, GGUF host experts: copy each missing expert to the device while the cached experts run, into a cache slot when the [expert tier](qwen3-8-flash-next.md#the-expert-cache) admits it (`staged`), or let the expert kernels read the missing ones across the bus (`mapped`) | `staged` |
 | `--expert-dma-share F\|auto` | Host or disk experts: the GPU's share of a call's cache misses, `0..1`; the CPU computes the rest (GGUF and Qwen3.5/3.6 MoE experts: the GPU's results bit for bit); `auto` splits each such call by the copy and CPU times measured on earlier calls and copies every miss of Flash-Next native experts. Flash-Next host experts' calls of 9 to 64 tokens give the CPU only missing experts with at most eight pairs, Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 decode and verification calls of 9 to 64 tokens only when their experts take the vector kernels ([GGUF products](gguf.md#products)); wider Flash-Next calls, other Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 calls of more than eight tokens, and Qwen3.5/3.6 prompt calls at or past the codec's prefill frontier and calls of more than 64 tokens always use the GPU ([the CPU share](qwen3-8-flash-next.md#the-cpu-share)); DeepSeek-V4.1's `auto` copies every miss of disk experts ([its CPU share](deepseek-v41.md#the-cpu-share)) | `auto` |
 | `--iq1m-experts matrix\|vector` | DeepSeek-V4.1 and Qwen3.8-Flash-Next: IQ1_M routed experts of calls past eight tokens on the integer matrix kernel once a call routes more than 16 rows to each expert on average for their gate and up products and 6 for their down products (the vector kernel below), or always on the vector kernel in groups of eight columns; the two round the sums differently, so outputs differ slightly ([IQ1_M experts](deepseek-v41.md#iq1_m-experts-in-prompt-chunks)) | `matrix` |
@@ -2733,7 +2752,7 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--expert-prefill-buffers 1\|2` | Qwen3.8-Flash-Next only, GGUF host experts: device buffers a long prompt's uncached experts are copied into; `2` copies the next layer's while the current layer's experts run, when half the free memory holds both. With the automatic cache the buffers hold expert cache slots between prompts ([the expert cache](qwen3-8-flash-next.md#the-expert-cache)) | `2` with the automatic expert cache, else `1` |
 | `--expert-cpu-threads N` | Host or disk experts with a CPU share: `1..256` CPU threads, the calling one included, pinned one to a physical core | `min(physical cores, usable CPUs / 2)`, at least one. Usable CPUs: the process's affinity mask, bounded by a container's CPU quota; physical cores: those in the mask. A 30-CPU container quota gives 15 threads, a 16-core/32-thread desktop 16 |
 | `--expert-cache-adaptive` | Qwen3.8-Flash-Next only: replace cold cached experts between calls; changes the CPU/GPU arithmetic partition | off |
-| `--expert-profile PATH` | host or disk experts: fill the expert cache from counts recorded for the same artifact and bank geometry | the model family's built-in profile, where the build has one |
+| `--expert-profile PATH` | host or disk experts: fill the expert cache from counts recorded for the same artifact and bank geometry; with `--expert-placement hot`, the counts that rank each layer's experts | the model family's built-in profile, where the build has one |
 | `--expert-profile-out PATH` | host or disk experts: record expert counts for this artifact after requests | none |
 | `--expert-mirror DIR` | disk experts: `DIR` on a second drive holds copies of the artifact's files under the same names; reads alternate between the two drives by 1 MiB stripe of the file offset, and results do not change ([disk expert reads](expert-disk-reads.md)) | none |
 | `--expert-direct auto\|on\|off` | disk experts on Linux: the NVMe drive writes the experts straight into device memory through NInfer's kernel modules (`kernel/ninfer-direct`); `auto` uses that when the modules are loaded and a self-test read passes, `on` fails startup otherwise; results do not change. Not yet run on hardware ([disk expert reads](expert-disk-reads.md)) | `auto` |
@@ -2763,6 +2782,11 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--kv-dtype bf16\|fp16\|int8\|fp8\|rk8v4\|rk4v4\|rk4v4-e8\|rk2v4-e8\|nvfp4\|k8v4\|bf16p\|mxfp8` | KV-cache storage. `fp16` is [native FP16 for Flash-Next and Edge0](qwen3-8-flash-next.md#native-fp16-kv), with FP32 K/V production and one FP16 rounding; other families retain their existing profiles. `rk8v4` is opt-in RotorQuant, `rk4v4` opt-in Lloyd-Max 4-bit keys, `rk4v4-e8` opt-in E8-lattice INT4 keys and `rk2v4-e8` opt-in E8 root-code keys; those nine are accepted on every build target; `bf16p` is opt-in BF16 packed losslessly into 23% fewer bytes, for Qwen3.5 and Qwen3.8-Flash-Next from sm_75, without `--tensor-attention positions` (see [Context and memory](cli.md#context-and-memory)); for Qwen3.8-Flash-Next it is the storage of the sparse-attention layers' KV; Flint stores its full-attention blocks in `int8`, `rk8v4` or `rk4v4` (its keys Hadamard-rotated), or keeps F16 (`bf16`, `fp16`), its sliding rings F16 in each ([Flint](flint.md#kv-cache)); Inkling 2 stores its full-attention visits in `mxfp8` (its default, and no other family's format), `int8`, `rk8v4` or `rk4v4`, or keeps F16 (`bf16`, `fp16`), its windowed rings F16 in each ([Inkling 2](inkling2.md#kv-cache)) | `bf16`; `mxfp8` for Inkling 2 |
 | `--kv-resident N\|all\|auto` | Qwen3.8-Flash-Next: positions of each sparse-attention layer's KV a sequence keeps in device memory; past them the layers' KV streams from pinned host memory (see [streamed KV](qwen3-8-flash-next.md#streamed-sparse-attention-kv)) | `auto`: 32,768 with host or disk experts, all with device experts |
 | `--loop-kv per-pass\|last-full\|last-all` | Inkling 2: the keys and values of its looped core's three passes. `per-pass` keeps every pass's own; `last-full` keeps only the last pass's for the core's two full-attention layers, which the earlier passes read for the positions before a call, half the KV that grows with the context in every `--kv-dtype`; `last-all` also shares the core's windowed rings, transformers' `last_loop`. Both raise the perplexity (+0.85% and +2.23% on WikiText, more for decoded tokens), depend on how the tokens are split into calls, so DSpark changes the reply, and other families refuse them (see [Inkling 2](inkling2.md#shared-loop-kv)) | `per-pass` |
+| `--loop-adapter PATH\|OWNER/REPO[:FILE]` | a [loop adapter](looped-qwen.md#running) overlay attached to a Qwen3.5-core dense artifact of its geometry: its `loop`, and its `mtp` when it has one, replace the artifact's own | unset: the artifact's own `loop`, if any |
+| `--loop-passes N` | a model with a [loop adapter](looped-qwen.md#running): passes over its core layers, 1 to the adapter's 8; 1 runs the base model | the adapter's, 3 for Looped Qwen3.8-27B |
+| `--loop-cd-mode hidden\|logits\|adaptive` | LoopCD's form: `hidden` extrapolates the last pass's state before the coda; `logits` (Inkling 2) runs the coda and head a second time from the reference pass's core output and extrapolates the logits from those, `adaptive` with the weight scaled by one less the top-2 probability margin ([LoopCD-Logits](inkling2.md#loopcd-logits)); a loop adapter refuses `logits` and `adaptive` ([why](looped-qwen.md#loopcd-logits)) | `hidden` |
+| `--loop-cd-omega X\|auto` | LoopCD weight (`adaptive`: its largest), 0 off; a [loop adapter](looped-qwen.md#running) runs a request with thinking off without it; Inkling 2 ([LoopCD-Hidden](inkling2.md#loopcd-hidden), [LoopCD-Logits](inkling2.md#loopcd-logits)) applies it to every request, and `logits` and `adaptive` need it | `auto`: the adapter's (0.15) with three or more passes, else 0; Inkling 2 off |
+| `--loop-cd-ref prev\|first` | LoopCD's reference: the pass before the last or the first | the adapter's (`prev`); Inkling 2 `first` |
 | `--spec none\|mtp\|dflash\|dflash2\|dspark\|dspine` | speculative backend; Qwen3.8-Flash-Next takes `mtp` from an artifact converted with its MTP block (see [MTP speculative decoding](qwen3-8-flash-next.md#mtp-speculative-decoding)) and `dflash2` from one carrying its DFlash2 drafter (see [DFlash2 speculative decoding](qwen3-8-flash-next.md#dflash2-speculative-decoding)), Gemma 4 from one converted with its assistant, and the 31B `dflash` or `dspark` from one converted with that drafter (see [DFlash and DSpark drafters](gemma4.md#dflash-and-dspark-drafters-for-the-31b)); DeepSeek-V4.1 takes `dspark` from an artifact converted with its DSpark drafter (see [the DSpark drafter](deepseek-v41.md#the-dspark-drafter)), as Inkling 2 does (see [Inkling 2](inkling2.md#what-runs)), which also takes `dflash2` from an artifact converted with incoai's DFlash2 drafter (see [DFlash2 on Inkling 2](maintainer/dflash.md#inkling-2)); every family takes `dspine` with `--draft-model` (see [DSpine](maintainer/dspine.md)); Flint has no drafter of its own and takes `--lookup-ngram` without `--spec` | for Flash-Next artifacts with host experts `dflash2` with 4 drafts (with `--draft-min-p 0.7`) on one device when they carry the DFlash2 drafter, else (over pipeline stages too) `mtp` with 3 drafts (with `--draft-min-p 0.5`) when they carry the MTP block, a round of several requests with a CPU share verifying at most 64 tokens ([MTP with several requests](qwen3-8-flash-next.md#mtp-with-several-requests)); for [Edge0](edge0.md#drafting) artifacts also with device experts and `--max-concurrency 1`; `mtp` with 3 drafts for Gemma 4 artifacts with their assistant and host or disk experts; `dspark` with 3 drafts adapting (`--adaptive-mtp`, with `--draft-min-p 0.5`) for Inkling 2 artifacts with their drafter at `--max-concurrency 1`; otherwise off |
 | `--draft-model PATH` | DSpine only: the drafter artifact, trained for the model | unset |
 | `--draft-tokens N` | `1..15` for MTP, DFlash and DFlash2; `1..7` for the DFlash2 drafters of Qwen3.8-Flash-Next and Inkling 2 (their block of 8), Gemma 4's assistant and its DFlash and DSpark drafters, and the context lookup of Flint, DeepSeek-V4.1 and Inkling 2; DSpark up to its block, `1..5` on DeepSeek-V4.1 and `1..7` on Inkling 2 and Gemma 4; for DSpine up to its block less one and at most 15, or 7 on Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 | unset (their lookup: 3; DSpark: its block, 5 or 7; Inkling 2's DFlash2: 7) |
@@ -2780,8 +2804,8 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--ngram-session-mib N` | per-session share of that archive, 1 MiB up to the archive size | `128` |
 | `--ngram-native-sessions` | with the archive, also recognize the session identities Kilo, Codex and Claude send | off |
 | `--prefill-cublas` | hand wide prefill GEMMs to cuBLAS: a large prefill speedup for a small perplexity cost, and it wants a larger `--prefill-chunk` to pay (see [quality trades](maintainer/quality-trade-experiments.md)) | off |
-| `--nvfp4-w4a8-int` | run NVFP4 weights on the int8 tensor cores (W4A8), prefill and decode alike: activations are quantised to int8 with one scale per token and 32 columns, the stored E2M1 codes widen to int8 exactly, and their E4M3 group scales apply in FP32. About 1.2-1.4% relative error from the activation quantisation; on an RTX 50-series card it replaces the W4A4 routes. The device profile's `nvfp4_int8/*` keys choose the wide kernel | off: BF16 activations (W4A16) before Blackwell, W4A4 on it |
-| `--nvfp4-w4a16` | on an RTX 50-series card, run NVFP4 weights on the dequantising BF16-activation routes (W4A16) instead of W4A4, more precise and slower; other cards run them by default, so there it changes nothing. Wins over `--nvfp4-w4a8-int` | off |
+| `--nvfp4-w4a8-int` | run NVFP4 weights on the int8 tensor cores (W4A8), prefill and decode alike: activations are quantised to int8 with one scale per token and 32 columns, the stored E2M1 codes widen to int8 exactly, and their E4M3 group scales apply in FP32. About 1.2-1.4% relative error from the activation quantisation; on an RTX 50-series card it replaces the W4A4 routes, and GGUF NVFP4 routed experts (Inkling 2, Edge0's NVFP4 builds) take their int8 activations as on other cards. The device profile's `nvfp4_int8/*` keys choose the wide kernel | off: BF16 activations (W4A16) before Blackwell, W4A4 on it |
+| `--nvfp4-w4a16` | on an RTX 50-series card, run NVFP4 weights on the dequantising BF16-activation routes (W4A16) instead of W4A4, more precise and slower; GGUF NVFP4 routed experts, which have no A16 matrix route, keep int8 activations as on other cards. Other cards run them so by default, so there it changes nothing. Wins over `--nvfp4-w4a8-int` | off |
 | `--no-prefill-cublas-projections` | with `--prefill-cublas`, keep the attention and GDN input projections off that route | projections on |
 | `--no-prefill-a8` | prefill every projection on the A16 routes instead of the integer-activation ones | integer routes |
 | `--mlp-a8-decode` | integer-activation MLP gate_up at decode and verify widths | off |
@@ -2807,7 +2831,8 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--vision-residency resident\|overlay\|cpu` | `overlay` keeps the Vision tower in pinned host memory and encodes each image inside a window borrowed from the evict-ranked text weight tail, so `--vision` no longer reserves device memory and `--kv-capacity auto` resolves the no-vision capacity; requires `--vision` and CUDA virtual memory management; Gemma 4 keeps its tower's blocks pinned and streams them through a two-block device window instead. `--vision-offload on\|off` is accepted as an alias for `overlay\|resident`. `cpu` decodes the tower to host FP32 and encodes on CPU threads with no device Vision memory (see [Vision residency](#vision-residency)); it caps `--vision-max-merged` at 256 unless given. Qwen3.8-Flash-Next keeps its tower resident | `resident` |
 | `--vision-cpu` | `--vision` with `--vision-residency cpu` | off |
 | `--vision-max-merged N` | merged-token budget of one media item, `[64, 16384]`; larger images and video frame pairs are downscaled at preprocessing instead of being rejected, and the overlay window is sized for it. Gemma 4 (at least 70): the most soft tokens an image or video frame takes, rounded down to its budgets 70, 140, 280, 560, 1120; an image takes 280 (70 at `detail: low`, this bound at `detail: high`), a video frame 70 | 16384 |
-| `--no-cuda-graph` | disable CUDA Graph decode; Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 then keep 64 MiB free for kernel loading instead of their 320 MiB graph reserve | graphs on |
+| `--no-cuda-graph` | disable CUDA Graph decode; Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 then keep 256 MiB free for kernel loading instead of their 320 MiB graph reserve | graphs on, except host or disk experts under WDDM |
+| `--cuda-graph` | CUDA Graph decode also where it is off by default: Qwen3.5 MoE, Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 with host or disk experts on Windows and under WSL2, where such graphs hung ([Windows](build-windows.md#build)) | see `--no-cuda-graph` |
 | `--gpu-clock-floor MHZ` | hold the graphics clock of the model's GPUs at MHZ or more while requests run and for 2 s after the last one (NVML locked clocks; an idle card then returns to the driver's clocks and idle power), so the stages of a layer pipeline do not wait at idle clocks (four RTX 3060 under Windows idled at 210 MHz between stages; two RTX 4090 under Linux kept their boost clocks without it, and decode stayed within 0.6 %). Giving the clocks back resets the cards' locked clocks, including a lock set before the start; a killed process leaves them locked until `nvidia-smi -rgc`. Needs administrator rights on Windows and root on Linux (a container usually lacks them); without them the start reports it and keeps the driver's clocks | off |
 | `--cuda-graph-allowance-mib N` | total CUDA Graph driver-state allowance in MiB, subtracted from the KV sizing budget | computed |
 | `--wddm-evictable-budget` | Windows builds: budget the KV cache against dedicated memory less the weights and a 512 MiB desktop floor, committing the device arenas at startup; another process taking memory can then slow generation | off |
@@ -2897,8 +2922,12 @@ it would otherwise make. The request log records the resolved value.
 
 A thinking request samples its reasoning and its answer with one preset. Post-thinking sampling
 switches the device sampler once, at the first decode round after the model closes its reasoning
-block, to a second preset: the thinking preset with temperature `0.2`. Tokens that a speculative
-round accepts together with the close keep the reasoning sampler. It is off by default. The server enables
+block, to a second preset: the thinking preset with temperature `0.2`. A model that opens its
+reasoning itself (Inkling 2, and Flint and Gemma 4 while thinking is on) switches when it closes its
+first reasoning block, or at its first answer byte when it answers without reasoning. Gemma 4,
+Flint, Inkling 2, DeepSeek-V4.1 and Qwen3.8-Flash-Next decode such a request without drafts until
+the switch; on the other models, tokens that a speculative round accepts together with the close
+keep the reasoning sampler. It is off by default. The server enables
 it for every thinking request with `--post-thinking` or any `--post-thinking-*` override; a single
 request enables it with a `post_thinking` object on Chat Completions, Responses or Messages:
 
@@ -2910,7 +2939,8 @@ The object accepts `temperature` (`0` or more), `top_p`, `top_k`, `min_p`,
 `presence_penalty`, `frequency_penalty` and `seed`; an empty object selects the preset. Request
 fields override the server's post-thinking flags, omitted fields come from the preset, an omitted
 seed continues the request's seed, and `--greedy` forces temperature `0` in both phases. A request
-without thinking, or one whose reasoning never closes, keeps its original sampler. The JSONL
+without thinking (a raw completion prompt included), or one whose reasoning never closes, keeps its
+original sampler. The JSONL
 `request_done` record reports `post_thinking_sampling` when the switch happened.
 
 For `C=--max-concurrency` and `H=--device-state-slots`, total Device StateImage capacity is `C+H`:
@@ -3108,9 +3138,10 @@ receive request IDs.
 
 By default the server persistently reports aggregate activity every five seconds. `prefill` counts
 prompt suffix tokens actually computed during the interval, excluding prefix-cache hits, as each
-Engine step ends. Qwen3.8-Flash-Next with experts off the GPU computes a span of up to 16 prompt
-chunks layer by layer in one step, and counts each layer's share of the span's tokens as the layer
-is queued, so the intervals inside a span show its rate; `decode`
+Engine step ends. Qwen3.8-Flash-Next on one GPU computes a span of up to 16 prompt chunks (eight
+with device experts) layer by layer in one step, and counts each layer's share of the span's tokens
+as the layer is queued, so the intervals inside a span show its rate; Gemma 4, Flint and
+Inkling 2 count a prompt span of host or disk experts (up to eight chunks) when it ends. `decode`
 counts tokens finally committed by decode rounds, excluding the first token produced by prefill.
 For MTP, DFlash and DFlash2 this is the accepted committed output, not draft or rejected tokens.
 Pretty `batch` and JSONL `average_size` are decode row-rounds divided by decode rounds during the
@@ -3134,7 +3165,8 @@ before its last chunk), whose anchors were published as a continuation without a
 feasible: unlike `captures.aborted` it has no other trace, so it is the counter for silent retention
 loss. `occupancy.device_main_kv_lease_pages` and `device_backend_kv_lease_pages` are the part of
 `device_main_kv_pages` and `device_backend_kv_pages` that active requests hold as reservation but
-have not yet written.
+have not yet written. `occupancy.device_kv_tokens` is the device KV's tokens of an Engine without KV
+pages (0 where pages count it).
 
 With the hybrid prefix cache, `context_cache.hybrid` is present once the cache has inserted a
 block or holds a snapshot. `device_blocks` (Device-resident 64-token KV blocks), `evictable_blocks`
@@ -3241,17 +3273,33 @@ image where the last message ends and its snapshot where the prompt ends. Beyond
   480 ms instead of 2,565 ms. With experts in host memory or the artifact's files each prompt step
   copies or reads the experts it routes to, so a checkpoint between two step ends would cost every
   such prompt one more pass of them; the checkpoint then moves down to the end of a prompt step,
-  counted from where the prompt resumes (Gemma 4, Flint and Inkling 2: every prompt chunk, 2,048
-  tokens by default, and at the prompt's other kept states; DeepSeek-V4.1: every span, 16,384
-  tokens with host experts on an RTX 3090), and a prompt with no such end in reach keeps none. On DeepSeek-V4.1 with host experts, a
-  checkpoint inside the span had made a 4,808-token prompt take 7.4 s instead of 5.2 s, and a
-  different question then 2.0 s instead of 4.6 s. Qwen3.8-Flash-Next keeps the state inside its
+  counted from where the prompt resumes (every span of up to eight chunks, 16,384 tokens with host
+  experts on an RTX 3090 or RTX 4090, every chunk where the device cache holds every expert, and
+  the prompt's other kept states), and a prompt with no such end in reach keeps none. A prompt
+  chunk's rows round with the chunk, so a prompt whose checkpoint lies off that grid can get
+  another reply with its experts off the GPU than on it (a 2,305-token Gemma 4 prompt cut at 1,792
+  tokens against 2,048). On
+  DeepSeek-V4.1 with host experts, a checkpoint inside the span had made a 4,808-token prompt take
+  7.4 s instead of 5.2 s, and a different question then 2.0 s instead of 4.6 s; Gemma 4, Flint and
+  Inkling 2 measured the same trade ([prompt
+  spans](performance.md#prompt-spans-with-host-and-disk-experts)). Qwen3.8-Flash-Next keeps the state inside its
   span and needs no move. The prompt that keeps a checkpoint pays for it: Inkling 2's first
   question above took 2,597 ms instead of 2,472 ms without one (its last chunk runs in two steps
   and the image is copied), and on DeepSeek-V4.1 a 20,459-token prompt with its checkpoint at
   16,384 took 17.0 s instead of 14.9 s, since the state kept there makes blocks 21 to 39 run the
   two chunks before it ([the prefill tail](deepseek-v41.md#the-prefill-tail)); a different question
   then took 4.6 s instead of 13.7 s.
+- **An edit before the last message.** A prompt that departs from what a sequence or an image
+  read before its last message (an earlier message edited or dropped) resumes before that
+  departure, and also keeps an image at the last multiple of 256 tokens at or before it, past where
+  it resumed and at least 1,024 tokens in (128 on Qwen3.8-Flash-Next); never inside an image or
+  video, and none within 64 tokens of another state the prompt keeps. The conversation's next
+  prompt, which keeps that edit and departs after it, resumes there instead of at the shared
+  prefix. Inkling 2 with host experts on an RTX 3060, three requests of a conversation whose
+  fourth and then sixth message changed
+  ([#547](https://github.com/iamwavecut/ninfer-all/issues/547)): the third, 60,444 tokens, reused
+  30,464 instead of 11,162 and took 31.9 s instead of 49.3 s; the second, which keeps the image,
+  took 48.7 s against 49.0 s.
 - **Disk tier.** With `--disk-kv-path DIR` the least recently used images go to files, one each,
   in a directory per artifact, KV format and drafter beneath `DIR`, within `--disk-kv-gib`;
   without it they are dropped. A clean stop writes the images still only in host memory there too.
@@ -3297,6 +3345,22 @@ these passes as `shared_prefill_passes`. Requests that arrive together share the
 `submit_group` puts several requests in the queue at once, so the first does not start alone before
 the others arrive. A branched read, the decision and rerank endpoints' reads of one request, runs
 its state's last chunk and its branches as blocks of these passes, up to 64 blocks a pass.
+
+Gemma 4, Flint, Inkling 2 and DeepSeek-V4.1 share prompt passes too. The prompt step of the
+request with the shortest remaining prompt takes the next steps of other text prompts that are
+prefilling, shortest remaining first, while they fit `--prefill-chunk` tokens together; a step that
+does not end its prompt may take the room that is left, 64 tokens at least. Every layer's products,
+norms, routers and experts take the rows of all the prompts in one call, so the weights are read
+(and missing host or disk experts are copied) once a pass instead of once a prompt, and the first
+tokens of a burst of short prompts come after one pass instead of one pass and its decode rounds
+each. Each prompt keeps its own keys, values, windows, recurrent states and Engram history. A row's
+arithmetic follows the width of its pass, as in a decode step of several requests, so a prompt in a
+shared pass and the same prompt alone may round differently. A prompt runs alone when it has media
+or branches, when the model drafts with a DSpine drafter (on Inkling 2 also a DFlash2 drafter), for
+a prompt span of host or disk experts (a step of several chunks run block by block), on
+DeepSeek-V4.1 for a step in which its prefill tail skips rows of blocks 21 to 39 (the early
+chunks of a long prompt), and when a prompt it could start from the stored prefix of a prompt in
+the pass waits for that prefix.
 
 On a Qwen3.5-core model the waiting one-token requests (decision reads) are ordered by remaining
 work, as PrefillOnly (arXiv 2505.07203) schedules prefill-only jobs: they trade the queue positions

@@ -1,0 +1,491 @@
+{
+  "date": "2026-12-01",
+  "runtime": "a6854c9d9",
+  "gpu": "RTX 4090 SM89",
+  "model": "Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2",
+  "scope": "Diagnostic only; same-arithmetic tests, not independent oracle or speed qualification",
+  "baseline": {
+    "rows": [
+      {
+        "read": 0,
+        "token": 9175,
+        "reused": 383,
+        "max_logprob_delta": 0.623482
+      },
+      {
+        "read": 1,
+        "token": 2083,
+        "reused": 383,
+        "max_logprob_delta": 0.869694
+      },
+      {
+        "read": 2,
+        "token": 32,
+        "reused": 383,
+        "max_logprob_delta": 0.629068
+      },
+      {
+        "read": 3,
+        "token": 19,
+        "reused": 383,
+        "max_logprob_delta": 0.307587
+      }
+    ],
+    "passed": false,
+    "log_sha256": "5a333997ed0a03aa36dc48f29e3715561733044628adb0c2cb4a48dad82e89bc"
+  },
+  "head_only": {
+    "rows": [
+      {
+        "read": 0,
+        "token": 9175,
+        "reused": 383,
+        "max_logprob_delta": 0.623482
+      },
+      {
+        "read": 1,
+        "token": 2083,
+        "reused": 383,
+        "max_logprob_delta": 0.869694
+      },
+      {
+        "read": 2,
+        "token": 32,
+        "reused": 383,
+        "max_logprob_delta": 0.629068
+      },
+      {
+        "read": 3,
+        "token": 19,
+        "reused": 383,
+        "max_logprob_delta": 0.307587
+      }
+    ],
+    "passed": false,
+    "log_sha256": "5a333997ed0a03aa36dc48f29e3715561733044628adb0c2cb4a48dad82e89bc"
+  },
+  "whole_segment_reference": {
+    "rows": [
+      {
+        "read": 0,
+        "token": 9405,
+        "reused": 383,
+        "max_logprob_delta": 0.0
+      },
+      {
+        "read": 1,
+        "token": 2083,
+        "reused": 383,
+        "max_logprob_delta": 0.0
+      },
+      {
+        "read": 2,
+        "token": 32,
+        "reused": 383,
+        "max_logprob_delta": 0.0
+      },
+      {
+        "read": 3,
+        "token": 19,
+        "reused": 383,
+        "max_logprob_delta": 0.0
+      }
+    ],
+    "passed": true,
+    "log_sha256": "0bea1e80f2e9a9f4af5c7d64cd360019e9d863c69629e795fbcf5042c751c753"
+  },
+  "stage_split_scalar_head": {
+    "g": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9405,
+          "reused": 383,
+          "max_logprob_delta": 0.302868
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.570188
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.629068
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.645422
+        }
+      ],
+      "passed": false,
+      "log_sha256": "c923dd80983cf71211bb4f1f9db56409b4f70129c9f9695dac9f94a1ff6f18d8"
+    },
+    "a": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9175,
+          "reused": 383,
+          "max_logprob_delta": 0.623482
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.869694
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.629068
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.307587
+        }
+      ],
+      "passed": false,
+      "log_sha256": "5a333997ed0a03aa36dc48f29e3715561733044628adb0c2cb4a48dad82e89bc"
+    },
+    "f": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9175,
+          "reused": 383,
+          "max_logprob_delta": 0.725513
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.306141
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.824669
+        }
+      ],
+      "passed": false,
+      "log_sha256": "5f59b1f8ba32164ce3ab488ba45e8b0a48ce111b500266ad2d1c3794924b5a4c"
+    },
+    "ga": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9405,
+          "reused": 383,
+          "max_logprob_delta": 0.302868
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.570188
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.629068
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.645422
+        }
+      ],
+      "passed": false,
+      "log_sha256": "c923dd80983cf71211bb4f1f9db56409b4f70129c9f9695dac9f94a1ff6f18d8"
+    },
+    "gf": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9405,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        }
+      ],
+      "passed": true,
+      "log_sha256": "0bea1e80f2e9a9f4af5c7d64cd360019e9d863c69629e795fbcf5042c751c753"
+    },
+    "af": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9175,
+          "reused": 383,
+          "max_logprob_delta": 0.725513
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.306141
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.824669
+        }
+      ],
+      "passed": false,
+      "log_sha256": "5f59b1f8ba32164ce3ab488ba45e8b0a48ce111b500266ad2d1c3794924b5a4c"
+    },
+    "gaf": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9405,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        }
+      ],
+      "passed": true,
+      "log_sha256": "0bea1e80f2e9a9f4af5c7d64cd360019e9d863c69629e795fbcf5042c751c753"
+    }
+  },
+  "stage_split_original_head": {
+    "rk8v4": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9405,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        }
+      ],
+      "passed": true,
+      "log_sha256": "0bea1e80f2e9a9f4af5c7d64cd360019e9d863c69629e795fbcf5042c751c753"
+    },
+    "rk4v4": {
+      "rows": [
+        {
+          "read": 0,
+          "token": 9405,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 1,
+          "token": 2083,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 2,
+          "token": 32,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        },
+        {
+          "read": 3,
+          "token": 19,
+          "reused": 383,
+          "max_logprob_delta": 0.0
+        }
+      ],
+      "passed": true,
+      "log_sha256": "0bea1e80f2e9a9f4af5c7d64cd360019e9d863c69629e795fbcf5042c751c753"
+    }
+  },
+  "mmq": {
+    "wide": 119,
+    "narrow": 29,
+    "offset": 31,
+    "cases": [
+      {
+        "format": "q4_k",
+        "rows": 17408,
+        "k": 5120,
+        "elements": 504832,
+        "exact_fp32": 504832,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 504832,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "q4_k",
+        "rows": 5120,
+        "k": 17408,
+        "elements": 148480,
+        "exact_fp32": 148480,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 148480,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "iq2_s",
+        "rows": 17408,
+        "k": 5120,
+        "elements": 504832,
+        "exact_fp32": 504832,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 504832,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "iq2_s",
+        "rows": 5120,
+        "k": 17408,
+        "elements": 148480,
+        "exact_fp32": 148480,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 148480,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "iq3_xxs",
+        "rows": 17408,
+        "k": 5120,
+        "elements": 504832,
+        "exact_fp32": 504832,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 504832,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "iq3_xxs",
+        "rows": 5120,
+        "k": 17408,
+        "elements": 148480,
+        "exact_fp32": 148480,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 148480,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "iq3_s",
+        "rows": 17408,
+        "k": 5120,
+        "elements": 504832,
+        "exact_fp32": 504832,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 504832,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "iq3_s",
+        "rows": 5120,
+        "k": 17408,
+        "elements": 148480,
+        "exact_fp32": 148480,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 148480,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "iq4_xs",
+        "rows": 17408,
+        "k": 5120,
+        "elements": 504832,
+        "exact_fp32": 504832,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 504832,
+        "max_bf16_abs": 0.0
+      },
+      {
+        "format": "iq4_xs",
+        "rows": 5120,
+        "k": 17408,
+        "elements": 148480,
+        "exact_fp32": 148480,
+        "relative_l2": 0.0,
+        "max_abs": 0.0,
+        "exact_bf16_accumulate": 148480,
+        "max_bf16_abs": 0.0
+      }
+    ],
+    "source_sha256": "c9ad01e105744bdf32071c95c4abd96679fcbf9ac81d12a81b4d8ae881891eab",
+    "exact_values_per_epilogue": 3266560
+  },
+  "patch_sha256": "07e97695d031be978bed6ae7b9a68faa0596b4082a595adcc228f2eb750a20f8"
+}

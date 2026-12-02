@@ -1,0 +1,64 @@
+--- a/src/models/qwen3_5/execution/text.cpp
++++ b/src/models/qwen3_5/execution/text.cpp
+@@ -2644,6 +2644,34 @@
+ template <class Tap>
+ void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& tap) {
+     const bool prefill      = ph == Phase::Prefill;
++    // Isolated diagnostic only. One independent width selector per operation class.
++    const std::string split = std::getenv("ROADMAP_SPLIT_STAGE") ?
++        std::getenv("ROADMAP_SPLIT_STAGE") : "";
++    const auto execute = [&](char which, auto&& op) {
++        if (split.find(which) == std::string::npos || active_segments_.size() < 2) {
++            op(x);
++            return;
++        }
++        const auto segments = active_segments_;
++        const Tensor* rows = active_column_rows_;
++        for (const SegmentBinding& binding : segments) {
++            auto scope = work_.scope();
++            SegmentBinding local = binding;
++            local.column = 0;
++            Tensor part = x.slice(1, binding.column, binding.columns);
++            Tensor local_rows = rows ? rows->slice(0, binding.column, binding.columns) : Tensor{};
++            ScopedValue<const Tensor*> local_cache(active_cache_positions_, &local.positions);
++            ScopedValue<const Tensor*> local_rope(active_rope_positions_, &local.positions);
++            ScopedValue<const ops::CausalAttentionExecutionEnvelope*> local_envelope(
++                active_causal_attention_envelope_, &local.envelope);
++            ScopedValue<std::span<const SegmentBinding>> local_segments(
++                active_segments_, std::span<const SegmentBinding>(&local, 1));
++            ScopedValue<const Tensor*> local_column_rows(
++                active_column_rows_, rows ? &local_rows : nullptr);
++            op(part);
++        }
++    };
++
+     const std::uint32_t end = parameters_.text.stage_end(stage);
+     // The adapters' measures start from the residual the stage receives.
+     steer(ops::SteerResidualStep::Measure, 0, -1, x);
+@@ -2714,9 +2742,9 @@
+                     full ? nvtx::Category::Attention : nvtx::Category::Gdn, layer);
+                 auto scope = work_.scope();
+                 if (full) {
+-                    attn_mix(block, x, compact, ph, kv_only);
++                    execute('a', [&](Tensor& part) { attn_mix(block, part, compact, ph, kv_only); });
+                 } else {
+-                    gdn_mix(block, x, compact, ph);
++                    execute('g', [&](Tensor& part) { gdn_mix(block, part, compact, ph); });
+                 }
+             }
+             if (kv_only) { continue; }
+@@ -2729,9 +2757,11 @@
+                 // The prefetch hint names pointers into the *next* layer's projection weights. It
+                 // only helps when that layer runs next on this device, so it is dropped at the last
+                 // layer of a stage exactly as it is at the last layer of the model.
+-                mlp_tail(block, x, ph,
+-                         layer + 1 < end ? next_projection_hints(static_cast<int>(layer))
+-                                         : ops::SparseMoeHints{});
++                execute('f', [&](Tensor& part) {
++                    mlp_tail(block, part, ph,
++                             layer + 1 < end ? next_projection_hints(static_cast<int>(layer))
++                                             : ops::SparseMoeHints{});
++                });
+             }
+             steer(ops::SteerResidualStep::Write, ffn_steering_site(layer),
+                   static_cast<std::int32_t>(layer), x);

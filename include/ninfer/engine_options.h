@@ -550,6 +550,9 @@ struct EngineOptions {
     // entry of `devices` ({3, 2}: the first takes three fifths). Empty sizes the shares from each
     // card's measured copy bandwidth, capped by its free memory.
     std::vector<double> tensor_split;
+    // With expert parallelism over Gemma 4, Flint or Inkling 2, which routed experts each device
+    // holds (ExpertPlacement).
+    ExpertPlacement expert_placement = ExpertPlacement::Contiguous;
     // With tensor parallelism over a Qwen3.5-core model, how the devices divide each
     // full-attention layer (TensorAttention).
     TensorAttention tensor_attention = TensorAttention::Heads;
@@ -687,6 +690,9 @@ struct EngineOptions {
     // Inkling 2 only: which keys and values the three passes of its looped core keep
     // (LoopKvCache). Anything but PerPass is lossy and never the default.
     LoopKvCache loop_kv = LoopKvCache::PerPass;
+    // Qwen3.5-core models with a loop adapter (an artifact's `loop` component): its passes and
+    // LoopCD-Hidden. Refused for any other artifact unless defaulted.
+    LoopDepthOptions loop_depth;
     SpeculativeOptions speculative;
     std::size_t media_cache_bytes = kDefaultMediaCacheBytes;
     std::size_t media_live_bytes  = kDefaultMediaLiveBytes;
@@ -752,7 +758,7 @@ struct EngineOptions {
     // Largest merged-token count one media item may occupy; larger media is downscaled at
     // preprocessing. Also bounds the overlay window.
     std::uint32_t vision_max_merged_tokens = 16384;
-    bool use_cuda_graph                    = true;
+    CudaGraphMode cuda_graph_mode          = CudaGraphMode::Auto;
     // Explicit total CUDA Graph driver-state allowance in bytes; zero keeps the
     // computed per-profile allowance.
     std::size_t cuda_graph_allowance_bytes = 0;

@@ -1,0 +1,485 @@
+{
+  "scope": "Actual Qwen Code 0.25.3 read-only synthetic task replay; same production NInfer server arguments, forced compaction threshold 0.1, temperature zero, 3 tasks per session. Not long real-project quality qualification.",
+  "historical": [
+    {
+      "arm": "old-wavecut",
+      "rep": 0,
+      "version": "ninfer-serve 2026-12-01.4+7c55530",
+      "exe_sha256": "72ae5ee09aaab5f8493fe0b4b3e3eba6d84f77c55ee2a4cd9187400aeecc76dc",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "eeae1e43a4021fc2035ac59a8b32950431d651e0d0c7465fd9c6a5588bf9c2a8",
+        "ninfer_kernels.dll": "0c4fc2fdae45bc3c961baad28df7ac9ddeb280dc93f8848ba809fbf95bae8d8b"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 45.85212849997333,
+      "server_s": 41.8782979,
+      "output_tokens": 4260,
+      "prompt_tokens": 119882,
+      "cache_hits": 27862,
+      "max_prompt": 32486,
+      "prefill_tps": 3540.5421724339685,
+      "decode_tps": 268.5577712841315,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "746114f56841751a57fe3460b34abe8c2917317ac26e5bcd15d2901bb1d93002"
+    },
+    {
+      "arm": "old-ours",
+      "rep": 0,
+      "version": "ninfer-serve rtx4090-v0.1.9-rc.1+rtx4090-v0.1.8-272-g12f84fdbe",
+      "exe_sha256": "26eb246be64a7d29c7211746b926820bb63d8be4361f86fda9ce1b19c6123016",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "6c870a4df555f0a105276dc0d65bc172248dfb7c6caf74edf62bc96b07fa10de",
+        "ninfer_kernels.dll": "025e7f7994922d75be1c46425efadca629511304503fedf7188d7b64d5a9b6c2"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 47.8268949999765,
+      "server_s": 44.092535500000004,
+      "output_tokens": 5040,
+      "prompt_tokens": 120633,
+      "cache_hits": 27859,
+      "max_prompt": 32694,
+      "prefill_tps": 3617.0552275138425,
+      "decode_tps": 273.658500372293,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "fb9bf2c6fe83d86b14b589c8fbba4c59e1cfea55b099123313f29d5434b81498"
+    },
+    {
+      "arm": "old-wavecut",
+      "rep": 1,
+      "version": "ninfer-serve 2026-12-01.4+7c55530",
+      "exe_sha256": "72ae5ee09aaab5f8493fe0b4b3e3eba6d84f77c55ee2a4cd9187400aeecc76dc",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "eeae1e43a4021fc2035ac59a8b32950431d651e0d0c7465fd9c6a5588bf9c2a8",
+        "ninfer_kernels.dll": "0c4fc2fdae45bc3c961baad28df7ac9ddeb280dc93f8848ba809fbf95bae8d8b"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 49.06034799999907,
+      "server_s": 45.3254596,
+      "output_tokens": 4830,
+      "prompt_tokens": 120788,
+      "cache_hits": 27862,
+      "max_prompt": 32679,
+      "prefill_tps": 3617.3381447104516,
+      "decode_tps": 246.29419142719757,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "e7f6ca642b109b9c41d1f022f12e1dbb21ccbe8bfbe2dd30240aa631ac7104f7"
+    },
+    {
+      "arm": "old-ours",
+      "rep": 1,
+      "version": "ninfer-serve rtx4090-v0.1.9-rc.1+rtx4090-v0.1.8-272-g12f84fdbe",
+      "exe_sha256": "26eb246be64a7d29c7211746b926820bb63d8be4361f86fda9ce1b19c6123016",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "6c870a4df555f0a105276dc0d65bc172248dfb7c6caf74edf62bc96b07fa10de",
+        "ninfer_kernels.dll": "025e7f7994922d75be1c46425efadca629511304503fedf7188d7b64d5a9b6c2"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": false,
+          "sha256": "50b698da45a6c536b226a14cdc7460209774c94dc2105095face6c4b84d98a39"
+        },
+        {
+          "tag": "repeat",
+          "correct": false,
+          "sha256": "50b698da45a6c536b226a14cdc7460209774c94dc2105095face6c4b84d98a39"
+        }
+      ],
+      "correct": 1,
+      "wall_s": 50.18890349997673,
+      "server_s": 46.3949988,
+      "output_tokens": 4844,
+      "prompt_tokens": 120415,
+      "cache_hits": 27859,
+      "max_prompt": 32662,
+      "prefill_tps": 3540.4057179640877,
+      "decode_tps": 239.4743570531773,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "1792323c076b82313684fba417b348ab122703e35fd04e4f292c3fffb5c38ff2"
+    },
+    {
+      "arm": "old-wavecut",
+      "rep": 2,
+      "version": "ninfer-serve 2026-12-01.4+7c55530",
+      "exe_sha256": "72ae5ee09aaab5f8493fe0b4b3e3eba6d84f77c55ee2a4cd9187400aeecc76dc",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "eeae1e43a4021fc2035ac59a8b32950431d651e0d0c7465fd9c6a5588bf9c2a8",
+        "ninfer_kernels.dll": "0c4fc2fdae45bc3c961baad28df7ac9ddeb280dc93f8848ba809fbf95bae8d8b"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 45.49383500000113,
+      "server_s": 41.6246828,
+      "output_tokens": 4454,
+      "prompt_tokens": 120245,
+      "cache_hits": 27862,
+      "max_prompt": 32623,
+      "prefill_tps": 3661.9644257615014,
+      "decode_tps": 272.1894326834228,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "c1284fbf640b97853c2e3f2be23846e586f88ba3a43eb4ff9931f0109085a633"
+    },
+    {
+      "arm": "old-ours",
+      "rep": 2,
+      "version": "ninfer-serve rtx4090-v0.1.9-rc.1+rtx4090-v0.1.8-272-g12f84fdbe",
+      "exe_sha256": "26eb246be64a7d29c7211746b926820bb63d8be4361f86fda9ce1b19c6123016",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "6c870a4df555f0a105276dc0d65bc172248dfb7c6caf74edf62bc96b07fa10de",
+        "ninfer_kernels.dll": "025e7f7994922d75be1c46425efadca629511304503fedf7188d7b64d5a9b6c2"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 46.57330170000205,
+      "server_s": 42.805269800000005,
+      "output_tokens": 4808,
+      "prompt_tokens": 120319,
+      "cache_hits": 27859,
+      "max_prompt": 32600,
+      "prefill_tps": 3655.170662096452,
+      "decode_tps": 274.99531772081116,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "9ab0fec3ef2602308bcad8205afd549a139563233fdb471cf6d323a1308405f8"
+    }
+  ],
+  "fresh": [
+    {
+      "arm": "wavecut",
+      "rep": 0,
+      "version": "ninfer-serve 2026-12-01.4+7c55530",
+      "exe_sha256": "72ae5ee09aaab5f8493fe0b4b3e3eba6d84f77c55ee2a4cd9187400aeecc76dc",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "eeae1e43a4021fc2035ac59a8b32950431d651e0d0c7465fd9c6a5588bf9c2a8",
+        "ninfer_kernels.dll": "0c4fc2fdae45bc3c961baad28df7ac9ddeb280dc93f8848ba809fbf95bae8d8b"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 48.514832800021395,
+      "server_s": 44.402128499999996,
+      "output_tokens": 4994,
+      "prompt_tokens": 120579,
+      "cache_hits": 27856,
+      "max_prompt": 32696,
+      "prefill_tps": 3598.7442015547945,
+      "decode_tps": 268.3663720063442,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "35ec3ae4c91334405c30274f69fbc732ddcc47dffe2d0d05816744ca950754bd"
+    },
+    {
+      "arm": "sync",
+      "rep": 0,
+      "version": "ninfer-serve rtx4090-v0.1.9-sync-7c555300+rtx4090-v0.1.8-286-ga212546cb",
+      "exe_sha256": "ed6ee500b3ba02dc6aadccad0e1f30a8ca022a75861c7eb2c635e105999a489a",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "a7e171a53b0778141fb75a705e5c56fd816656b95f97e4a62f7b20aefaff4efc",
+        "ninfer_kernels.dll": "b2b535a52ee5d2b79c60e34c78dc007248a1e15d73c69545b7651d33af88c345"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 46.031664199981606,
+      "server_s": 41.99356,
+      "output_tokens": 4825,
+      "prompt_tokens": 120306,
+      "cache_hits": 27853,
+      "max_prompt": 32652,
+      "prefill_tps": 3670.4635562864255,
+      "decode_tps": 287.6649547945475,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "325cb94171783f6f6c7de84d9f1e284342baa5089b7996bd9e592e5b058c7948"
+    },
+    {
+      "arm": "wavecut",
+      "rep": 1,
+      "version": "ninfer-serve 2026-12-01.4+7c55530",
+      "exe_sha256": "72ae5ee09aaab5f8493fe0b4b3e3eba6d84f77c55ee2a4cd9187400aeecc76dc",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "eeae1e43a4021fc2035ac59a8b32950431d651e0d0c7465fd9c6a5588bf9c2a8",
+        "ninfer_kernels.dll": "0c4fc2fdae45bc3c961baad28df7ac9ddeb280dc93f8848ba809fbf95bae8d8b"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 45.92973030000576,
+      "server_s": 42.17413990000001,
+      "output_tokens": 4478,
+      "prompt_tokens": 120440,
+      "cache_hits": 27856,
+      "max_prompt": 32626,
+      "prefill_tps": 3634.246858785063,
+      "decode_tps": 268.5623065812406,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "3b49ff6049e65930d436dce4d079e12367cd9ae43b68b35f1531febc4be347b0"
+    },
+    {
+      "arm": "sync",
+      "rep": 1,
+      "version": "ninfer-serve rtx4090-v0.1.9-sync-7c555300+rtx4090-v0.1.8-286-ga212546cb",
+      "exe_sha256": "ed6ee500b3ba02dc6aadccad0e1f30a8ca022a75861c7eb2c635e105999a489a",
+      "dll_sha256": {
+        "ninfer-runtime.dll": "a7e171a53b0778141fb75a705e5c56fd816656b95f97e4a62f7b20aefaff4efc",
+        "ninfer_kernels.dll": "b2b535a52ee5d2b79c60e34c78dc007248a1e15d73c69545b7651d33af88c345"
+      },
+      "launcher_sha256": "ca8c5d496a7eeddbf32ab715d9c63ff2b9d3d59fb204635ff23b53029816d1cc",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "fixture_sha256": "be926331734eeceaf63e938ffe9fed863b1fe4a43927e41f9ba6a75412b11523",
+      "checks": [
+        {
+          "tag": "read",
+          "correct": true,
+          "sha256": "60a84bd0858c9146ae880b0d29e28f8c914df1b1413416a9196ead8876ecaed5"
+        },
+        {
+          "tag": "generate",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        },
+        {
+          "tag": "repeat",
+          "correct": true,
+          "sha256": "e4c67422564aa1bced58ad5b748f8f5afb7be4e1c969c811e0b702c169bffc60"
+        }
+      ],
+      "correct": 3,
+      "wall_s": 47.665283600013936,
+      "server_s": 43.675204300000004,
+      "output_tokens": 4766,
+      "prompt_tokens": 120455,
+      "cache_hits": 27853,
+      "max_prompt": 32658,
+      "prefill_tps": 3557.9834498479863,
+      "decode_tps": 270.4904054126674,
+      "compression_events": 2,
+      "requests": 6,
+      "journal_sha256": "5028e12e4584a84c721a1afe5c03d2f57aedd7680a714af7fe4f6ca01c03c147"
+    }
+  ],
+  "summary": {
+    "old-wavecut": {
+      "runs": 3,
+      "correct": 9,
+      "tasks": 9,
+      "wall_s": 45.85212849997333,
+      "server_s": 41.8782979,
+      "output_tokens": 4454,
+      "prompt_tokens": 120245,
+      "cache_hits": 27862,
+      "max_prompt": 32623,
+      "prefill_tps": 3617.3381447104516,
+      "decode_tps": 268.5577712841315
+    },
+    "old-ours": {
+      "runs": 3,
+      "correct": 7,
+      "tasks": 9,
+      "wall_s": 47.8268949999765,
+      "server_s": 44.092535500000004,
+      "output_tokens": 4844,
+      "prompt_tokens": 120415,
+      "cache_hits": 27859,
+      "max_prompt": 32662,
+      "prefill_tps": 3617.0552275138425,
+      "decode_tps": 273.658500372293
+    },
+    "wavecut": {
+      "runs": 2,
+      "correct": 6,
+      "tasks": 6,
+      "wall_s": 47.22228155001358,
+      "server_s": 43.2881342,
+      "output_tokens": 4736.0,
+      "prompt_tokens": 120509.5,
+      "cache_hits": 27856.0,
+      "max_prompt": 32661.0,
+      "prefill_tps": 3616.4955301699288,
+      "decode_tps": 268.46433929379236
+    },
+    "sync": {
+      "runs": 2,
+      "correct": 6,
+      "tasks": 6,
+      "wall_s": 46.84847389999777,
+      "server_s": 42.83438215,
+      "output_tokens": 4795.5,
+      "prompt_tokens": 120380.5,
+      "cache_hits": 27853.0,
+      "max_prompt": 32655.0,
+      "prefill_tps": 3614.223503067206,
+      "decode_tps": 279.07768010360746
+    }
+  },
+  "paired_sync_wall_change_pct": [
+    -5.118369901995612,
+    3.778714328762267
+  ]
+}

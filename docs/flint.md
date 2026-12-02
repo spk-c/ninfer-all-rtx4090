@@ -25,7 +25,8 @@ the Qwen3.5 frontend for tokenization, chat templates, output parsing and the se
   wider calls, the expert products over the routed experts only. The router, norms and sinks are
   FP32 vectors.
 - **Attention.** Prompt chunks run llama.cpp's tensor-core flash attention with the sinks added to
-  its softmax; decode runs a kernel of its own: one block per sequence, KV head and key split, whose
+  its softmax, each tile of query rows over only the key blocks its rows see (a sliding block's
+  window in the staging ring, a full block's causal prefix); decode runs a kernel of its own: one block per sequence, KV head and key split, whose
   eight warps are the eight query heads of a KV head reading each key tile once, merged with the
   sinks in a second pass. The sliding blocks keep a ring of 768 positions per sequence in F16, the
   full-attention blocks every position, in F16 or in a quantized `--kv-dtype` format
@@ -45,6 +46,27 @@ the Qwen3.5 frontend for tokenization, chat templates, output parsing and the se
   programmatic dependent of the one before it
   ([programmatic dependent launch](maintainer/op-development.md#programmatic-dependent-launch)).
   Greedy decode on an RTX 5090 went from 334.9 to 358.0 tok/s with the same tokens.
+- **Shared expert beside the routed experts.** A decode or verification call of up to 8 rows with
+  device experts runs the shared expert on a second stream of its graph, beside the router and the
+  routed experts, and joins it before the FFN combine. Greedy decode on an RTX 5090 went from
+  363.3 to 407.7 tok/s with the same tokens. With host or disk experts the shared expert runs while
+  the missing experts arrive ([expert residency](#expert-residency)).
+- **Expert read-ahead.** With the experts on the GPU, a decode call of one row guesses each MoE
+  block's experts from the block before: its FFN combine also writes its output normalized for the
+  next block's router, which scores it on a side stream, and the next block reads its four likeliest
+  experts' rows into L2 while its attention runs. A card reads at most as many experts as a quarter
+  of its L2 holds, none below two. The reads change no value. Greedy decode on an RTX 5090 went from
+  400.9-401.1 to 412.1-412.3 tok/s with the same tokens; reading 3, 5 or 6 experts ran 409.9, 411.6
+  and 410.0 tok/s against 412.2 for four.
+- **Router clears the expert sums.** The decode call's router kernel, whose last block selects the
+  routes, also zeroes the block's fixed-point expert sums, so the graph has no memset node per MoE
+  block. Greedy decode on an RTX 5090 went from 411.7-411.9 to 421.9 tok/s with the same tokens.
+- **Routes ranked among each warp's best.** The router's selection ranks each expert among the
+  candidates of its block's warps, each warp's best eight by 31 shuffles, not against every
+  expert: an expert below eight overall is below eight among the candidates, so the routes are the
+  same, in the same order. Greedy decode on an RTX 5090 went from 419.2-419.4 to 420.5-421.2
+  tok/s, both orders, with the same tokens. Inkling 2's and DeepSeek-V4.1's routers rank the same
+  way; Gemma 4's ran 0.9-1.1% slower so on an RTX A5000 and keeps its vector reads.
 - **Prompt chunks without logits.** A chunk before the prompt's last, or before a scoring call's
   first scored position, runs its last block only up to the key/value store: that block's attention
   output and experts feed only the head. The stored rows are those of the whole block, so caches and
@@ -298,6 +320,15 @@ repetitions, the first having spread ±22%.
   or second, it reads the same whatever that branch holds; that a read joining the prompt's last
   chunk leaves nothing of its branches in the sequence; and that a prompt on the second sequence
   reads bit for bit as on the first, one decode step of both giving both the same row.
+- **Shared prompt passes.** `ninfer_flint_shared_prompt_real_test` (with `NINFER_FLINT_ARTIFACT`)
+  runs the prompts of four sequences in one pass, one past the 513-position window, and again with
+  one cut over two passes. A pass repeats bit for bit, and each prompt reads the same bits beside
+  other prompts of the same lengths. The next decode step lies nearer each prompt run alone than any
+  other prompt run alone, and so do the passes' last logits, all but one in each check. A row of
+  random tokens can sit where any rounding moves it far: of 24 random prompts of 130 to 193 tokens
+  run alone, four moved 6 to 17 logits between one chunk and chunks of 64, and the cut pass's last
+  row moved 19; the other rows lie up to 4.5 logits from alone (one chunk against two of the same
+  prompt: up to 0.75).
 
 ### Rounding with the pass
 
@@ -357,6 +388,9 @@ rounds and the growing KV):
 
 - **Layer banks.** A prompt chunk's experts missing from the cache land in a whole-layer bank laid
   out like the resident bank; two banks let the next layer arrive while the current one computes.
+- **Prompt spans.** A longer prompt runs up to eight chunks block by block, as on
+  [Gemma 4](gemma4.md#expert-residency), so each block's missing experts cross the bus once a span;
+  the outputs equal chunk-by-chunk. A span of 16,384 tokens keeps 192 MiB of rows between blocks.
 - **Cache.** `--expert-cache-mib` (default: what is free after startup) holds the experts decode
   routes most, filled at startup from a routing profile (`--expert-profile`, else the built-in
   Flint profile recorded on coding, chat and reasoning requests). `0` keeps the banks only. A
