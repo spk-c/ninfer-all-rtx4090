@@ -829,3 +829,43 @@ Reproduce (optional NumPy):
 ```cmd
 py -3.11 tools\bench\analyze_transfer_fit.py <initial.json> <repeat.json> --out <fresh.json>
 ```
+
+
+## Ninth handoff: 512 MiB graph allowance passes text release screen
+
+Both counterbalanced pairs completed. All 12 near-limit requests
+and 12/12 scored tasks, 72/72 joined coding requests passed. All
+six paired token hashes match; no fatal diagnostics. Both candidate
+starts produced 244992 physical KV tokens vs 227008 in the control
+(+17984, +7.92%), with identical logical limit 196608. Each A-return
+restored 2256152576 bytes vs 2725750784 (-17.23%).
+
+| Pair | Allowance MiB | A / B / A-return seconds | Coding seconds | Min sampled board free MiB |
+| --- | ---: | --- | ---: | ---: |
+| 0 | 960 | 78.281 / 59.750 / 2.344 | 102.99968 | 1264 |
+| 0 | 512 | 78.938 / 59.843 / 2.328 | 103.03097 | 816 |
+| 1 | 512 | 79.094 / 59.922 / 2.328 | 103.09653 | 816 |
+| 1 | 960 | 79.016 / 59.859 / 2.328 | 103.05047 | 1266 |
+
+Median paired coding change +0.03753%; every near-limit request
+regression below 1%. Both 512 MiB graph observations (212.105 and
+128 MiB) and both controls within allowance. All 2/2 release screen
+pairs pass the selected 768 MiB directly sampled board reserve.
+Peak candidate board temperature 81.32 C. This is a bounded,
+text-only RC2 test on the 8 GiB host cache profile, not a general
+release approval, and no evidence of faster decode. 512 MiB is the
+preferred text candidate; the 48 MiB margin above the screen floor
+is small. Vision and other WDDM clients remain important.
+
+Added a separate vision screen using actual chat-completions API,
+deterministic 512x512, 1920x1080 and 3840x2160 solid-color PNGs,
+exact color scoring and server journal joins after filling the
+near-limit cache. Re-check the 195584+1024 token sequence after
+vision overlay use. Two counterbalanced 960/512 pairs, 8 GiB host
+budget, same pinned RC2. Require matching text token hashes and
+vision answers/usage, no fatal diagnostics, valid graph observations
+and candidate board free >=768 MiB. This is a basic vision/overlay
+safety test, not a broad multimodal accuracy benchmark. Started
+as a native isolated job; results pending. No production changes.
+Evidence: `graph-budget-512-replay/summary.json` and pairs.json;
+vision evidence directory `graph-budget-512-vision/`.
