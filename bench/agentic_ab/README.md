@@ -222,3 +222,34 @@ prompt 24K tokens under `--max-context`.
 - **Where cache hits came from** and **cache pressure** (eviction, degradation, spill and
   host/device transfer counters summed from the serve's throughput records) explain the cache
   rows.
+
+
+## Matched fixed/adaptive DFlash2 replay (native Windows)
+
+`adaptive_replay.py` runs the scored read/edit/compact fixtures against a fixed
+DFlash2 control and the same executable with `--adaptive-mtp`. Supply a local
+CheckOnly launcher JSON containing `Executable` and `Arguments`, a pinned
+public reference, an unused loopback port and an explicit physical KV capacity.
+The driver never edits the launcher. Run without other inference or compilation
+processes.
+
+```powershell
+py -3.11 bench/agentic_ab/adaptive_replay.py `
+  --launcher profiles/bench/rtx4090-qwen-roadmap-20261202/launcher.json `
+  --reference profiles/bench/rtx4090-qwen-roadmap-20261202/scored-rc2-8g/reference.txt `
+  --host-cache-mib 24576 --kv-capacity 196608 --port 18189 --pairs 3 `
+  --out profiles/bench/rtx4090-qwen-roadmap-20261202/adaptive-matched-24g
+```
+
+The example is for the local 196608-token Huihui profile. Capacity must be at
+least the configured logical context and must fit both arms. Automatic
+capacity can differ because adaptive graph reservations differ: that is an
+auto-budget trade-off, not an isolated comparison of the controller. The
+driver verifies the effective startup journal before running tasks, rejects
+mismatched engine identities, requires all scored tasks and client/server
+request joins to pass, and alternates arm order by seed. It records per-arm
+TTFT, queue wait, maximum output gaps, and board-wide GPU samples including
+startup. Board samples are not process-only power or VRAM. Keep raw launcher
+and request logs local; they can contain sensitive data. This fixture is a
+short scored tool-driven workload, not the separate 15-minute real Qwen Code
+acceptance gate.

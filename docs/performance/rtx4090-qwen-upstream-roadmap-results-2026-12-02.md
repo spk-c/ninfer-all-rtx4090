@@ -136,3 +136,78 @@ The standalone HTTP contract smoke initially timed out because it required the e
 The six successful Qwen Code 0.29.1 requests in the RC2 8 GiB reference run logged `requested_reasoning_effort=null`, `enable_thinking=true` and an effective budget of 16384. The configured xhigh is a server default. The logged field is reserved for explicit client choices by `src/serve/translate.cpp`.
 
 Local run directory `profiles/bench/rtx4090-qwen-roadmap-20261202/` contains the launcher JSON, hashes, GPU snapshots, startup logs, both scored replay traces and `stream-smoke.py`. Use `host-cache-diagnostic.json` for full diagnostic values. Historical RC2, including its single-sample 32K and 128K wall regressions, is documented in [RC2 release validation](rtx4090-v019-rc2-release-validation-2026-12-02.md).
+
+
+## Handoff continuation: native diagnostic failures and matched adaptive driver
+
+The existing worktree was clean at `576c092c2` (15 local commits). The native
+qualification status journal completed the loading test but recorded five
+failures (greedy replay and four shared-width cases). Review of the saved
+greedy token lists, independent of the failing logprob reducer, reproduces:
+
+| Fixture | Compared arms | First differing output ID (1-based) |
+| --- | --- | ---: |
+| MMQ | K0/K5 | 130 |
+| MMQ | K0/K7 | 208 |
+| MMQ | K5/K7 | 130 |
+| Scheduler | K0/K5 | 37 |
+
+All five saved traces contain 256 generated IDs; their logprobs-disabled and
+logprobs-enabled ID sequences match within each arm. The Scheduler K5 trace
+contains only 252 content logprob rows and includes generated special markup.
+The strict reducer correctly rejected that file; Scheduler K7 was not run.
+The shared-width test reported an invalid vector subscript on its first
+C2 case in all four RK4V4/RK8V4 graph/eager arms. A plausible cause is the
+first generated token being filtered from the content logprobs of the
+synthetic prompt. Both test-only paths now request raw presentation for
+token-level diagnostics (the original historical shared-prompt fixture
+keeps its existing presentation), and the shared-prefill reader checks for
+one aligned token/logprob before indexing. The reducer still rejects
+incomplete or misaligned traces. No production arithmetic or tolerance has
+changed. Fresh native compilation and GPU reruns are required to confirm
+the proposed fixes; the failed original logs remain evidence. Layer
+localization and independent numerical oracle remain open.
+
+### Full 24 GiB host cache feasibility and adaptive comparison
+
+The original auto-capacity controller started the full production host
+cache successfully on the first fixed and adaptive arms. This supersedes
+the earlier startup blocker for those two starts, not for all desktop
+memory-pressure conditions. First scored pair, same RC2 binary and
+196608 logical context:
+
+| Metric | Fixed K7 | Adaptive |
+| --- | ---: | ---: |
+| Correct tasks | 3/3 | 3/3 |
+| Completed requests | 16/16 | 15/15 |
+| Physical KV tokens | 227008 | 207744 |
+| Task wall seconds | 76.943 | 107.140 |
+| Computed prefill tokens | 173540 | 258541 |
+| Reused prompt tokens | 269119 | 351859 |
+| Completion tokens | 3237 | 2286 |
+| Drafted / accepted | 4975 / 2553 | 3621 / 1789 |
+| Client TTFT P50 seconds | 0.106 | 0.135 |
+| Peak board VRAM MiB | 23512 | 22917 |
+| Median board power W | 490.395 | 491.720 |
+| Peak sampled GPU temperature C | 78.21 | 79.93 |
+
+The physical KV pools differ by 19,264 tokens. The adaptive arm has a
+different tool/reasoning trajectory and computes 85,001 more prefill
+tokens. This pair is correctly labeled configuration_mismatch, not a
+qualified estimate of controller speed. GPU samples (348 fixed, 461
+adaptive) cover startup and the replay and are board-wide. The preexisting
+controller is not modified while its auto-budget diagnostic runs.
+
+A reusable native Windows driver, `bench/agentic_ab/adaptive_replay.py`,
+pins the same explicit physical KV capacity in both arms (initial
+recommendation 196608), verifies policy, actual capacity and host-cache
+budget from the startup journal before running tasks, rejects confounded
+or failed pairs, alternates order and captures task, transport, queue
+and board-wide GPU telemetry. It was dry-validated against the actual
+launcher JSON: the arms differ only by `--adaptive-mtp` when comparing
+the common argument template. Added eight Python tests for capacity,
+policy, scoring and board telemetry; plus two strict raw-logprob tests.
+All 39 selected Python tests passed. Native execution of the new driver
+and C++ changes is pending a free verification window. Do not start a
+second inference/compilation alongside the existing controller. No
+default or production launcher changes; R03.1/R03.3/R09.3 remain open.
