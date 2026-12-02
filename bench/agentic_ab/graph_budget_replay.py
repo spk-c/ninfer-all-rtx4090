@@ -137,9 +137,9 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
                 result = near_limit(args.port, model, tokens[1 if name == "B" else 0], seed + i)
                 row["near_limit"].append(result | {"branch": name})
                 row["host_available_checkpoints_mib"].append(available_host_mib())
+                (directory / "progress.json").write_text(json.dumps(row, indent=2))
                 if auto_cap is not None and row["host_available_checkpoints_mib"][-1] < 4096:
                     raise RuntimeError("available host RAM below 4 GiB after long request")
-                (directory / "progress.json").write_text(json.dumps(row, indent=2))
             if proc.poll() is not None:
                 raise RuntimeError("server died after long requests")
             print(f"{directory.name}: scored coding", flush=True)

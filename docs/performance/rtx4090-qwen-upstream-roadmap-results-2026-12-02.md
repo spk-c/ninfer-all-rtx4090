@@ -1328,3 +1328,50 @@ cache retention under arbitrary pressure. 74/74 selected Python
 tests passed, including 11 new policy cases. Actual native job
 started; evidence host-cache-auto12-vs8/ and controller log.
 No application stopped, no production profile change or push.
+
+
+## Eighteenth handoff: capped auto-cache aborted under host pressure
+
+First fixed8/auto12 pair passed all declared gates. Same 219328
+physical KV tokens; both long branch outputs and aggregate coding
+work matched. A-return restored 2926290944 bytes in both arms.
+
+| Arm | Resolved Host MiB | Minimum checkpoint free Host MiB | Minimum sampled board free MiB | A / B / A-return s | Coding s |
+| --- | ---: | ---: | ---: | --- | ---: |
+| fixed8 | 8192 | 18052.758 | 901 | 84.218 / 65.485 / 2.687 | 115.296 |
+| auto12 | 12288 | 12704.098 | 1022 | 83.344 / 62.718 / 2.625 | 111.864 |
+
+Coding wall -2.976% once; insufficient evidence for a speedup.
+Second auto12 arm started with 28562 MiB available, resolved
+12288 MiB, had 7699 MiB free at readiness, 9560 MiB after A,
+then dropped below the 4096 MiB guard after B. Both A and B
+completed in the server journal; A-return/coding and the second
+control were not run. The old progress writer raised before
+persisting the failing checkpoint, so its exact minimum is not
+recoverable. Server cleanup completed. At inspection two
+vmware-vmx processes held roughly 26.1 GiB of working set
+combined. Do not attribute all host pressure to the server or
+claim the VMs were the sole cause; do not stop them.
+Auto sizing is startup-only, not an adaptive shrinking cache.
+No general promotion; prefer fixed 8 GiB for further controlled
+tests when sufficient RAM is available. Evidence:
+host-cache-auto12-vs8/pairs.json, 1-auto12/progress.json,
+1-auto12/server.log and controller log.
+Preserve the failing RAM checkpoint before raising; emit a
+structured aborted-pair result and summary instead of losing
+the reason on exception.
+
+R03/R15 followup: previous layer-zero GDN input/output split
+diagnostics made mixer bytes equal, but post-FFN still differed.
+Add diagnostic-only NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_FFN=1
+inside the existing guarded dense single-device shared arithmetic
+experiment, using each segment's own width and standalone FFN
+arithmetic. No changes to the tolerance, production path or
+packed attention/GDN. This deliberately sacrifices FFN packing to
+localize the remaining discrepancy, not to claim a faster kernel.
+Native rebuild launched, trace qualification pending. Test the
+64,64,64,64 case with GDN input/output/FFN split, eager RK8V4,
+FP16 GDN and unique trace directory. Analyze exact aligned layer
+hashes and the unchanged logprob gate. If first difference moves
+to full-attention layers, localize there before another arithmetic
+proposal. Keep all experimental flags off in production.

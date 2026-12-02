@@ -2817,9 +2817,26 @@ void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& 
                 // The prefetch hint names pointers into the *next* layer's projection weights. It
                 // only helps when that layer runs next on this device, so it is dropped at the last
                 // layer of a stage exactly as it is at the last layer of the model.
-                mlp_tail(block, x, ph,
-                         layer + 1 < end ? next_projection_hints(static_cast<int>(layer))
-                                         : ops::SparseMoeHints{});
+                const auto hints = layer + 1 < end ? next_projection_hints(static_cast<int>(layer))
+                                                   : ops::SparseMoeHints{};
+                const char* split_ffn = prefill && ops::detail::shared_prefill_vector_arithmetic() &&
+                                               active_segments_.size() > 1 &&
+                                               residual_partial_ == nullptr &&
+                                               std::holds_alternative<DenseParameters>(block.ffn)
+                                           ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_FFN")
+                                           : nullptr;
+                if (split_ffn && std::string_view(split_ffn) == "1") {
+                    // Diagnostic only: replay the independent FFN arithmetic per segment.
+                    // Dense FFN has no cross-token dependency; retain packed attention/GDN.
+                    for (const SegmentBinding& segment : active_segments_) {
+                        auto segment_scope = work_.scope();
+                        Tensor part = x.slice(1, segment.column, segment.columns);
+                        ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
+                        mlp_tail(block, part, ph, hints);
+                    }
+                } else {
+                    mlp_tail(block, x, ph, hints);
+                }
             }
             steer(ops::SteerResidualStep::Write, ffn_steering_site(layer),
                   static_cast<std::int32_t>(layer), x);

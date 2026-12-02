@@ -108,6 +108,11 @@ def main():
                                   "min_board_free_mib": arm["minimum_board_free_mib"],
                                   "coding_wall_s": arm["coding"]["wall_s"]}), flush=True)
             row.update(screen(row["arms"]["fixed8"], row["arms"]["auto12"]))
+        except (RuntimeError, ValueError, OSError) as exc:
+            row["error"] = str(exc)
+            row["screen_pass"] = False
+            print("screen aborted:", str(exc), flush=True)
+            break
         finally:
             (out / "pairs.json").write_text(json.dumps(rows, indent=2))
     valid = [r for r in rows if r.get("qualified")]
