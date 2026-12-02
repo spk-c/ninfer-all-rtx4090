@@ -2367,6 +2367,22 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
                                  : ops::GgufVectorInput::None;
     const bool output_lanes = output_form == ops::GgufVectorInput::Transposed;
     void* output_vector     = nullptr;
+    const char* split_output = ops::detail::shared_prefill_vector_arithmetic() &&
+                                       active_segments_.size() > 1 && residual_partial_ == nullptr
+                                   ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_OUTPUT")
+                                   : nullptr;
+    const auto project_output = [&](InputBasis basis, bool wide) {
+        if (split_output && std::string_view(split_output) == "1" && output_vector == nullptr) {
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                const Tensor part = normalized.slice(1, segment.column, segment.columns);
+                Tensor residual = x.slice(1, segment.column, segment.columns);
+                project_residual(part, p.output, residual, basis, false);
+            }
+        } else {
+            project_residual(normalized, p.output, x, basis, wide, output_vector);
+        }
+    };
     if (rotated(p.output.hadamard_signs)) {
         if (output_form != ops::GgufVectorInput::None) {
             output_vector =
@@ -2384,7 +2400,7 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
         ops::gated_rmsnorm_hadamard(o, p.norm, z, config.rms_norm_eps, p.output.hadamard_signs,
                                     normalized, s, output_vector, output_lanes);
         trace("normalized", normalized);
-        project_residual(normalized, p.output, x, InputBasis::Rotated, false, output_vector);
+        project_output(InputBasis::Rotated, false);
         loop_output_finish(update, x);
         trace("output", x);
         return;
@@ -2400,8 +2416,8 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     }
     trace("normalized", normalized);
     LoopOutput update = loop_output_begin(normalized, output_update);
-    project_residual(normalized, p.output, x, InputBasis::Primal,
-                     wide_residual_verification(ph, row_width(T), row_width(T)), output_vector);
+    project_output(InputBasis::Primal,
+                   wide_residual_verification(ph, row_width(T), row_width(T)));
     loop_output_finish(update, x);
     trace("output", x);
 }

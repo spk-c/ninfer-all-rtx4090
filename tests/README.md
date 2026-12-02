@@ -461,6 +461,9 @@ The diagnostic emits column fingerprints rather than raw activations. Use
 add `--gdn` and use `gdn.jsonl` for layer-zero GDN intermediates. An optional reference,
 `NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_PROJECTION=1`, splits the GDN input projection
 only within the existing experimental arithmetic guard. It is not a production optimization.
+`NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_OUTPUT=1` additionally splits the
+GDN residual projection under the same guard, when no packed vector activation
+is carried. This is also a reference-only experiment.
 Never use synchronized traces for performance comparisons.
 The DFlash2 scenarios use five draft tokens. Flexible snapshot frontiers depend on the device's
 aligned prefill chunk; tier restores must agree and stay within the actual common prefix.

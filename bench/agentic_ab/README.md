@@ -253,3 +253,18 @@ startup. Board samples are not process-only power or VRAM. Keep raw launcher
 and request logs local; they can contain sensitive data. This fixture is a
 short scored tool-driven workload, not the separate 15-minute real Qwen Code
 acceptance gate.
+
+
+## Matched host-cache budget sweep
+
+`host_cache_replay.py` reuses the same verified startup and scoring path with
+fixed DFlash2 in all three arms. It rotates 8192, 12288 and 24576 MiB through
+each of the three run positions at a common explicit physical KV capacity.
+Use the same launcher and reference arguments as above, `--rounds 3` instead
+of `--pairs 3`, omit `--host-cache-mib`, and select a fresh output directory.
+It requires all three budgets to start successfully and all requests/tasks to
+qualify before reporting a paired wall-time delta against 24576 MiB.
+Reserve enough available physical RAM for the largest pinned host budget
+plus the runtime and operating system. Do not stop unrelated processes to
+make the experiment fit. This bounded fixture cannot establish an optimal
+cache size for long-lived sessions with eviction pressure.

@@ -371,3 +371,122 @@ The three native rebuilds succeeded. Six new analyzer tests and
 the prior selected regression suite passed (46/46 total).
 No production launcher or installed runtime changes. The diagnostics
 are opt-in; the experimental arithmetic flag stays off by default.
+
+
+## Fourth handoff: projection reference, Q8 screen and FP16 ReplaySSM baseline
+
+The new opt-in GDN output projection reference
+(`NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_OUTPUT=1`, inside the existing
+arithmetic guard and without a carried packed vector activation) was
+built and tested with the input projection reference enabled. RK8V4,
+FP16 GDN, eager, four 64-token suffixes: all eleven observed layer-zero
+GDN stages match the standalone fingerprints across all four lanes.
+The first residual mismatch is now layer-zero FFN output (32/37/37/32
+columns). The largest final logprob/readout delta is 0.296021,
+so this is another failed numerical qualification, not an improvement
+to the final readout tolerance or a performance candidate. The earlier
+input-only reference measured 0.262554. Logs:
+`trace-gdn-in-out-64x4-rk8v4/`, `trace-gdn-in-out-64x4-rk8v4.log`.
+Keep the default off; R03.3 remains open.
+
+### R05/R07: actual SM89 Q8 GateUp and IQ3 follow-up
+
+The no-concurrent-build IQ3_XXS 17408x5120, 1024-column capped-J64/J128
+comparison gives 0.828448/0.758272 ms, +8.47% duration, with all
+17,825,792 values bit-exact. The earlier apparently winning shape
+does not qualify: the latest isolated timing contradicts the initial
+wins, as did the independent-oracle alternate-scale screen. Do not
+route this shape to J64 by default.
+
+The RC2 measured-range 8K Nsight kernel list contains the legacy Q8
+K-split DFlash2 SwiGLU route: 34816x5120, 8-column capacity, four K
+warps, two-block launch bound, shared scales, direct fused SwiGLU
+epilogue. This is the actual measured route, not a generic W8 GEMM.
+The old UDP commit d011700d6 changes scale access, unroll and launch
+bounds for a different code generation state. Shared scales are
+already present here. The standalone SM89 screen reuses that exact
+GateUp contraction and epilogue, with a generated header overlay that
+changes only the K-group unroll declaration. No product header or
+route is modified. Native CUDA 13.4.92, 3/5/7/8 live columns, 15
+alternating samples of ten calls per variant, three fresh processes.
+All 60 rows report finite, bit-exact BF16 output versus their base
+(12 controls and 48 candidate rows). This is same-implementation
+parity, not an independent high-precision oracle.
+
+| Variant | Registers | Local bytes | Min / median / max duration change vs matched base |
+| --- | ---: | ---: | --- |
+| Base | 80 | 0 | reference |
+| Unroll 4 | 80 | 0 | -17.008 / -0.260 / +18.313% |
+| Unroll 4, min 4 blocks | 80 | 0 | -14.060 / +0.083 / +21.878% |
+| Base unroll, min 4 blocks | 80 | 0 | -16.583 / +0.102 / +18.740% |
+| Unroll 1 | 74 | 0 | -16.359 / -0.036 / +19.503% |
+
+All variants use 8448 bytes static shared memory. The launch bound
+is a compiler constraint, not measured resident CTAs. The current
+base has no compiler spills and none of these candidates establishes
+a reproducible speed improvement. Reject this scoped direct port for
+integration, not all Q8 shape/route research. The W8 upstream result
+cannot be transferred to the current implementation by assuming its
+reported register count.
+
+Reproduction from a VS x64 native command prompt:
+```cmd
+py -3.11 tools\bench\prepare_q8_ksplit_unroll_screen.py --out <new-directory>
+nvcc -arch=sm_89 -std=c++20 -O3 -DNINFER_SM8X_COMPAT=1 -DNINFER_TIER_AMPERE=1 -DNOMINMAX -DWIN32_LEAN_AND_MEAN --extended-lambda -Xcompiler=/MD,/Zc:preprocessor,/Zc:__cplusplus,/utf-8 -Xptxas=-v -I src -I include -I <new-directory> tools\bench\q8_ksplit_unroll_screen.cu -o <new-directory>\q8-unroll-screen.exe
+```
+The overlay generator refuses to overwrite an existing file or
+silently adapt a changed declaration, and prints the source hash.
+Local compiler and run logs are in `q8-unroll-screen/`.
+
+### R10: FP16 recurrent state benchmark
+
+The existing ReplaySSM microbenchmark hardcoded FP32 states both in
+the all-layer fold and in the recurrent record path. It now supports
+`--state fp16|fp32` (default unchanged: fp32), allocating the actual
+dtype, using the dtype in the Tensor and state-pool spec, and reporting
+state traffic with the actual element size. An explicit
+`ninfer_gdn_replay_probe` target reuses its bundled benchmark object
+and does not build every unrelated benchmark. It is excluded from
+the default build. Native compilation/linking succeeded.
+
+```cmd
+cmake --build build/roadmap-sm89 --target ninfer_gdn_replay_probe
+build\roadmap-sm89\bench\ninfer_gdn_replay_probe.exe --profile 27b --state fp16 --width 8 --batch 1 --commits all --valid dense --warmup 5 --repeat 25
+```
+
+Two counterordered runs at the actual K7 verification width 8,
+48 layers / 48 value heads, C1, five warmups and 25 samples:
+`fp16, fp32, fp32, fp16`.
+
+| Component | State | Warm median us (two runs) | Cold median us (two runs) |
+| --- | --- | --- | --- |
+| Fold, commit 1 | FP16 | 129.73 / 128.00 | 116.77 / 115.71 |
+| Fold, commit 1 | FP32 | 311.30 / 318.46 | 263.30 / 267.30 |
+| Fold, commit 8 | FP16 | 175.10 / 168.96 | 179.30 / 173.06 |
+| Fold, commit 8 | FP32 | 320.51 / 326.46 | 284.67 / 605.18 |
+| Record, one layer | FP16 | 11.26 / 10.37 | 13.31 / 12.29 |
+| Record, one layer | FP32 | 11.23 / 12.26 | 13.31 / 14.34 |
+
+The fold's state/record storage is zero-initialized by the existing
+synthetic benchmark and is not a representative accuracy fixture or
+a direct model throughput measurement. The mixed B1 row commits
+zero and is a launch/control measurement, not a transition measurement.
+Cold FP32 commit-eight varies substantially. These baselines confirm
+why testing the actual FP16 state is important; they are not a new
+speedup over the already FP16 production setting. Neroued's closed-form
+record/fold and BF16 state ports remain open, with numerical and
+real-artifact gates required before acceptance.
+
+### R11.5: matched host-cache sweep prepared, live run blocked
+
+The counterbalanced `host_cache_replay.py` driver compares fixed K7,
+8/12/24 GiB host cache at identical explicit KV capacity. All three
+budgets must pass effective startup checks, scoring and native request
+joins; the reducer reports per-round deltas against 24 GiB only for a
+complete valid round. Selected Python regression suite 49/49.
+At preparation the host had 18,288,632 KiB free physical RAM
+(about 17.44 GiB), with vmware-vmx working set about 22,168 MiB.
+The 24 GiB pinned allocation cannot fit in that window. No VM or
+unrelated process was stopped, no 24 GiB sweep was started, and no
+host-cache recommendation is inferred from this unexecuted test.
+Production launcher and installed runtime unchanged.

@@ -10,3 +10,9 @@ ninfer_finalize_bundle(ninfer_benches)
 add_executable(ninfer_qwen_logprob_probe agentic_ab/qwen_logprob_probe.cpp)
 target_link_libraries(ninfer_qwen_logprob_probe PRIVATE ninfer_engine)
 ninfer_stage_runtime_dlls(ninfer_qwen_logprob_probe)
+
+# Explicitly requested diagnostic only: reuse the existing benchmark object and
+# avoid compiling every unrelated benchmark for a focused ReplaySSM experiment.
+add_executable(ninfer_gdn_replay_probe EXCLUDE_FROM_ALL ops/gdn_replay_probe_main.cpp)
+target_link_libraries(ninfer_gdn_replay_probe PRIVATE ninfer_gdn_replay_bench ninfer_ops)
+ninfer_stage_runtime_dlls(ninfer_gdn_replay_probe)
