@@ -17,6 +17,15 @@ from graph_budget_replay import near_limit, PROMPT, OUTPUT, TERMINALS
 from scored_metrics import read_jsonl
 
 
+def launch_arguments(base, *, port, journal, allowance, host_mib, candidate_headroom):
+    launch = arguments(base, port=port, journal=journal, allowance=allowance,
+                       automatic=True, host_mib=host_mib, capacity=PROMPT+OUTPUT)
+    if allowance and candidate_headroom is not None:
+        arg_value(launch, "--kv-headroom-mib")
+        launch[launch.index("--kv-headroom-mib")+1] = str(candidate_headroom)
+    return launch
+
+
 def png(w, h, rgb):
     # Deterministic solid color, compact PNG, no external image dependencies.
     import zlib
@@ -48,13 +57,15 @@ def vision(port, model, size, color, rgb, seed):
 def run(cfg, directory, args, corpus, allowance, seed):
     directory.mkdir()
     journal = directory/"journal.jsonl"
-    launch = arguments(cfg["Arguments"], port=args.port,journal=journal,allowance=allowance,
-                       automatic=True,host_mib=args.host_mib,capacity=PROMPT+OUTPUT)
+    launch = launch_arguments(cfg["Arguments"], port=args.port, journal=journal,
+                              allowance=allowance, host_mib=args.host_mib,
+                              candidate_headroom=args.candidate_headroom)
     exe = Path(cfg["Executable"]).resolve(strict=True)
     model = arg_value(launch,"--model-id")
     require_window(args.port)
     (directory/"launch.json").write_text(json.dumps([str(exe),*launch],indent=2))
-    row = {"allowance":allowance,"images":[],"text":[]}
+    row = {"allowance":allowance,"images":[],"text":[],
+           "configured_headroom_mib":int(arg_value(launch,"--kv-headroom-mib"))}
     with (directory/"server.log").open("xb") as log, (directory/"gpu.csv").open("xb") as gpu:
         monitor = sp.Popen(["nvidia-smi","--query-gpu=timestamp,temperature.gpu,clocks.current.sm,"
                             "clocks.current.memory,power.limit,power.draw,memory.used,memory.free,utilization.gpu",
@@ -102,7 +113,10 @@ def run(cfg, directory, args, corpus, allowance, seed):
                     raise ValueError("client/server token mismatch")
                 item["server_result"]=r
                 item["materialization"]=e.get("materialization")
-                item["vision"]=e.get("vision")
+                item["vision_overlay"]=e.get("vision_overlay")
+                item["timings_seconds"]=e["timings_seconds"]
+                if "expected" in item and (not item["vision_overlay"] or item["vision_overlay"]["windows"] < 1):
+                    raise ValueError("image did not execute a vision overlay window")
             row["pass"]=all(i["correct"] and i["finish"]=="stop" for i in row["images"])
             row["pass"] &= row["text"][0]["output_sha256"]==row["text"][1]["output_sha256"]
             row["pass"] &= proc.poll() is None
@@ -135,6 +149,7 @@ def main():
     p.add_argument("--host-mib",type=int,default=8192,choices=(8192,12288,24576))
     p.add_argument("--port",type=int,default=18189)
     p.add_argument("--pairs",type=int,default=2,choices=(1,2))
+    p.add_argument("--candidate-headroom",type=int,choices=(1024,1536,1664,1792,2048))
     args=p.parse_args()
     if sys.platform!="win32" or not 1024<=args.port<=65535:
         p.error("native Windows and unprivileged loopback port required")
@@ -147,7 +162,8 @@ def main():
     out.mkdir(parents=True,exist_ok=False)
     (out/"config.json").write_text(json.dumps({"launcher_sha256":hashlib.sha256(args.launcher.read_bytes()).hexdigest(),
         "prompt_sha256":hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
-        "host_mib":args.host_mib,"pairs":args.pairs,"minimum_board_free_mib":768},indent=2))
+        "host_mib":args.host_mib,"pairs":args.pairs,"minimum_board_free_mib":768,
+        "candidate_headroom_mib":args.candidate_headroom},indent=2))
     rows=[]
     for rep in range(args.pairs):
         pair={"rep":rep}

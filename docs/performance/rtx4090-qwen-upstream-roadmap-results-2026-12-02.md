@@ -869,3 +869,55 @@ safety test, not a broad multimodal accuracy benchmark. Started
 as a native isolated job; results pending. No production changes.
 Evidence: `graph-budget-512-replay/summary.json` and pairs.json;
 vision evidence directory `graph-budget-512-vision/`.
+
+
+## Tenth handoff: mixed vision screen passes correctness, fails headroom
+
+Both vision pairs finished: all 12 image answers correct (RED/GREEN/BLUE),
+matched output and usage, all eight near-limit requests completed with
+identical 1024-token hashes. Every return reused 195583 tokens.
+No fatal diagnostics; startup graph observations within allowances.
+However, neither pair passed the 768 MiB board free floor.
+
+| Pair | Graph MiB | Min board free MiB | Cold prefill+decode s | 4K vision s | Return s |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 960 | 702 | 81.109 | 4.047 | 2.375 |
+| 0 | 512 | 428 | 81.188 | 4.203 | 2.438 |
+| 1 | 512 | 337 | 81.937 | 4.187 | 2.328 |
+| 1 | 960 | 732 | 81.390 | 4.188 | 2.390 |
+
+The 250 ms sample minimum is a board-wide observation, not an
+allocator attribution. Correlating server request timestamps with
+GPU samples yields per-request minima (MiB):
+- 0-0: cold 740, 512px 893, FHD 908, 4K 930, return 702.
+- 0-512: cold 428, 512px 537, FHD 535, 4K 523, return 512.
+- 1-512: cold 337, 512px 549, FHD 586, 4K 477, return 465.
+- 1-0: cold 775, 512px 873, FHD 871, 4K 817, return 732.
+Thus the lowest candidate samples occur during cold text requests,
+not the 4K encode; default minima occur on return. Do not attribute
+all reserve pressure to vision. Desktop/WDDM conditions also vary
+between the previous text and this mixed screen.
+
+The real journal field is vision_overlay (not vision). Each image
+executed one window, staged 295719424 bytes. Both control 4K requests
+used an exclusive weight-tail window (603979776 evicted bytes);
+both 512 MiB candidates used the free-KV tier (589299712 bytes,
+zero exclusive windows). That is useful routing evidence, not a
+concurrent decode speedup proof at C1. 4K prompt count 8189 including
+text/control tokens in all four arms. Existing overlay algorithm
+and image resolution remain unchanged.
+
+Next mixed safety candidate: 512 MiB graph allowance, automatic
+KV headroom 1664 MiB (+640 vs previous 1024), same 196608 logical
+limit and 8 GiB host budget. Expect lower physical capacity than
+the previous 512 candidate and potentially than the 960 baseline:
+roughly 219k vs 227k, subject to actual startup. This trades cache
+retention for margin, not an assumed speedup. Test against the
+unchanged 960/1024 control using two counterbalanced pairs.
+The new isolated driver supports a candidate-only headroom override,
+requires actual vision_overlay windows, captures timings, and has
+two regression tests for exact PNG encoding and non-mutating
+launcher overrides. Selected suite 55/55. Job started; results
+pending. No production profile change.
+Evidence: graph-budget-512-vision/pairs.json, per-arm server.log,
+journal.jsonl and gpu.csv; new graph-budget-512-vision-h1664/.
