@@ -372,6 +372,7 @@ class Result:
         self.error = None
         self.t_send = self.t_first = self.t_done = None
         self.sent_ns = self.first_ns = self.done_ns = None
+        self.last_output_ns = self.max_output_gap_ns = None
         self.input_sha256 = None
 
     def assistant_message(self):
@@ -476,10 +477,14 @@ class ArmClient:
                     r.usage = usage
                 for ch in ev.get("choices") or []:
                     d = ch.get("delta") or {}
-                    if (d.get("content") or d.get("reasoning_content") or d.get("tool_calls")) \
-                            and r.t_first is None:
-                        r.t_first = time.time()
-                        r.first_ns = frame.received_ns
+                    if d.get("content") or d.get("reasoning_content") or d.get("tool_calls"):
+                        if r.last_output_ns is None:
+                            r.t_first = time.time()
+                            r.first_ns = frame.received_ns
+                        else:
+                            gap = frame.received_ns - r.last_output_ns
+                            r.max_output_gap_ns = max(r.max_output_gap_ns or 0, gap)
+                        r.last_output_ns = frame.received_ns
                     r.content += d.get("content") or ""
                     r.reasoning += d.get("reasoning_content") or ""
                     for tc in d.get("tool_calls") or []:
@@ -534,6 +539,7 @@ class ArmClient:
                "error": res.error, "finish": res.finish, "usage": res.usage,
                "t_send": res.t_send, "t_first": res.t_first, "t_done": res.t_done,
                "sent_ns": res.sent_ns, "first_ns": res.first_ns, "done_ns": res.done_ns,
+               "max_output_gap_ns": res.max_output_gap_ns,
                "input_sha256": res.input_sha256,
                "messages": len(messages), "tool_calls": len(res.tool_calls),
                "content_chars": len(res.content), "reasoning_chars": len(res.reasoning),
