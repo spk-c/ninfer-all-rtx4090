@@ -1718,8 +1718,30 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
                                                 single->weight, q_flat, gate_flat, k_flat, v_flat,
                                                 single->policy, work_, s);
     } else {
-        attention_projection(h, p, q_flat, gate_flat, k_flat, v_flat, work_, s, input_basis,
-                             vector_input, &gate_branch);
+        const char* split_projection = ph == Phase::Prefill &&
+                                               ops::detail::shared_prefill_vector_arithmetic() &&
+                                               active_segments_.size() > 1 && vector_input == nullptr &&
+                                               !loop_inputs
+                                           ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_PROJECTION")
+                                           : nullptr;
+        if (split_projection && std::string_view(split_projection) == "1") {
+            // Diagnostic reference: use each segment's standalone projection width.
+            // Keep the existing per-segment causal attention and cache transactions.
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
+                const Tensor part = h.slice(1, segment.column, segment.columns);
+                Tensor qp = q_flat.slice(1, segment.column, segment.columns);
+                Tensor gp = gate_flat.slice(1, segment.column, segment.columns);
+                Tensor kp = k_flat.slice(1, segment.column, segment.columns);
+                Tensor vp = v_flat.slice(1, segment.column, segment.columns);
+                attention_projection(part, p, qp, gp, kp, vp, work_, s, input_basis,
+                                     nullptr, nullptr);
+            }
+        } else {
+            attention_projection(h, p, q_flat, gate_flat, k_flat, v_flat, work_, s, input_basis,
+                                 vector_input, &gate_branch);
+        }
     }
     if (loop_inputs) {
         loop_branch.join(s);
@@ -1905,6 +1927,25 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
     trace("attention", a);
     const bool wide = wide_residual_verification(ph, row_width(T), row_width(T));
     Tensor gated    = a.view({dimension(config.attention->query_width()), T});
+    const char* split_output = ph == Phase::Prefill &&
+                                       ops::detail::shared_prefill_vector_arithmetic() &&
+                                       active_segments_.size() > 1 &&
+                                       residual_partial_ == nullptr && output_update == nullptr
+                                   ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_OUTPUT")
+                                   : nullptr;
+    const auto project_output = [&](InputBasis basis, const void* vector_input) {
+        if (split_output && std::string_view(split_output) == "1" && vector_input == nullptr) {
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
+                const Tensor part = gated.slice(1, segment.column, segment.columns);
+                Tensor residual = x.slice(1, segment.column, segment.columns);
+                project_residual(part, p.output, residual, basis, false);
+            }
+        } else {
+            project_residual(gated, p.output, x, basis, wide, vector_input);
+        }
+    };
     if (rotated_output) {
         // A GGUF output projection reads the q8 activation the gate writes beside its output.
         const auto form = residual_partial_ == nullptr ? ops::gguf_vector_input(p.output.weight, T)
@@ -1927,14 +1968,14 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
         ops::sigmoid_mul_hadamard(gate, a, p.output.hadamard_signs, gated, s, output_vector,
                                   form == ops::GgufVectorInput::Transposed);
         trace("gated", gated);
-        project_residual(gated, p.output, x, InputBasis::Rotated, wide, output_vector);
+        project_output(InputBasis::Rotated, output_vector);
         loop_output_finish(update, x);
         trace("output", x);
         return;
     }
     trace("gated", gated);
     LoopOutput update = loop_output_begin(gated, output_update);
-    project_residual(gated, p.output, x, InputBasis::Primal, wide);
+    project_output(InputBasis::Primal, nullptr);
     loop_output_finish(update, x);
     trace("output", x);
 }

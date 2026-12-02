@@ -1407,3 +1407,42 @@ split fixture in a new directory with both traces enabled.
 No production path changes, no tolerance relaxation, no VM
 shutdown. Remaining shared-prefill widths and graph mode
 qualification still open.
+
+
+## Twentieth handoff: first attention projection divergence
+
+The instrumented eager RK8V4 64/64/64/64 fixture completed,
+native status 0 and both trace analyzers passed. Same four
+readout changes and selected token IDs as the FFN split case.
+First full-attention layer (zero-based layer 3): exact input
+and materialized norm hashes in all lanes. First mismatch in
+query projection, 27/34/32/38 columns respectively. All nine
+remaining traced stages differ, including K/V and gate, before
+the causal attention kernel. Thus do not attribute the first
+difference to RoPE, cache append or attention reduction.
+The whole-layer trace reproduces the previous 48/40/28/25
+mixer-column differences and 122 differing stages per lane.
+Evidence trace-first-attention-64x4-rk8v4/attention-analysis.json,
+layers-analysis.json, native.log and status.json.
+
+Add two separate diagnostic-only switches under the existing
+dense shared arithmetic guard:
+NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_PROJECTION
+and NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_OUTPUT.
+Recompute Q/K/V/gate or residual projection per segment with
+the standalone width and arithmetic scope. Preserve per-segment
+causal attention, cache tables, positions and transaction logic;
+do not change fused-input/vector activation routes or adapters.
+Use scoped workspace and no borrowed temporary graph branch.
+Output split applies only with no precomputed vector activation,
+no residual partial and no loop output update. Both flags off
+by default. This is diagnostic localization, not a faster
+production path. Native rebuild plus two traced fixtures started:
+QKV split alone versus QKV and output split, all previous GDN/FFN
+diagnostic flags matched, original 0.26 logprob gate unchanged.
+Pending evidence: build-attention-split.log,
+trace-attention-split-controller.log and
+trace-attention-split-{qkv,qkv-output}-64x4-rk8v4/.
+No changes to installed executable, production profile or VMs.
+75/75 selected Python regressions from prior handoff remain
+the last established suite result pending rerun.
