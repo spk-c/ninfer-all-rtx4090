@@ -147,6 +147,37 @@ The client parses complete SSE events, validates UTF-8 and requires a finish rea
 and `[DONE]` for completed requests. The client journal stores the exact request-body SHA-256,
 the reconstructed assistant-message SHA-256 for successful requests, and monotonic send,
 first-output and completion timestamps. Wall-clock timestamps remain available for log alignment.
+
+## Scored coding workloads
+
+`scored_replay.py` drives a local NInfer server through Chat Completions with fixed seeds and
+greedy sampling. `--task read` scores the exact expression retrieved through a tool.
+`--task mixed` checks a code edit and test loop. `--task long` reads a pinned public repository
+reference, checks an edit, asks the model to compact its history, then checks a second edit and
+both functions. The fixture accepts bounded Python return expressions. Its scorer runs broader
+arithmetic coverage than the model-facing test tool. The GPU clock, host cache and launch settings
+should be matched before comparing arms. The existing actual-Qwen-Code replay remains a separate
+test of client behavior.
+
+Pass one or more `--task` options, an isolated loopback `--port`, and a fresh `--out` directory.
+For long runs, pass the same pinned UTF-8 repository text file via `--reference` in every arm.
+The output includes per-task wall time, pass/fail, tool-result digests and the per-request client
+journal. Score failures remain in the output and produce exit code 1. Run with the server's
+`--request-log-jsonl` enabled. After the run, use
+`scored_metrics.py --scores-dir DIR --server-journal PATH --out METRICS.json`
+to verify token counts and join the two journals by unique seed and server instance.
+The output includes per-request TTFT, wall time, queue wait and maximum SSE output gap where
+observed. Keep GPU power and VRAM observations alongside the run.
+
+## Greedy logprob replay
+
+Build `ninfer_qwen_logprob_probe` with `NINFER_BUILD_BENCHMARKS=ON`. Run
+`compare_qwen_logprobs.py --probe PATH --artifact PATH --out NEW_DIR` to recreate the two
+historical prompts and run K0, K5 and K7 with the same explicit KV capacity and N0.
+`--host-cache-mib` applies a single setting to all three arms. The driver validates prompt length
+and checks that turning on logprobs preserves each arm's output. `comparison.json` records the
+first token and top probabilities where two arms disagree. The probe runs the Engine directly.
+It diagnoses differences in greedy execution and does not score model quality.
 The report also flags when the client's context guard had to clear old tool results to keep a
 prompt 24K tokens under `--max-context`.
 
