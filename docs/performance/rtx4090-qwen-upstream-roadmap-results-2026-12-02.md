@@ -1542,3 +1542,60 @@ unchanged as historical evidence. Need rerun the six
 previously eligible cases on the new binary before claiming
 parity after the scope changes. All flags remain off by
 default. No production profile edits or push.
+
+
+## Twenty-third handoff: boundary reference passes; GQA envelope screen
+
+The native rebuild and four targeted width65 reference arms
+completed successfully (RK8V4/RK4V4, eager/graph-auto).
+Every lane selected token 248046, reused prefix 384, computed
+9 or 65 as requested and reported zero logprob/readout delta.
+All four native exit codes zero; original gate 0.26 unchanged.
+Historical matrix max 0.284739 RK8V4 and 0.266666 RK4V4.
+Evidence shared-prefill-width65-reference/{results.json,summary.json,
+*.log}. This closes the targeted diagnostic boundary case, not
+general optimized shared-prefill qualification. Six prior
+eligible width groups have not yet been rerun on this binary
+after the standalone scope changes. No change to production
+guard or default. Return priority to C1 performance (R07/R14).
+
+Artifact metadata confirms D256/H24/KV4, 16 full-attention layers.
+Current split-capacity logic is already SM-count-aware on the
+INT8 family, including rotated KV; the UDP one-wave proposal
+cannot be imported wholesale. Default launcher has invariant
+attention off. Measure the effect of envelope width on the
+actual public append-and-attend Op before proposing a new
+split policy. Existing flat readout graph experiment is still
+opt-in; this synthetic test does not establish its real effective
+serving envelopes.
+
+Extended existing causal_softmax_attention_bench with the
+documented but previously missing --envelope-max N, optional
+--table-capacity N to hold physical mapping constant, and
+--check-output for finite BF16 output and FNV-1a fingerprints
+outside timing. Report effective bounds, padded table capacity,
+resolved public route family, graph nodes, workspace and hash.
+Reject envelope smaller than actual visible context and table
+capacity smaller than envelope. Add focused EXCLUDE_FROM_ALL
+native probe to avoid compiling unrelated benchmark objects.
+New attention_envelope_screen.py compares exact visible
+envelope versus [1,196608] at identical logical table capacity
+196608, fragmented physical mapping, D256/H24/KV4,
+RK8V4/RK4V4, B1, W1/4/8, five contexts (4096,8192,32768,
+131072,195584), warm and cold graph, one call per graph,
+wide hint, ungated attention, five warmup and 21 measured
+samples. Two AB/BA pairs per codec (120 paired shape
+observations). Check shape completeness, finite timings,
+workspace bounds, fingerprints and route family; do not
+infer numerical correctness from a route family match or hash
+mismatch. Same hash is a synthetic parity screen, not an
+independent FP64 oracle. Full-window broad arm is a stress
+control, not an assertion that the production graph always
+uses that maximum. Runtime not modified in this handoff.
+Eight new parser tests; 91/91 selected regression tests passed
+before adding the probe process to the exclusive-window check.
+Native build and screen launched as one bounded job.
+Evidence build-attention-envelope.log and
+attention-envelope-screen/{config.json,results.json,*.csv,*.log}.
+No production install/merge/push. Native compile and screen
+pending; no performance claim yet.

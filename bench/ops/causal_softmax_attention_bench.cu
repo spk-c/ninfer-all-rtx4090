@@ -93,16 +93,24 @@ struct Options {
     bool small_prefill = false;
     bool fast_prompt   = false;
     std::string csv_out;
+    std::int32_t envelope_max = 0;
+    std::int32_t table_capacity = 0;
+    bool check_output = false;
 };
 
 // The envelope hints of the current run; every envelope this bench builds carries them.
 bool envelope_wide          = false;
 bool envelope_small_prefill = false;
 bool envelope_fast_prompt   = false;
+std::int32_t envelope_max = 0;
+std::int32_t table_capacity = 0;
 
 ops::CausalAttentionExecutionEnvelope bench_envelope(std::int32_t visible) {
-    return {.min_visible_keys   = static_cast<std::uint32_t>(visible),
-            .max_visible_keys   = static_cast<std::uint32_t>(visible),
+    if (envelope_max != 0 && envelope_max < visible) {
+        throw std::invalid_argument("envelope maximum smaller than actual visible context");
+    }
+    return {.min_visible_keys   = static_cast<std::uint32_t>(envelope_max ? 1 : visible),
+            .max_visible_keys   = static_cast<std::uint32_t>(envelope_max ? envelope_max : visible),
             .fast_prompt_kernel = envelope_fast_prompt,
             .wide_verification  = envelope_wide,
             .small_prefill      = envelope_small_prefill};
@@ -136,6 +144,10 @@ struct Result {
     // The mode this row was actually measured in, not the one asked for on the command line: the
     // cached entry takes no gate parameter, so it is standalone whenever a gate is requested.
     GateMode gate = GateMode::Off;
+    std::uint32_t envelope_min = 0, envelope_max = 0;
+    std::int32_t table_capacity = 0;
+    int route_family = -1;
+    std::uint64_t output_hash = 0;
 };
 
 const char* gate_name(GateMode gate) noexcept {
@@ -161,7 +173,7 @@ GateMode effective_gate(GateMode requested, Entry entry) noexcept {
                  "[--execution eager|graph|both] [--cache cold|warm|both] "
                  "[--mapping identity|fragmented] [--gate off|standalone|fused] "
                  "[--warmup N] [--repeat N] [--graph-calls N] [--profile] [--wide] [--small-prefill] "
-                 "[--fast-prompt] "
+                 "[--fast-prompt] [--envelope-max N] [--table-capacity N] [--check-output] "
                  "[--csv-out PATH]\n",
                  message);
     std::exit(2);
@@ -317,6 +329,14 @@ Options parse_options(int argc, char** argv) {
             options.small_prefill = true;
         } else if (argument == "--fast-prompt") {
             options.fast_prompt = true;
+        } else if (argument == "--envelope-max") {
+            options.envelope_max = parse_i32(next("--envelope-max requires a value"),
+                                              1, 262144, "--envelope-max");
+        } else if (argument == "--table-capacity") {
+            options.table_capacity = parse_i32(next("--table-capacity requires a value"),
+                                                1, 262144, "--table-capacity");
+        } else if (argument == "--check-output") {
+            options.check_output = true;
         } else if (argument == "--csv-out") {
             options.csv_out = next("--csv-out requires a path");
         } else if (argument == "--help" || argument == "-h") {
@@ -454,6 +474,14 @@ std::size_t workspace_capacity(const Geometry& geometry, KvCacheStorage storage,
         tokens);
 }
 
+std::int32_t bench_table_capacity(std::int32_t visible) {
+    const auto required = std::max(visible, envelope_max);
+    if (table_capacity && table_capacity < required) {
+        throw std::invalid_argument("table capacity smaller than execution envelope");
+    }
+    return table_capacity ? table_capacity : required;
+}
+
 std::int32_t profile_visible(std::span<const std::int32_t> contexts,
                              std::span<const std::int32_t> valid_columns) {
     std::int32_t visible = 1;
@@ -495,7 +523,8 @@ public:
           batch_(static_cast<std::int32_t>(contexts.size())),
           masked_(std::any_of(valid_columns.begin(), valid_columns.end(),
                               [tokens](std::int32_t valid) { return valid != tokens; })),
-          visible_(profile_visible(contexts, valid_columns)), padded_(align_context(visible_)),
+          visible_(profile_visible(contexts, valid_columns)),
+          padded_(align_context(bench_table_capacity(visible_))),
           mapping_(mapping), logical_pages_(padded_ / kPagedKVPageSize),
           physical_pages_(mapping == PageMapping::Identity ? batch_ * logical_pages_
                                                            : 2 * batch_ * logical_pages_ + 1),
@@ -614,6 +643,24 @@ public:
     }
 
     [[nodiscard]] std::size_t workspace_bytes() const noexcept { return workspace_bytes_; }
+    [[nodiscard]] std::int32_t table_tokens() const noexcept { return padded_; }
+    [[nodiscard]] ops::CausalAttentionExecutionEnvelope envelope() const noexcept { return envelope_; }
+    [[nodiscard]] std::uint64_t output_hash(cudaStream_t stream) const {
+        CUDA_CHECK(cudaStreamSynchronize(stream));
+        std::vector<std::uint16_t> values(output_.bytes / sizeof(std::uint16_t));
+        CUDA_CHECK(cudaMemcpy(values.data(), output_.p, output_.bytes, cudaMemcpyDeviceToHost));
+        std::uint64_t hash = 14695981039346656037ULL;
+        for (auto v : values) {
+            if ((v & 0x7f80U) == 0x7f80U) {
+                throw std::runtime_error("nonfinite attention output");
+            }
+            hash ^= v & 0xffU;
+            hash *= 1099511628211ULL;
+            hash ^= v >> 8;
+            hash *= 1099511628211ULL;
+        }
+        return hash;
+    }
 
     [[nodiscard]] std::size_t workspace_peak() const {
         if (workspace_.used() != 0 || workspace_.peak_used() > workspace_bytes_)
@@ -830,7 +877,8 @@ void write_csv(const Options& options, const std::vector<Result>& results) {
            "key_vector_bytes,value_vector_bytes,physical_cache_bytes,qk_flops,pv_flops,"
            "qk_full_op_tflops,pv_full_op_tflops,"
            "unique_kv_bytes,"
-           "unique_kv_gbps,median_us,min_us,p95_us,graph_nodes,workspace_peak_bytes,graph_calls\n";
+           "unique_kv_gbps,median_us,min_us,p95_us,graph_nodes,workspace_peak_bytes,graph_calls,"
+           "envelope_min,envelope_max,table_capacity,route_family,output_hash\n";
     for (const Result& result : results) {
         output << entry_name(result.entry) << ',' << result.geometry.name << ','
                << storage_name(result.storage) << ',' << mapping_name(result.mapping) << ','
@@ -847,7 +895,9 @@ void write_csv(const Options& options, const std::vector<Result>& results) {
                << ',' << result.unique_kv_bytes << ',' << result.unique_kv_bytes / seconds / 1.0e9;
         output << ',' << result.timing.median_us << ',' << result.timing.min_us << ','
                << result.timing.p95_us << ',' << result.graph_nodes << ',' << result.workspace_peak
-               << ',' << result.graph_calls << '\n';
+               << ',' << result.graph_calls << ',' << result.envelope_min << ','
+               << result.envelope_max << ',' << result.table_capacity << ',' << result.route_family
+               << ',' << std::hex << result.output_hash << std::dec << '\n';
     }
 }
 
@@ -968,6 +1018,8 @@ int main(int argc, char** argv) {
         envelope_wide          = options.wide;
         envelope_small_prefill = options.small_prefill;
         envelope_fast_prompt   = options.fast_prompt;
+        envelope_max = options.envelope_max;
+        table_capacity = options.table_capacity;
         cudaStream_t stream   = nullptr;
         CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
         DeviceBuffer flush(kFlushBytes);
@@ -1077,6 +1129,16 @@ int main(int argc, char** argv) {
                                         result.graph_calls =
                                             execution == Execution::Graph ? options.graph_calls : 1;
                                         result.gate = effective_gate(options.gate, entry);
+                                        const auto env = data.envelope();
+                                        result.envelope_min = env.min_visible_keys;
+                                        result.envelope_max = env.max_visible_keys;
+                                        result.table_capacity = data.table_tokens();
+                                        result.route_family = ops::causal_softmax_attention_route_family(
+                                            {kHeadDim, geometry.query_heads, geometry.kv_heads},
+                                            storage, env, batch, tokens);
+                                        if (options.check_output) {
+                                            result.output_hash = data.output_hash(stream);
+                                        }
                                         result.timing.median_us /= result.graph_calls;
                                         result.timing.min_us /= result.graph_calls;
                                         result.timing.p95_us /= result.graph_calls;

@@ -68,7 +68,7 @@ def require_window(port):
     active = sp.check_output(["tasklist", "/FO", "CSV", "/NH"], text=True,
                              errors="replace").lower()
     busy = ("ninfer-serve", "ninfer_bench", "ninfer_tests", "ninfer_qwen_logprob_probe",
-            "ninja", "nvcc")
+            "ninfer_causal_attention_probe", "ninja", "nvcc")
     if any(f'"{name}.exe"' in active for name in busy):
         raise RuntimeError("another inference or compilation process owns the verification window")
 
