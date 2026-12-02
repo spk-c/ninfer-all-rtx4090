@@ -1080,3 +1080,47 @@ Python suite 55/55 passed. Actual model tests and runtime route
 frequency/performance remain open. The installed RC2 server does
 not contain this new code. Keep the environment option off until
 model-level and graph/stream qualification is completed.
+
+
+## Thirteenth handoff: real Huihui fused-copy correctness
+
+All ten native hybrid-prefix real-model cases passed, matched
+RK8V4/FP16 GDN and the Huihui 27B DFlash2 artifact. Five scenarios,
+counterordered flag-off/on processes, experimental shared-prefill
+arithmetic disabled. Each scenario uses its own native fixture
+context/backend configuration; not all use DFlash2 or production
+196K settings.
+
+| Scenario | Off wall s | On wall s | Change |
+| --- | ---: | ---: | ---: |
+| restore-exact-dflash2 | 9.703 | 9.547 | -1.61% |
+| turns-device-only | 3.828 | 3.844 | +0.42% |
+| interleaved | 7.485 | 7.515 | +0.40% |
+| full-pool | 5.610 | 5.500 | -1.96% |
+| lease-park | 71.953 | 73.937 | +2.76% |
+
+These are single process wall measurements including startup and
+fixture work, not isolated tail-copy or agentic performance.
+The lease-park result exceeds the 2% screening threshold once;
+no reproducible regression or speedup established. Evidence:
+kv-fused-native-model/results.json and ten per-case logs.
+
+Added independent opt-in NINFER_KV_COPY_TRACE=1, emitting
+[kv-copy] fused/direct planes=N order=page/head only for actual
+non-self DeviceKVPagePool::copy_page submissions. No addresses,
+prompt text or page IDs logged. Trace off by default; don't use
+trace runs as performance evidence. No change to transfer cost
+coefficients. The existing model assumes the old per-plane D2D
+copy operation count, so route-specific work accounting remains
+open before any default promotion.
+
+Native rebuild with trace succeeded. Repeated all five scenarios
+in counterordered flag-off/on trace processes (job pending).
+First two restore-exact-dflash2 arms passed but did not yet show
+a route invocation. Initial trace output confirms fused 64-plane
+PageMajor calls in the subsequent workload. Full coverage counts
+pending. Keep experimental flag off by default. Need exact
+route coverage, targeted repeated uninstrumented timing, then
+a newly built serving binary and scored replay before promotion.
+Evidence: build-kv-fused-trace.log, kv-fused-native-model-trace/
+and controller log.
