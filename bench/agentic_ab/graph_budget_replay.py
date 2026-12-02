@@ -75,6 +75,12 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
     launch = replay_arguments(cfg["Arguments"], port=args.port, journal=journal,
                               allowance=allowance, host_mib=args.host_mib,
                               candidate_headroom=args.candidate_headroom)
+    auto_cap = getattr(args, "auto_host_cap_mib", None)
+    if auto_cap is not None:
+        if auto_cap != args.host_mib:
+            raise ValueError("auto host cap must match the budget used for the pre-start guard")
+        launch[launch.index("--host-cache-mib")+1] = "auto"
+        launch.extend(("--host-cache-max-mib", str(auto_cap), "--host-cache-reserve-mib", "6144"))
     model = arg_value(launch, "--model-id")
     exe = Path(cfg["Executable"]).resolve(strict=True)
     require_window(args.port)
@@ -82,7 +88,7 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
     fields = ("timestamp,temperature.gpu,clocks.current.sm,clocks.current.memory,"
               "power.limit,power.draw,memory.used,memory.free,utilization.gpu")
     host_before = available_host_mib()
-    if args.host_mib == 24576:
+    if args.host_mib == 24576 or auto_cap is not None:
         require_host_headroom(host_before, args.host_mib)
     row = {"allowance": allowance, "seed": seed, "near_limit": [],
            "host_available_before_mib": host_before,
@@ -106,14 +112,22 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
             else:
                 raise RuntimeError("server not ready")
             start = read_jsonl(journal)[0]
+            resolved_host_mib = start["memory"]["host_cache_budget_bytes"] / MIB
+            if auto_cap is not None and not 0 < resolved_host_mib <= auto_cap:
+                raise ValueError("auto host cache budget is outside its requested cap")
+            row["resolved_host_mib"] = resolved_host_mib
             row["startup"] = validate(start, allowance=allowance, automatic=True,
-                                      capacity=PROMPT+OUTPUT, host_mib=args.host_mib)
+                                      capacity=PROMPT+OUTPUT,
+                                      host_mib=resolved_host_mib if auto_cap is not None else args.host_mib)
             row["engine"] = {key: start["engine"][key] for key in ENGINE_KEYS if key != "kv_capacity"}
             if start["memory"]["kv_capacity_headroom_bytes"] != row["configured_headroom_mib"] * MIB:
                 raise ValueError("effective KV headroom differs")
             row["host_available_after_startup_mib"] = available_host_mib()
             if args.host_mib == 24576 and row["host_available_after_startup_mib"] < 2048:
                 raise RuntimeError("available host RAM below 2 GiB after startup")
+            if auto_cap is not None and row["host_available_after_startup_mib"] < 4096:
+                raise RuntimeError("available host RAM below 4 GiB after auto-cache startup")
+            row["host_available_checkpoints_mib"] = [row["host_available_after_startup_mib"]]
             if row["startup"]["startup_free_mib"] < 512:
                 raise ValueError("startup headroom below 512 MiB screening floor")
             # Two branches share 64K tokens, then diverge. Return to A to test
@@ -122,6 +136,9 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
                 print(f"{directory.name}: near-limit {name}", flush=True)
                 result = near_limit(args.port, model, tokens[1 if name == "B" else 0], seed + i)
                 row["near_limit"].append(result | {"branch": name})
+                row["host_available_checkpoints_mib"].append(available_host_mib())
+                if auto_cap is not None and row["host_available_checkpoints_mib"][-1] < 4096:
+                    raise RuntimeError("available host RAM below 4 GiB after long request")
                 (directory / "progress.json").write_text(json.dumps(row, indent=2))
             if proc.poll() is not None:
                 raise RuntimeError("server died after long requests")
@@ -136,6 +153,7 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
                 status = sp.run(cmd, stdout=replay, stderr=sp.STDOUT, timeout=360).returncode
             if proc.poll() is not None:
                 raise RuntimeError("server died during coding")
+            row["host_available_checkpoints_mib"].append(available_host_mib())
             events = read_jsonl(journal)
             raw = {item["seed"]: item for item in row["near_limit"]}
             raw_events = {}

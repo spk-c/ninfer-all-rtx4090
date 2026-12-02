@@ -1271,3 +1271,60 @@ successful startup with a safe sustained production default.
 No production profile change, no application termination, no
 parallel GPU work. Job pending. Evidence:
 graph-budget-512-h1664-host24g/ and controller log.
+
+
+## Seventeenth handoff: 24 GiB qualification completed; capped auto Host cache
+
+All four 24 GiB starts succeeded. Both counterbalanced 960/1024
+versus 512/1664 graph/headroom pairs completed. All 12 near-limit
+requests and 12/12 scored tasks, 64/64 coding requests, six matched
+output hashes, no fatal diagnostics. All four graph observations
+within allowance. Coding workload counters matched across all arms.
+Neither pair passed the combined +2% regression and headroom gate.
+
+| Pair | Graph/headroom MiB | Physical KV | Min board free MiB | A / B / A-return s | Coding s | Available host RAM at readiness MiB |
+| --- | --- | ---: | ---: | --- | ---: | ---: |
+| 0 | 960/1024 | 227008 | 374 | 80.625 / 60.953 / 2.406 | 73.135 | 2131.5 |
+| 0 | 512/1664 | 219328 | 791 | 83.922 / 63.735 / 2.750 | 73.488 | 2124.9 |
+| 1 | 512/1664 | 219328 | 919 | 82.094 / 62.187 / 2.672 | 79.527 | 2234.5 |
+| 1 | 960/1024 | 227008 | 763 | 89.328 / 67.922 / 2.765 | 73.351 | 2241.6 |
+
+Candidate raises worst sampled board-free VRAM by 417 MiB but
+loses 7680 physical KV tokens and restores 2926290944 bytes on
+A-return versus 2725750784 (extra 191.25 MiB). Each A-return
+reuses 195583 tokens. Pair 0 candidate regresses long request wall
+4.09/4.56/14.30%; pair 1 improves 8.10/8.44/3.36%. Coding changes
++0.48% and +8.42%, paired median +4.45%. No general speedup or
+reproducible causal regression established from two noisy pairs;
+release screen 0/2. Keep existing launcher unchanged. Successful
+pinning is feasibility, not a sustained-memory safety guarantee.
+Evidence: graph-budget-512-h1664-host24g/pairs.json, summary.json.
+R01.5 no longer blocked for this bounded text replay; broader
+production safety remains unqualified.
+
+Existing native runtime already supports --host-cache-mib auto,
+--host-cache-max-mib and --host-cache-reserve-mib. It sizes the
+budget after weight loading, subtracts reserve plus configured
+Vision media caches, and under Windows caps available memory by
+WDDM pinnable budget when available. No need for a new runtime
+allocator or untested policy.
+
+New host_cache_policy_screen.py compares fixed 8192 MiB versus
+auto capped 12288 MiB with 6144 MiB host reserve. Both use the
+same previously screened 512/1664 GPU profile, frozen RC2,
+RK8V4, K7/N24, P4096, FP16 GDN, C1 and 196608 logical context.
+Two counterbalanced long A/B/A branch + coding pairs. Validate
+actual resolved budget and require matching physical capacity,
+greedy branch hashes, coding counters, prefill/reuse counts.
+Require both arms >=768 MiB directly sampled board free VRAM,
+valid graph observations, 4 GiB available host RAM at five
+checkpoints and candidate <=2% wall regression on each workload.
+The host checkpoint minimum is not a continuous minimum.
+Pre-start guard requires requested cap plus 4 GiB available;
+the auto arm aborts after startup/long requests if available
+RAM falls below 4 GiB. Keep real 24 GiB evidence separate;
+this is a capped policy comparison, not a proof of long-session
+cache retention under arbitrary pressure. 74/74 selected Python
+tests passed, including 11 new policy cases. Actual native job
+started; evidence host-cache-auto12-vs8/ and controller log.
+No application stopped, no production profile change or push.
