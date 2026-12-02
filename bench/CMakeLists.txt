@@ -5,3 +5,8 @@ include(context_cost/benchmarks.cmake)
 include(models/qwen3_5/benchmarks.cmake)
 
 ninfer_finalize_bundle(ninfer_benches)
+
+# Keep this public Engine diagnostic individually buildable for a real-artifact run.
+add_executable(ninfer_qwen_logprob_probe agentic_ab/qwen_logprob_probe.cpp)
+target_link_libraries(ninfer_qwen_logprob_probe PRIVATE ninfer_engine)
+ninfer_stage_runtime_dlls(ninfer_qwen_logprob_probe)
