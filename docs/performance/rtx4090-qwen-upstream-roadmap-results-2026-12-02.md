@@ -1762,3 +1762,48 @@ job. Pending evidence build-roadmap-combined-serve.log and
 combined-rc2-vs-roadmap/{config.json,pairs.json,summary.json,
 per-arm logs}. No merge/push, installed profile changes, or
 release. Broader release qualifications still open.
+
+
+## Twenty-seventh handoff: combined RC2 results and frozen Wavecut comparator
+
+All three combined-build pairs completed at matched effective
+settings, fixed 196608 physical/logical KV, 8 GiB host cache,
+RK8V4, K7/N24/min12, P4096, C1 and FP16 GDN. Experimental
+paths off. 18/18 scored tasks and 96/96 requests complete,
+no fatal diagnostics, all aggregate work counters matched,
+minimum board free >=1333 MiB across all six arms.
+
+| Pair | RC2 wall s | Roadmap wall s | Paired change | RC2 / roadmap min board-free MiB |
+| --- | ---: | ---: | ---: | ---: |
+| 0 | 78.4039003 | 83.7716171 | +6.84624% | 1565/1339 |
+| 1 | 82.2629588 | 81.7711552 | -0.59784% | 1373/1427 |
+| 2 | 79.7922519 | 79.6393679 | -0.19160% | 1333/1530 |
+
+Functional/matched-safe 3/3, performance screen 2/3.
+Median paired -0.19160%, not a meaningful overall speedup.
+First pair long task 75.545962 -> 81.0686406 s; read and
+mixed tasks actually improved in that pair. Cannot establish
+the cause of the outlying long task from three pairs. No
+regression-gate relaxation; no default or release promotion.
+The aggregate work totals do not establish token identity.
+Evidence combined-rc2-vs-roadmap/{config.json,pairs.json,
+summary.json,per-arm metrics.json and journals}.
+
+Extend the same driver with optional explicit --control
+executable, leaving the frozen launcher argument template
+unchanged. Use previously downloaded official Wavecut
+2026-12-02.1+d5af4f3 (not claimed current upstream HEAD),
+under references/wavecut/extracted/
+ninfer-windows-x64-cuda13.4-sm75-80-86-89-120a-d5af4f38be41.
+Verified launcher SHA256 bae6ef934647cc1e3433914f8b6adcfb7d9bb51784d2b40a4f0b11c1f5cd381d
+matches earlier live CLI metadata. Runtime/kernel fingerprints
+recorded and rechecked by driver. Same 3 paired scored replay
+and strict gates, no profile edits. Job started; results
+pending in combined-wavecut-vs-roadmap/. This compares the
+pinned available release, not today's latest source. Prior
+RC2 and Wavecut live CLI results are separate evidence.
+Remaining R22: longer matched actual CLI sessions, real
+near-limit and vision comparison on combined build, reproduce
+RC2 first-pair long regression or characterize variance;
+R17/R07 further measurable opportunities and final release
+qualification remain open. No merge/push/install.

@@ -56,6 +56,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--launcher", type=Path, required=True)
     p.add_argument("--candidate", type=Path, required=True)
+    p.add_argument("--control", type=Path,
+                   help="explicit frozen reference executable instead of launcher default")
     p.add_argument("--reference", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--pairs", type=int, default=3, choices=(1, 2, 3, 5))
@@ -65,7 +67,7 @@ def main():
         p.error("native Windows and unprivileged loopback port required")
     root = Path(__file__).resolve().parents[2]
     cfg = json.loads(args.launcher.read_text(encoding="utf-8-sig"))
-    binaries = {"control": Path(cfg["Executable"]).resolve(strict=True),
+    binaries = {"control": (args.control or Path(cfg["Executable"])).resolve(strict=True),
                 "candidate": args.candidate.resolve(strict=True)}
     if binaries["candidate"] != (root / "build/roadmap-sm89/portable/ninfer-serve.exe").resolve():
         p.error("candidate must be the isolated development build")
