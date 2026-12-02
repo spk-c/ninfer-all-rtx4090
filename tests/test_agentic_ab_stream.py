@@ -67,6 +67,7 @@ def test_late_reasoning_and_split_tool_arguments(monkeypatch, tmp_path):
     ])
     assert result.status == "ok", result.error
     assert result.reasoning == "It may contain a regression case."
+    assert 0 <= result.max_output_gap_ns <= result.done_ns - result.first_ns
     call, = result.assistant_message()["tool_calls"]
     assert call["id"] == "call_1"
     assert call["function"]["name"] == "read_file"
