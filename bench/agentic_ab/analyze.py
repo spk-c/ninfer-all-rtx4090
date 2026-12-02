@@ -39,6 +39,13 @@ CLASS_DOC = [
 ]
 
 
+def print_console(text):
+    encoding = sys.stdout.encoding
+    if encoding:
+        text = text.encode(encoding, errors="backslashreplace").decode(encoding)
+    print(text)
+
+
 def load_jsonl(path):
     rows = []
     if os.path.exists(path):
@@ -78,7 +85,7 @@ def load_arm(run_dir, arm):
         if "event" in c:
             events.append(c)
             continue
-        s = done.get(c["seed"])
+        s = done.get(c["seed"]) if c.get("status") == "ok" else None
         r = dict(c)
         r["server"] = s
         if s:
@@ -103,9 +110,9 @@ def load_arm(run_dir, arm):
                 "rounds": spec.get("rounds") or 0,
             })
         reqs.append(r)
-    build = "?"
+    build = (start or {}).get("version") or "?"
     serve_log = os.path.join(d, "serve.log")
-    if os.path.exists(serve_log):
+    if build == "?" and os.path.exists(serve_log):
         with open(serve_log, encoding="utf-8", errors="replace") as f:
             for ln in f:
                 m = re.search(r"build ([0-9a-f]{7,40})", ln)
@@ -656,8 +663,8 @@ def aggregate(out_dir, run_dirs):
     text = "\n".join(L) + "\n"
     with open(os.path.join(out_dir, "report.md"), "w", encoding="utf-8") as f:
         f.write(text)
-    print(text)
-    print("report: %s" % os.path.join(out_dir, "report.md"))
+    print_console(text)
+    print_console("report: %s" % os.path.join(out_dir, "report.md"))
 
 
 def main(argv):
@@ -702,7 +709,7 @@ def main(argv):
     problems = []
     for a in arms:
         if ms[a]["n_failed"]:
-            problems.append("%s: %d workload request(s) have no request_done record"
+            problems.append("%s: %d workload request(s) did not complete on both client and server"
                             % (a, ms[a]["n_failed"]))
         if ms[a]["context_guards"]:
             problems.append("%s: the client context guard fired %d time(s)"
@@ -721,8 +728,8 @@ def main(argv):
              "summaries) are byte-identical; assistant turns are each arm's own output fed back, "
              "as an agent client does, so prompt totals differ slightly (tokens: %s)."
              % per_arm(lambda m: m["prompt_tokens"], ntok))
-    L.append("- TTFT includes queueing behind other sessions (the serve runs 2 lanes and up to "
-             "7 requests are in flight). Average queue wait (s): %s; average TTFT without queue "
+    L.append("- TTFT includes queueing behind other sessions. Average queue wait (s): %s; "
+             "average TTFT without queue "
              "wait (s): %s."
              % (per_arm(lambda m: m["queue_mean"], f1),
                 per_arm(lambda m: m["service_ttft_mean"], f2)))
@@ -800,8 +807,8 @@ def main(argv):
         L.append("### %s\n\n%s\n" % (LABEL[a], per_request(A[a])))
     with open(os.path.join(run_dir, "report.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(L))
-    print(headline(arms, ms))
-    print("report: %s" % os.path.join(run_dir, "report.md"))
+    print_console(headline(arms, ms))
+    print_console("report: %s" % os.path.join(run_dir, "report.md"))
 
 
 if __name__ == "__main__":
