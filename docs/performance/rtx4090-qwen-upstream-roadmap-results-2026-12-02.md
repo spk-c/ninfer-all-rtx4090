@@ -17,7 +17,7 @@ Qualification is in progress on `perf/rtx4090-qwen-roadmap` from fork master `00
 | R03.1 | RUNNING | CMake target and K0/K5/K7 fixture driver in `3d6aec429`. The driver generated a byte-identical historical scheduler prompt and reproduced position 37 by re-reading the historical traces. The fresh native comparison is pending. |
 | R03.2 | RUNNING | One packaged RC2 run with matched logical/physical context passed the target-argmax, accepted-prefix and published-token audit. Layer localization and the two historical prompt differences remain open. |
 | R03.3 | RUNNING | Optional C2/C4 exact-suffix fixture and graph/eager selection added in `be0670164`. Both affected native translation units passed MSVC syntax checking. GPU execution, broader Vision/cancel/exception coverage and independent oracle checks remain open. |
-| R03.4 | RUNNING | The first target compiled the corrected loading test object. A follow-up build targets the executable bundle, its staged dependencies and the native logprob probe. The GPU loading test is still pending. |
+| R03.4 | PASS on current branch | Clean native MSVC/CUDA SM89 build of the test bundle and greedy probe returned zero. The rebuilt loader test passed using the explicit Huihui artifact, DFlash2 and Vision. |
 | R04.1 | RUNNING | Measured-range Nsight Systems traces at 8192+512 and 32768+512, split by offline prefill and decode NVTX windows. Serving cache-hit and long-context traces remain open. |
 | R04.2 | RUNNING | Profiled one measured-range IQ3_S J128 kernel in Nsight Compute. Other variants, local memory and stall counters remain open. |
 | R04.3 | RUNNING | The current v3 artifact directory enumerates all 1243 tensors and 1513 bindings. The live route and shape trace remains open. |
@@ -29,7 +29,7 @@ Qualification is in progress on `perf/rtx4090-qwen-roadmap` from fork master `00
 | R16.3, R17.1, R17.5 | RUNNING | Live Chat, Responses and Anthropic compatibility, exact Unicode tool arguments and versioned health checked. Request journals show the effective 16384 thinking cap and no client-supplied reasoning effort in the tested Qwen Code 0.29.1 session. Further parser/transport and reasoning qualification remain open. |
 | R18.1 | PASS | Verified eight newer commits at fetched Wavecut master, PRs #607 and #608. |
 | R18.2–3 | RUNNING | Created isolated sync `52f6e202f` in worktree `C:/coding/ninfer-all-wavecut-qualification`. Common converter tests passed 57/57 on both bases and 23 targeted Flash-Next/adapter tests passed in the merged checkout. Native and Inkling real-model qualification remain open. |
-| R19.1 | RUNNING | CUDA 13.4.92, native RC2 kernel DLL has 362 `sm_89` ELF device images. The PTX list starts with `sm_89`. Clean source build and compiler resource output remain open. |
+| R19.1 | RUNNING | CUDA 13.4.92, native RC2 kernel DLL has 362 `sm_89` ELF device images. Clean MSVC/CUDA SM89 test/probe targets passed. Full portable packaging and cross-platform validation remain open. |
 | R23.1–4 | RUNNING | This report and the local diagnostics directory started. |
 
 All unlisted roadmap IDs remain TODO. R23.5 remains open.
@@ -124,6 +124,8 @@ Run files are `iq3-tile-screen-first.log`, `iq3-regcap-screen-first.log`, `iq3-v
 The RC2 CLI ran the pinned `bench/fixtures/greedy_target/cuda.messages.json` fixture in K0 and DFlash2 K7/N0 with seed 42, greedy, RK8V4, FP16 GDN and P4096. Both arms had a 196608 logical context and 196608 physical KV capacity. An initial CLI start with physical capacity 227008 failed. The cache-disabled CLI configuration bounds physical KV by its logical window, unlike the serving hybrid cache. These instrumented runs verify behavior, and their timings are excluded from performance measurements.
 
 The strict analyzer independently recomputed the argmax of each of the 71 valid target columns over 11 DFlash2 rounds and checked accepted prefixes and bonus counts. All 47 licensed tokens matched the full published sequence after the prefill token in order, of which 36 were accepted drafts. Both arms produced the same 48 output IDs. At the first comparable decode position, 68, logits differed by up to 1.816, and both routes still selected token 1144. The trace establishes licensing for this fixture. It does not locate the first changing layer or cover the historical prompts where greedy output differs. Raw tensors and `audit-required-license.json` are under `rc2-license-audit-fit/`. The trace analyzer suite passed 15/15.
+
+The freshly linked `ninfer_tests.exe ninfer_qwen3_5_loading_real_test --artifact <Huihui> --speculative dflash2 --vision` passed. It validated GPU loading and native inputs, reporting 1,229 loaded parents, 14,277,813,248 device bytes and vocabulary 248,077. Build and loader logs are `build-native-qualification.log` and `native-test-run/loading.log`.
 
 ## Benchmark client verification
 
