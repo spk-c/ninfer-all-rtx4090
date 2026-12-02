@@ -16,7 +16,7 @@ Qualification is in progress on `perf/rtx4090-qwen-roadmap` from fork master `00
 | R02.5 | RUNNING | The existing replay runner can alternate AB/BA per seed, records the actual arm order, and passed the matched-order test. Paired production baseline and the 15-minute replay gate remain open. |
 | R03.1 | RUNNING | CMake target and K0/K5/K7 fixture driver in `3d6aec429`. The driver generated a byte-identical historical scheduler prompt and reproduced position 37 by re-reading the historical traces. The fresh native comparison is pending. |
 | R03.4 | RUNNING | The first target compiled the corrected loading test object. A follow-up build targets the executable bundle, its staged dependencies and the native logprob probe. The GPU loading test is still pending. |
-| R04.1 | RUNNING | Measured-range Nsight Systems traces at 8192+512 and 32768+512. Serving cache-hit, long-context and separate phase analysis remain open. |
+| R04.1 | RUNNING | Measured-range Nsight Systems traces at 8192+512 and 32768+512, split by offline prefill and decode NVTX windows. Serving cache-hit and long-context traces remain open. |
 | R04.2 | RUNNING | Profiled one measured-range IQ3_S J128 kernel in Nsight Compute. Other variants, local memory and stall counters remain open. |
 | R04.3 | RUNNING | The current v3 artifact directory enumerates all 1243 tensors and 1513 bindings. The live route and shape trace remains open. |
 | R05.1 | REJECTED for integration | Existing activation-only PR #75. Prior 32K model wall benefit 0.80% and 128K prefill benefit 0.38%, with incomplete independent numerical and coding gates. New staging designs remain open. |
@@ -85,6 +85,15 @@ The `cuda_gpu_kern_sum` output for 8192+512 contains 2,691.308 ms of summed kern
 At 32768+512, `mul_mat_q` contributed 7,681.458 of 9,847.579 ms (78.00%) of summed kernel duration. IQ3_S contributed 2,787.891 ms, IQ3_XXS 1,671.718 ms and IQ4_XS 1,549.333 ms. The fourth-longest row was the prompt attention kernel `causal_attention_prompt_i8_fast_kernel` with 847,249,016 ns across 121 calls.
 
 The local run directory contains `nsys-rc2-8192.json` and `nsys-rc2-32768.json` with their full benchmark commands, plus the corresponding CSVs from `nsys stats --report cuda_api_sum,cuda_gpu_kern_sum,cuda_gpu_mem_time_sum`.
+
+The time union of CUDA kernels, copies and memsets was intersected with the exported NVTX phase windows. This counts overlapping GPU work once. The result measures elapsed time and activity in a single offline request, with no server queue wait or cache-restoration path.
+
+| Input + output | Measured range, ms | Prefill elapsed / GPU active, ms | Decode elapsed / GPU active, ms |
+| --- | ---: | ---: | ---: |
+| 8192 + 512 | 2745.10 | 2067.14 / 2059.90 | 675.45 / 631.19 |
+| 32768 + 512 | 9915.73 | 9166.22 / 9133.96 | 745.63 / 716.62 |
+
+This repetitive workload spends most of its measured time in prefill while generating 512 tokens. Cache-hit coding traffic can spend a different proportion in decode. Local `nsys-phase-summary.py` reproduces the intersection from the two SQLite exports and writes the results in `nsys-phase-summary.json`.
 
 Nsight Compute 2026.3.1 profiled one IQ3_S J128 launch from the 8192+512 benchmark, using `--profile-from-start 0 --kernel-name-base demangled --kernel-name 'regex:mul_mat_q.*ggml_type.*21.*128' --launch-count 1 --clock-control none --section SpeedOfLight --section LaunchStats --section Occupancy`. The details CSV identifies BF16 output and a 256-thread block. It reports 254 registers per thread, 57.86 kB of dynamic shared memory per block, a register limit of one block per SM and a shared-memory limit of one block per SM. Theoretical occupancy was 16.67%, achieved occupancy 16.64%, compute throughput 41.70%, memory throughput 45.74%, DRAM throughput 9.49% and L2 cache throughput 31.22%, as percentages of the respective peaks. This one launch motivates checking register and shared-memory pressure together. The eight replay passes and duration are profiler observations, and local-memory traffic and warp stalls still need measuring.
 
