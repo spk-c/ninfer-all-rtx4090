@@ -1,4 +1,5 @@
 #include "../../../../tools/bench/qwen_cache_trace.h"
+#include "../../../../tools/bench/qwen_shared_prefill_trace.h"
 #include "models/qwen3_5/program/internal.h"
 #include "models/qwen3_5/execution/text.h"
 #include "ops/linear/gguf/shared_prefill_arithmetic.h"
@@ -1956,6 +1957,17 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     cudaStream_t s               = ctx_.stream;
     const int T                  = x.ne[1];
     const TextConfig& config     = layer_config();
+    const char* trace_root = ph == Phase::Prefill && gidx == 0 && T >= 9 && T <= 256 &&
+                                     !parameters_.text.split_execution()
+                                 ? std::getenv("NINFER_SHARED_PREFILL_TRACE") : nullptr;
+    const auto trace_pass = trace_root && *trace_root ? diagnostic::shared_prefill_trace_id() : 0;
+    const auto trace = [&](const char* name, const Tensor& tensor) {
+        if (trace_root && *trace_root) {
+            diagnostic::shared_prefill_trace(trace_root, trace_pass, 0, name,
+                tensor.view({static_cast<std::int32_t>(tensor.numel() / T), T}), s, "gdn.jsonl");
+        }
+    };
+    trace("input", x);
 
     // A tensor-parallel rank gates every head, as one device would, and keeps its own.
     const auto control = workspace::gdn_control(work_, config_, T);
@@ -2069,6 +2081,9 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
         beta = own_gates(beta);
     }
 
+    trace("norm", h);
+    trace("control-g", g);
+    trace("control-beta", beta);
     const auto projection = workspace::gdn_projection(work_, config, T);
     Tensor z  = projection.output_gate.view({dimension(config.gdn->linear_value_head_dim),
                                              dimension(config.gdn->linear_num_value_heads), T});
@@ -2155,7 +2170,23 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     } else {
         Tensor qkv    = workspace::gdn_prefill_conv(work_, config, T);
         Tensor z_flat = z.view({dimension(config.gdn->value_width()), T});
-        gdn_projection(h, p, qkv, z_flat, work_, s, projection_basis, vector_input, &z_branch);
+        const char* split_projection = ops::detail::shared_prefill_vector_arithmetic() &&
+                                               active_segments_.size() > 1 && vector_input == nullptr
+                                           ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_PROJECTION")
+                                           : nullptr;
+        if (split_projection && std::string_view(split_projection) == "1") {
+            // Diagnostic reference only: isolate the projection's width-dependent arithmetic
+            // while retaining the same shared-prefill state and recurrence transactions.
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                const Tensor part = h.slice(1, segment.column, segment.columns);
+                Tensor qp = qkv.slice(1, segment.column, segment.columns);
+                Tensor zp = z_flat.slice(1, segment.column, segment.columns);
+                gdn_projection(part, p, qp, zp, work_, s, projection_basis, nullptr, nullptr);
+            }
+        } else {
+            gdn_projection(h, p, qkv, z_flat, work_, s, projection_basis, vector_input, &z_branch);
+        }
         if (qkv_update != nullptr) {
             loop_expand(loop_u, loop_offsets[0], *qkv_update, qkv_update->up, qkv);
         }
@@ -2207,6 +2238,9 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
                                           kc, vc, s);
         }
     }
+    trace("query", qc);
+    trace("key", kc);
+    trace("value", vc);
     // The layer's guessed experts are read beside the rest of the GDN.
     if (read_ahead_ != nullptr) { read_ahead_->read(s); }
 
@@ -2321,6 +2355,8 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     }
 
     z_branch.join(s);
+    trace("recurrent", o);
+    trace("gate", z);
     Tensor on = workspace::gdn_normalized_output(work_, config, T)
                     .view({dimension(config.gdn->linear_value_head_dim),
                            dimension(config.gdn->linear_num_value_heads), T});
@@ -2347,8 +2383,10 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
         LoopOutput update = loop_output_begin(primal, output_update);
         ops::gated_rmsnorm_hadamard(o, p.norm, z, config.rms_norm_eps, p.output.hadamard_signs,
                                     normalized, s, output_vector, output_lanes);
+        trace("normalized", normalized);
         project_residual(normalized, p.output, x, InputBasis::Rotated, false, output_vector);
         loop_output_finish(update, x);
+        trace("output", x);
         return;
     }
     if (output_form != ops::GgufVectorInput::None &&
@@ -2360,10 +2398,12 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     } else {
         ops::gated_rmsnorm(o, p.norm, z, ops::GateActivation::Silu, config.rms_norm_eps, on, s);
     }
+    trace("normalized", normalized);
     LoopOutput update = loop_output_begin(normalized, output_update);
     project_residual(normalized, p.output, x, InputBasis::Primal,
                      wide_residual_verification(ph, row_width(T), row_width(T)), output_vector);
     loop_output_finish(update, x);
+    trace("output", x);
 }
 
 ops::SparseMoeHints TextContext::next_projection_hints(int layer) const {
@@ -2664,6 +2704,15 @@ template <class Tap>
 void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& tap) {
     const bool prefill      = ph == Phase::Prefill;
     const std::uint32_t end = parameters_.text.stage_end(stage);
+    // Restrict synchronous diagnostic tracing to the small, single-device suffix fixtures.
+    const char* trace_root = prefill && x.ne[1] >= 9 && x.ne[1] <= 256 &&
+                                     !parameters_.text.split_execution()
+                                 ? std::getenv("NINFER_SHARED_PREFILL_TRACE") : nullptr;
+    const auto trace_pass = trace_root && *trace_root ? diagnostic::shared_prefill_trace_id() : 0;
+    if (trace_root && *trace_root) {
+        diagnostic::shared_prefill_trace(trace_root, trace_pass, parameters_.text.stage_begin[stage],
+                                         "input", x, ctx_.stream);
+    }
     // The adapters' measures start from the residual the stage receives.
     steer(ops::SteerResidualStep::Measure, 0, -1, x);
     // A one-column pass guesses each MoE layer's experts from the residual before the layer.
@@ -2740,6 +2789,10 @@ void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& 
             }
             if (kv_only) { continue; }
             steer(ops::SteerResidualStep::Write, mixer_steering_site(layer), -1, x);
+            if (trace_root && *trace_root) {
+                diagnostic::shared_prefill_trace(trace_root, trace_pass, layer, "mixer", x,
+                                                 ctx_.stream);
+            }
             {
                 nvtx::ScopedRange range(prefill ? nvtx::Name::PrefillPostMixer
                                                 : nvtx::Name::VerifyPostMixer,
@@ -2759,6 +2812,10 @@ void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& 
                 if (visit->contrast) {
                     loop_contrast(x, loop_first.data != nullptr ? loop_first : loop_previous);
                 }
+            }
+            if (trace_root && *trace_root) {
+                diagnostic::shared_prefill_trace(trace_root, trace_pass, layer, "layer", x,
+                                                 ctx_.stream);
             }
             if constexpr (Tap::enabled) {
                 tap.capture_layer(static_cast<int>(layer), x, ctx_.stream);

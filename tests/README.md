@@ -454,6 +454,14 @@ cached prefix boundary, two- and four-request grouping, exact suffix widths and 
 within the shared-prefill contract. Repeat with `NINFER_HYBRID_SHARED_PREFILL_EAGER=1` to exercise
 eager execution and use RK8V4 and RK4V4 separately. The case with a 65-token suffix probes the
 existing fallback beyond the experiment's supported width.
+For targeted diagnosis, `NINFER_HYBRID_SHARED_PREFILL_CASE=64,64,64,64` selects one case.
+With eager execution, `NINFER_SHARED_PREFILL_TRACE` names a fresh local evidence directory.
+The diagnostic emits column fingerprints rather than raw activations. Use
+`tools/bench/analyze_qwen_shared_prefill_trace.py --trace <directory>/layers.jsonl --widths 64 64 64 64 --out <new.json>`;
+add `--gdn` and use `gdn.jsonl` for layer-zero GDN intermediates. An optional reference,
+`NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_PROJECTION=1`, splits the GDN input projection
+only within the existing experimental arithmetic guard. It is not a production optimization.
+Never use synchronized traces for performance comparisons.
 The DFlash2 scenarios use five draft tokens. Flexible snapshot frontiers depend on the device's
 aligned prefill chunk; tier restores must agree and stay within the actual common prefix.
 `persist-dflash2` also checks incompatible identities, a smaller Host tier and abandoned saves.

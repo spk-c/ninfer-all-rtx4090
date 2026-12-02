@@ -297,3 +297,77 @@ the source arguments and a missing value. The selected Python suite is
 40/40 passing. The original failed startup is retained; the corrected
 three-pair run uses `adaptive-matched-24g-v2/` instead. No throughput
 result is claimed for the failed start.
+
+
+## Third handoff: matched-capacity result and shared-prefill localization
+
+The corrected RC2 replay completed all three fixed/adaptive pairs at
+196608 explicit KV tokens, 24576 MiB host cache, RK8V4, FP16 GDN, P4096,
+C1, DFlash2 K7 and ngram 24/min-match 12. All 18 scored tasks and all
+93 joined client/server requests passed.
+
+| Pair | Fixed task wall s | Adaptive task wall s | Adaptive change |
+| ---: | ---: | ---: | ---: |
+| 0 | 86.846 | 107.869 | +24.207% |
+| 1 | 76.592 | 102.857 | +34.292% |
+| 2 | 79.898 | 100.375 | +25.628% |
+
+Median paired change +25.628%. Absolute per-arm medians 79.898 s and
+102.857 s. Unlike the prior auto-budget screen, all three pairs meet
+the driver's explicit effective-configuration and scoring gates.
+The adaptive trajectory still computes about 258400 prefill tokens
+versus 173540 for fixed; output/agent trajectories differ. This is
+end-to-end scored workload evidence, not an isolated kernel throughput
+measurement or a full 15-minute Qwen Code replay. Reject enabling
+the present adaptive controller as the default on this profile.
+R09.3 has matched screening evidence, but broader controller ports
+and acceptance gates remain open.
+
+### Shared-prefill boundary localization
+
+A test-only selector `NINFER_HYBRID_SHARED_PREFILL_CASE` selects a
+comma-separated width case without changing the default eight-case
+suite. Unknown selectors fail instead of silently passing. The
+opt-in `NINFER_SHARED_PREFILL_TRACE` diagnostic records per-column
+64-bit FNV-1a fingerprints of residuals at the layer input, after
+the mixer and after the FFN, and layer-zero GDN intermediates. It
+requires eager execution and is restricted to small single-device
+prefills. Synchronous copies invalidate timing measurements.
+The analyzer requires one packed pass, complete stage coverage and
+unique standalone-to-packed alignment by input fingerprints; it
+rejects ambiguities and missing rows. Fingerprint equality is not an
+independent numerical accuracy oracle.
+
+Actual Huihui RK8V4, FP16 GDN, four 64-token suffixes, scoped
+arithmetic enabled, eager:
+
+| Observation | Result |
+| --- | --- |
+| Input residuals | All four lanes match |
+| First differing layer | Layer 0 mixer, all lanes |
+| Normalized hidden, g and beta | All columns match |
+| Post-convolution query | 7, 5, 12, 16 differing columns |
+| Output gate | Differences in all lanes |
+| Largest final readout delta | 0.316075 (FAIL at 0.26) |
+
+A second separately compiled diagnostic reference
+(`NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_PROJECTION=1`, only
+inside the existing experimental arithmetic guard) splits the GDN
+input projection into its original per-segment widths. This leaves
+the shared cache and recurrence transactions unchanged. With that
+reference, every observed intermediate through the gated norm
+matches for all four lanes. The first remaining difference is now
+the GDN residual/output projection, affecting 35, 36, 35, 31 columns.
+The largest final readout delta falls to 0.262554, still above
+the unchanged tolerance. Neither candidate is qualified for default
+use. This localizes an additional width-dependent arithmetic
+difference, rather than proving the packed projection inaccurate
+relative to high precision. Further route-level isolation, a
+higher-precision oracle, and performance tests are necessary.
+
+Trace data and summaries are in `trace-64x4-rk8v4/`,
+`trace-gdn-64x4-rk8v4/` and `trace-gdn-split-64x4-rk8v4/`.
+The three native rebuilds succeeded. Six new analyzer tests and
+the prior selected regression suite passed (46/46 total).
+No production launcher or installed runtime changes. The diagnostics
+are opt-in; the experimental arithmetic flag stays off by default.

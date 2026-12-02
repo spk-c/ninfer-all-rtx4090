@@ -1156,8 +1156,17 @@ int exercise_shared_prefill_widths(const char* artifact) {
         std::array<std::size_t, 2>{22, 43}, std::array<std::size_t, 2>{9, 64},
         std::array<std::size_t, 2>{9, 65},
     };
-    int failures   = 0;
+    const char* selected = std::getenv("NINFER_HYBRID_SHARED_PREFILL_CASE");
+    int failures = 0;
+    unsigned executed = 0;
     const auto run = [&](std::span<const std::size_t> widths) {
+        std::string name;
+        for (const auto width : widths) {
+            if (!name.empty()) name += ',';
+            name += std::to_string(width);
+        }
+        if (selected && *selected && name != selected) return;
+        ++executed;
         std::cerr << "shared-prefill widths";
         for (const auto width : widths) std::cerr << ' ' << width;
         std::cerr << " sum " << std::accumulate(widths.begin(), widths.end(), std::size_t{0})
@@ -1166,6 +1175,7 @@ int exercise_shared_prefill_widths(const char* artifact) {
     };
     for (const auto& pair : pairs) run(pair);
     for (const auto& group : cases) run(group);
+    if (!executed) throw std::invalid_argument("unknown shared-prefill width case");
     return failures;
 }
 
