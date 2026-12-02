@@ -93,6 +93,22 @@ def output_ids(folder):
     return [int(x) for x in match.group(1).split()] if match else None
 
 
+def audit_published_output(rounds, ids):
+    """Audit the CLI's full generated sequence after its one prefill-generated token."""
+    if not rounds or ids is None or len(ids) < 2:
+        return None
+    expected_position = rounds[0]['position']
+    contiguous = True
+    licensed = []
+    for row in rounds:
+        count = row['count']
+        contiguous &= row['position'] == expected_position and 1 <= count <= len(row['columns'])
+        expected_position += count
+        licensed.extend(column['licensed'] for column in row['columns'][:max(0, count)])
+    return {'matches': contiguous and licensed == ids[1:], 'contiguous_rounds': contiguous,
+            'licensed_tokens': len(licensed), 'published_after_prefill': len(ids) - 1}
+
+
 def analyze(plain,verify):
     pm={}; audits=[]; pairs=[]
     for g in groups(plain).values():
@@ -137,6 +153,7 @@ def analyze(plain,verify):
     return {'plain':str(plain),'verify':str(verify),'first_logit_difference':first,
             'first_argmax_difference':first_argmax,
             'token_identity':identity,
+            'license_output_identity':audit_published_output(audits,b_ids),
             'verification_errors':[{'position':r['position'],'errors':r['errors']} for r in audits if r['errors']],
             'numerical_tolerance':'No full-model logit tolerance is defined; use independent Op oracle tests, not backend parity.',
             'near_top2_threshold_absolute':.25,'near_top2_shared_prefix':near,
@@ -147,10 +164,17 @@ def analyze(plain,verify):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--plain',type=Path,required=True); p.add_argument('--verify',type=Path,required=True)
-    p.add_argument('--out',type=Path,required=True); a=p.parse_args()
+    p.add_argument('--out',type=Path,required=True)
+    p.add_argument('--require-license-output',action='store_true',
+                   help='fail if any verification error or published token differs from the licensed stream')
+    a=p.parse_args()
     result=analyze(a.plain,a.verify)
     a.out.write_text(json.dumps(result,indent=2),encoding='utf-8')
     print(json.dumps({k:result[k] for k in ['first_logit_difference','first_argmax_difference']},indent=2))
+    if a.require_license_output:
+        published = result['license_output_identity']
+        if result['verification_errors'] or published is None or not published['matches']:
+            raise SystemExit('Greedy trace failed the verifier and published output audit')
 
 
 if __name__=='__main__': main()
