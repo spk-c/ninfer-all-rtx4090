@@ -770,3 +770,62 @@ Evidence: `graph-budget-long-replay/pairs.json`, per-arm journals,
 scores, GPU samples and server logs. Original run used the earlier
 driver with functional gates only; it is not retroactively called a
 release-screen pass.
+
+
+## Eighth handoff: 512 MiB candidate first pair and offline transfer fit
+
+The extended graph-budget driver is running two counterbalanced pairs
+against the 960 MiB control. Pair 0 passed every functional and release
+screen gate. Physical KV capacity 227008 -> 244992 (+17984, +7.92%).
+Actual minimum sampled board free VRAM 1264 -> 816 MiB (768 MiB floor).
+Three near-limit output hashes match; 3/3 coding tasks and 18/18
+coding requests in each arm. No fatal diagnostics. Cold A 78.281 ->
+78.938 s (+0.84%), B 59.750 -> 59.843 s (+0.16%), A-return 2.344 ->
+2.328 s (-0.68%), coding 102.99968 -> 103.03097 s (+0.03037%).
+A-return restored host bytes 2725750784 -> 2256152576
+(-469598208 bytes, -17.23%, ~448 MiB); still 195583 cache hit tokens.
+Candidate measured graph net decrease 212.105 MiB, startup free
+1181.19 MiB. Second candidate startup also yielded 244992 tokens,
+128 MiB graph net decrease, 1097.34 MiB startup free.
+Pair 1 is not yet complete; final reference arm is running.
+No release/default change. Evidence `graph-budget-512-replay/`.
+
+R13 offline investigation: both native transfer reports consistently
+underpredict the 64 MiB/eight-operation contiguous D2D shape:
+134.016 / 136.128 us measured versus 75.684 / 75.463 us predicted
+(43.53 / 44.57% relative error). The existing cost function is
+max(batch + operations * operation_ns, bytes * ns_per_byte).
+Other errors depend on copy size and layout; e.g. 4 MiB/two and
+four operations measured 13.312 and 12.288 us in the repeat.
+This is compatible with distinct size-dependent copy and WDDM
+submission behavior, but the cause is not established by these timings.
+
+Added optional, offline NumPy tool `tools/bench/analyze_transfer_fit.py`.
+Compares original coefficients with an additive nonnegative fit and
+a partially overlapping roofline fit (max + alpha*min), alpha selected
+only on original training points; evaluates both reports' held-out
+points without using them to fit. This is floating-point exploratory
+analysis with nearest-rank p95 and approximate ordering diagnostics,
+not the production quantized fitter or acceptance implementation.
+
+| Fit trained on | Model | Train p95 | Initial held-out p95 | Repeat held-out p95 |
+| --- | --- | ---: | ---: | ---: |
+| Initial | Original | 43.53% | 24.87% | 63.73% |
+| Initial | Additive | 35.46% | 31.88% | 78.07% |
+| Repeat | Original | 44.57% | 35.88% | 38.60% |
+| Repeat | Additive | 39.81% | 34.70% | 56.66% |
+
+Training-selected overlap was zero on both reports. Additive models
+also introduced significant ordering inversions in the offline
+held-out comparison (1 and 2). None passes the 35% training and
+cross-report validation gate. Do not change runtime cost schema or
+lower its tolerance. Next isolate CPU submission time versus CUDA
+event time, contiguous operation-size bands and graph-replayed copies
+under the same WDDM conditions. No GPU work launched in parallel
+with the ongoing graph-budget qualification.
+Evidence: `offline-transfer-fit-screen.json`.
+
+Reproduce (optional NumPy):
+```cmd
+py -3.11 tools\bench\analyze_transfer_fit.py <initial.json> <repeat.json> --out <fresh.json>
+```
