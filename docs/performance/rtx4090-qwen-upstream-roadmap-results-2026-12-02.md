@@ -1665,3 +1665,59 @@ overhead, not GPU work; a multi-fold CPU microbenchmark gain
 does not imply a comparable agent throughput gain. Full
 engine build and real-model regression still required.
 No production installation, push or release.
+
+
+## Twenty-fifth handoff: N-gram real checks and ASCII NFC fast path
+
+N-gram development source build completed 75/75 steps. The first
+bundle command used a nonexistent ninfer_qwen3_5_ngram_proposer_test
+name; corrected to ninfer_ngram_proposer_test and passed. Subsequent
+isolated native real suite completed 5/5 exit zero: proposer, archive
+CPU, lifecycle DFlash2 K7/N24 min12 INT8, thinking DFlash2 K7/N24
+NVFP4, stop-chat DFlash2 N24 with its fixture defaults. Lifecycle
+passed cancellation, queued isolation, abandoned handle recovery,
+budgets 1..32, partial page and capacity tails, fresh_identity=1.
+Thinking passed budget/injection and cached-repeat contracts, but
+fresh_identity=0 (stronger optional strict diagnostic not run).
+Stop-chat 7 cases, 6 partial, 392 accepted ngram tokens,
+fresh_differences=0. No assertion of fresh/cached identity in all
+fixtures or production RK8V4 full agent performance.
+Evidence build-ngram-lazy-native.log, ngram-lazy-native-real/
+results.json and per-case logs. Same development binary, no
+installed launcher changes.
+
+R17.4: existing NFC already recognizes ASCII boundaries one byte
+at a time and sends only normalization-requiring spans to utf8proc.
+Screen skipping complete 8-byte ASCII words with memcpy into
+uint64_t and high-bit mask; preserve the last ASCII boundary
+so the next combining mark can still compose with its starter.
+Never read beyond string length. Non-ASCII decoder, UTF-8 validation,
+normalizer flags and composition semantics unchanged.
+
+Native MSVC x64 /O2 differential against original and one-pass
+utf8proc oracle: 30,880 boundary/random inputs per run, including
+invalid sequences, Hangul, combining marks, embedded NUL via random
+byte generation. Two counterordered timing runs, 21 samples each,
+same output checked inside every measured call.
+
+| Input | Old/new us run 1 | Run 2 |
+| --- | ---: | ---: |
+| 29 B ASCII | 0.0367432/0.028125 | 0.0355713/0.0282715 |
+| 466944 B ASCII | 293.853/134.053 | 289.375/132.859 |
+| 409600 B mixed | 1649.64/1497.97 | 1671.79/1512.54 |
+| 106496 B Unicode dense | 787.125/789.847 | 779.259/784.134 |
+
+Long ASCII normalization about 2.18x, mixed about 9-10% less
+wall, Unicode dense <1% overhead in these runs. This is a
+normalization-only measurement, not full tokenizer or agent TTFT.
+Promote the exact screened word-skip in src/text/unicode.cpp.
+Extend existing test_nfc with 3400 fixed word-boundary cases
+and 160 malformed-byte placement cases in addition to its
+100000 randomized oracle cases and existing fixed tests.
+Standalone native test compiled and passed on actual changed
+source. Reproducible old/candidate generator and benchmark in
+tools/bench/prepare_nfc_ascii_screen.py and nfc_ascii_screen.cpp.
+Evidence nfc-ascii-screen/{build.log,run1.csv,run2.csv,test-build.log,
+test.log}. Full bundle rebuild and frontend regression pending.
+N-gram real suite and NFC timings were not run concurrently.
+No production installation, push, merge or release.

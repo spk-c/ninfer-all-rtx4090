@@ -90,6 +90,32 @@ int main() {
             return 1;
         }
     }
+    // Exercise every word-boundary offset, including a composing starter after a skipped
+    // ASCII word, a mark directly after that word, and embedded NULs.
+    for (std::size_t prefix = 0; prefix < 40; ++prefix) {
+        for (std::size_t suffix = 0; suffix < 17; ++suffix) {
+            for (const std::string& middle : {std::string("\xcc\x81"), std::string("e\xcc\x81"),
+                    std::string("\xe1\x84\x80\xe1\x85\xa1\xe1\x86\xa8"),
+                    std::string("\0e\xcc\x81", 4), std::string("\xf0\x9f\x98\x80")}) {
+                const auto text = std::string(prefix, 'e') + middle + std::string(suffix, 'x');
+                if (unicode::normalize_nfc(text) != one_pass_nfc(text)) {
+                    std::fprintf(stderr, "ASCII word boundary changed NFC\n");
+                    return 1;
+                }
+            }
+        }
+        for (const std::string& bad : {std::string("\x80"), std::string("\xff"),
+                                      std::string("\xf0\x9f"), std::string("\xed\xa0\x80")}) {
+            bool rejected = false;
+            try {
+                (void)unicode::normalize_nfc(std::string(prefix, 'e') + bad);
+            } catch (const std::invalid_argument&) { rejected = true; }
+            if (!rejected) {
+                std::fprintf(stderr, "ASCII word boundary hid invalid UTF-8\n");
+                return 1;
+            }
+        }
+    }
     // Invalid UTF-8 is rejected wherever it sits: truncated, a stray continuation byte, an
     // overlong encoding, an encoded surrogate, and a bad byte after a long ASCII run.
     const std::string invalid[] = {"ok \xe2\x82 bad", "\x80", "a\xc0\xaf", "\xed\xa0\x80",
