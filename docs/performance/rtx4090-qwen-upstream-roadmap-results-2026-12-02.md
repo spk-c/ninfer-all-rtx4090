@@ -1004,3 +1004,79 @@ copy implementation against the real fragmented KV plane/page
 geometry, including overlap/alias validation, stream ordering and
 independent reference output. No change to production copies or
 calibration tolerance. No upstream or release changes.
+
+
+## Twelfth handoff: dynamic page-copy kernel, opt-in integration
+
+Inspected actual Qwen hybrid prefix/capture/materialization call sites.
+Full cached pages are generally shared; D2D copies often copy a single
+partial tail page across many planes. Prioritize that shape, not
+just artificial multi-page transfer throughput.
+
+`tools/bench/kv_copy_batch_sm89.cu` compares sequential CUDA copies
+(2D for head-major), CUDA 13 cudaMemcpyBatchAsync (independent
+linear segments, stream-ordered source access), and a by-value
+descriptor fused vectorized CUDA kernel. Four synthetic geometries
+(4 and 64 page-major planes, 2x8 head-major, 64 mixed-width
+planes), 1/4/16 pages, changing indices. Distinct destinations,
+no source/destination dependency, repeated source references allowed.
+Reject self-copy, out-of-range, duplicate destination and chained
+pairs before launch. Every path independently compared the entire
+allocation (including source, padding and guards) against CPU
+reference in five index variants. 180/180 full comparisons per
+run, 360 total across two processes. Warmed, counterordered 21
+samples per path. Synthetic layout uses separate page padding;
+not an exact runtime pool or a cold-DRAM benchmark.
+
+| Shape | Direct event us run1 / run2 | Native batch us | Fused us |
+| --- | ---: | ---: | ---: |
+| 4 planes, 1 page | 19.296 / 18.368 | 19.648 / 19.200 | 5.120 / 4.768 |
+| 64 planes, 1 page (1 MiB) | 326.560 / 318.080 | 329.472 / 313.280 | 6.144 / 5.120 |
+| 64 planes, 4 pages | 1393.344 / 1335.296 | 1305.600 / 1323.008 | 9.216 / 9.216 |
+| 2x8 head-major, 1 page | 9.216 / 9.216 | 74.752 / 74.624 | 5.120 / 4.832 |
+| 64 mixed planes, 1 page | 287.744 / 271.360 | 256.928 / 288.960 | 5.088 / 5.088 |
+
+64-plane single-page host completion wall medians 335.7 / 326.0 us
+direct and 11.5 / 10.9 us fused. These are isolated improvements,
+not agent wall gains; cached working sets and CUDA submission
+overhead dominate some shapes. Native batch API is not the selected
+candidate, especially because flattening 2D copies hurts.
+
+Integrated opt-in `NINFER_EXPERIMENTAL_KV_COPY_SM89=1` in the
+actual DeviceKVPagePool::copy_page path. One-page only, 4..96
+aligned planes, SM89, one rank and device, non-null stream,
+no host-tier or residue-split pages. Uses real Tensor strides
+and copies exactly the old PageMajor or HeadMajor byte ranges;
+descriptors passed by value, no asynchronous borrowed host array.
+Fallback before submission for unsupported geometry. Propagate
+CUDA launch failures, do not replay a failed submission. Default
+off; no public startup option, calibration schema or production
+profile change. Existing transfer planner still counts nominal old
+copy operations; must reconcile telemetry before a default change.
+No cross-device or multi-page runtime implementation.
+
+New native test uses real planned 64-plane mixed K/V geometry in
+both layouts, randomized source bytes, execution table mapping,
+validates rejected invalid last plane/self/out-of-range, explicit
+helper launch and stream-ordered dependent second pool copy,
+compares all plane bytes. Initial build failed because test
+accessed private physical_index; fixed via public execution
+table. First compiled test failed because row 1 was requested
+from a one-row table; fixed row 0 and synchronized initialization.
+Final native rebuild and flag-off/on runs launched. Inspect v3
+logs for verdict, then model-level partial-tail COW, graph,
+cancellation and scored replay before promotion. Original probe
+compiled with an unused constant warning, removed constant.
+Evidence: kv-copy-batch-run{1,2}.csv/.log,
+build-kv-fused-integration{,-v2,-v3}.log,
+kv-fused-native-{control,candidate}-v3.log.
+
+
+Native v3 rebuild completed, both flag-off and flag-on
+`ninfer_kv_cache_test` returned "Paged KV physical-container checks
+passed". This includes explicit helper validation on real 64-plane
+PageMajor/HeadMajor layouts and the chained pool copy. Selected
+Python suite 55/55 passed. Actual model tests and runtime route
+frequency/performance remain open. The installed RC2 server does
+not contain this new code. Keep the environment option off until
+model-level and graph/stream qualification is completed.
