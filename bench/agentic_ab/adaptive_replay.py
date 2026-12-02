@@ -118,7 +118,8 @@ def summarize_gpu(path):
             for key, samples in values.items()}
 
 
-def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, port, seed, *, server_env=None):
+def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, port, seed, *,
+            server_env=None, startup_min_free_mib=None):
     directory.mkdir()
     exe = Path(cfg["Executable"]).resolve(strict=True)
     journal = directory / "journal.jsonl"
@@ -128,7 +129,7 @@ def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, po
     # Local-only evidence; never publish launcher arguments containing secrets.
     (directory / "launch.json").write_text(json.dumps([str(exe), *args], indent=2), encoding="utf-8")
     fields = ("timestamp,temperature.gpu,clocks.current.sm,clocks.current.memory,"
-              "power.limit,power.draw,memory.used,utilization.gpu")
+              "power.limit,power.draw,memory.used,memory.free,utilization.gpu")
     with (directory / "server.log").open("xb") as server_log, (directory / "gpu.csv").open("xb") as gpu_log:
         monitor = sp.Popen(["nvidia-smi", "--query-gpu=" + fields, "--format=csv", "-lms", "250"],
                            stdout=gpu_log, stderr=sp.STDOUT, creationflags=sp.CREATE_NO_WINDOW)
@@ -153,6 +154,9 @@ def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, po
                 start = json.loads(next(source))
             identity = engine_identity(start, adaptive=adaptive, host_mib=host_mib,
                                        kv_capacity=kv_capacity)
+            if startup_min_free_mib is not None and (
+                    start["memory"]["available_after_startup_bytes"] < startup_min_free_mib * 2**20):
+                raise RuntimeError("startup VRAM below selected screening floor")
             suite = root / "bench/agentic_ab"
             scores = directory / "scores"
             cmd = [sys.executable, "-u", str(suite / "scored_replay.py"),

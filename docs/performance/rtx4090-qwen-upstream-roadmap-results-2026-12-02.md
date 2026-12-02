@@ -1165,3 +1165,55 @@ and controller log. No production profile, scheduler coefficients
 or GitHub changes. Next inspect route coverage and paired metrics;
 if trace coverage is zero, add a targeted partial-tail fork
 workload rather than claiming a performance gain.
+
+
+## Fifteenth handoff: fused serving results and matched prefill screen
+
+Same rebuilt serving executable, all four paired runs finished.
+24/24 tasks and 128/128 requests joined; every arm had identical
+aggregate counters: 3237 completion, 2205 thinking, 173540 computed
+prefill, 269119 prefix hit, 4975 drafted / 2553 accepted,
+240799744 restored host bytes, 683 engine decode rounds.
+The diagnostic pair had 30 direct versus 30 fused 64-plane
+PageMajor copies, no candidate fallback. Trace wall 77.4467081
+vs 78.8945253 s, excluded from performance.
+
+| Uninstrumented pair | Off s | On s | Change |
+| --- | ---: | ---: | ---: |
+| 0 | 80.0447607 | 80.7759477 | +0.91347% |
+| 1 | 79.9934920 | 79.7121931 | -0.35165% |
+| 2 | 79.3100812 | 80.2304885 | +1.16052% |
+
+All three pass the +2% regression screen, median +0.91347%.
+No demonstrated agentic speedup. Leave fused kernel opt-in,
+do not promote on these results. Transfer model accounting and
+graph/cancellation generalization still open. No need to pursue
+microsecond tail-copy improvements before larger prefill costs.
+Evidence: kv-fused-serving-replay/summary.json and pairs.json.
+
+R04/R07 followup: prioritize prefill, since measured offline traces
+spent ~78-82% summed GPU kernel duration in MMQ. Previous P1024/
+2048/4096 screen was one synthetic pair on K5/RK4V4 and a different
+build. Test P2048/4096/8192 on current rebuilt serving binary with
+matched logical/physical 196608, fixed DFlash2 K7/N24, RK8V4,
+FP16 GDN, C1, hybrid 8 GiB. Three rotating rounds of three scored
+tasks per arm, same seed within each round. Only the chunk changes;
+experimental fused-copy/shared-prefill flags explicitly off.
+Measure task correctness and exact aggregate work-count matching
+separately, report long-task wall time and total wall time. Record
+workspace allocation, startup free VRAM and sampled board-free
+minimum, SHA256 of serving binary/runtime/kernel DLL and launcher
+/reference. 768 MiB startup and sampled free floor selected for
+this screen, not an absolute safety guarantee. Failed candidates
+are not retried. Baseline failure aborts. Physical capacity held
+fixed to isolate chunk tradeoffs; automatic capacity at a wider
+chunk may be lower, and production 24 GiB host cache still
+unqualified due to available host memory (~16.2 GiB at handoff).
+
+Added prefill_chunk_replay.py, three regression tests and optional
+startup free floor + direct board memory.free sampling in the
+shared scored-replay helper. 61/61 selected Python tests passed.
+Actual isolated screen launched. Evidence: prefill-chunk-matched/
+and controller log. No production changes or push. Do not select
+P8192 without effective configuration, correctness, work and
+headroom evidence.
