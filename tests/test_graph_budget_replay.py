@@ -39,3 +39,27 @@ def test_reject_incomplete_or_misaligned_branches():
         else:
             b["pass"] = False
         assert not compare(a, b)["qualified"]
+
+
+def test_full_host_cache_ram_guard():
+    import pytest
+    from graph_budget_replay import require_host_headroom
+    require_host_headroom(28672, 24576)
+    with pytest.raises(RuntimeError, match="host RAM below"):
+        require_host_headroom(28671, 24576)
+
+
+def test_branch_candidate_headroom_override():
+    from graph_budget_replay import replay_arguments
+    base = ["model.ninfer", "--host","127.0.0.1","--port","8080",
+            "--spec","dflash2","--max-context","196608","--kv-capacity","auto",
+            "--kv-headroom-mib","1024","--host-cache-mib","24576",
+            "--request-log-jsonl","production.jsonl"]
+    kw = dict(port=18189, journal="isolated.jsonl", host_mib=24576,
+              candidate_headroom=1664)
+    a = replay_arguments(base, allowance=0, **kw)
+    b = replay_arguments(base, allowance=512, **kw)
+    assert a[a.index("--kv-headroom-mib")+1] == "1024"
+    assert b[b.index("--kv-headroom-mib")+1] == "1664"
+    assert b[b.index("--kv-capacity")+1] == "auto"
+    assert base[base.index("--kv-headroom-mib")+1] == "1024"

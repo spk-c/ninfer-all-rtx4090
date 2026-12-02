@@ -1217,3 +1217,57 @@ Actual isolated screen launched. Evidence: prefill-chunk-matched/
 and controller log. No production changes or push. Do not select
 P8192 without effective configuration, correctness, work and
 headroom evidence.
+
+
+## Sixteenth handoff: matched prefill results; full host-cache attempt
+
+Three rotating P4096/P2048 pairs completed, and the first P8192
+arm completed before its VRAM gate rejected further repetitions.
+All 21/21 executed coding tasks and 112/112 requests passed.
+P2048 and P8192 produced different reasoning/tool trajectories
+from P4096, so the elapsed-time differences cannot be attributed
+to isolated prefill throughput. Same server binary and explicit
+196608 physical/logical KV capacity, RK8V4, K7/N24, C1, FP16 GDN,
+8 GiB host cache.
+
+| Chunk | Wall seconds, median (samples) | Min board free MiB | Workspace MiB |
+| --- | ---: | ---: | ---: |
+| 4096 | 74.5201 (3) | 1635 | 912.295 |
+| 2048 | 102.0769 (3) | 2199 | 469.748 |
+| 8192 | 106.5169 (1) | 573 | 1797.389 |
+
+P2048 paired median wall +36.979%, long task +38.427%, with
+258459 computed prefill tokens vs 173540, 15 vs 16 requests,
+3024 vs 3237 completion tokens. P8192 computed 258659 prefill
+tokens across 19 requests and 3040 completions; all three
+tasks passed, but minimum sampled board free VRAM 573 MiB
+violated the selected 768 MiB floor. No CUDA/invariant
+diagnostics found in any executed arm. P8192 was not retried.
+Retain P4096. Evidence: prefill-chunk-matched/rounds.json,
+summary.json and per-arm metrics, journal and gpu.csv.
+
+Free physical Windows RAM recovered to about 29 GiB; attempt
+the previously blocked 24 GiB host-cache qualification.
+Extend graph_budget_replay.py with candidate-only headroom
+override, validation of actual startup KV headroom and
+Windows GlobalMemoryStatusEx available physical memory checks.
+For 24 GiB runs require host cache + 4096 MiB available before
+starting each arm and >=2048 MiB immediately after startup.
+These are screening gates, not guarantees of sufficient RAM
+throughout inference. Two new regression tests, 63/63 selected
+suite passed.
+
+Started original frozen RC2 profile with 24 GiB host cache,
+two counterbalanced pairs, control 960/1024 graph/headroom
+versus 512/1664 candidate; actual long A/B/A branch replay
+and scored coding requests, 196608 logical context, auto physical
+KV, same model and compute flags. The first control start
+successfully pinned 24.0 GiB in 2.1 s and reported 227008
+physical KV tokens; first near-limit A request began.
+A subsequent live Windows observation during that request
+showed 1958700 KiB (~1.87 GiB) available, emphasizing pressure
+of the full cache under this desktop load. Do not equate
+successful startup with a safe sustained production default.
+No production profile change, no application termination, no
+parallel GPU work. Job pending. Evidence:
+graph-budget-512-h1664-host24g/ and controller log.

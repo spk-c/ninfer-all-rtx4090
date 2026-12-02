@@ -19,6 +19,35 @@ OUTPUT = 1024
 TERMINALS = {"request_done", "request_error", "request_rejected"}
 
 
+def available_host_mib():
+    import ctypes
+    class Status(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+            (name, ctypes.c_uint64) for name in
+            ("total_phys", "avail_phys", "total_page", "avail_page",
+             "total_virtual", "avail_virtual", "avail_extended_virtual")]
+    status = Status()
+    status.length = ctypes.sizeof(status)
+    if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+        raise OSError("GlobalMemoryStatusEx failed")
+    return status.avail_phys / MIB
+
+
+def require_host_headroom(available_mib, host_mib, reserve_mib=4096):
+    if available_mib < host_mib + reserve_mib:
+        raise RuntimeError(f"host RAM below cache plus reserve: {available_mib:.0f} MiB < "
+                           f"{host_mib + reserve_mib} MiB")
+
+
+def replay_arguments(base, *, port, journal, allowance, host_mib, candidate_headroom):
+    launch = arguments(base, port=port, journal=journal, allowance=allowance,
+                       automatic=True, host_mib=host_mib, capacity=PROMPT+OUTPUT)
+    if allowance and candidate_headroom is not None:
+        arg_value(launch, "--kv-headroom-mib")
+        launch[launch.index("--kv-headroom-mib")+1] = str(candidate_headroom)
+    return launch
+
+
 def near_limit(port, model, tokens, seed):
     body = {"model": model, "prompt": tokens, "n_predict": OUTPUT,
             "return_tokens": True, "ignore_eos": True, "cache_prompt": True,
@@ -43,16 +72,21 @@ def near_limit(port, model, tokens, seed):
 def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
     directory.mkdir()
     journal = directory / "journal.jsonl"
-    launch = arguments(cfg["Arguments"], port=args.port, journal=journal,
-                       allowance=allowance, automatic=True, host_mib=args.host_mib,
-                       capacity=PROMPT + OUTPUT)
+    launch = replay_arguments(cfg["Arguments"], port=args.port, journal=journal,
+                              allowance=allowance, host_mib=args.host_mib,
+                              candidate_headroom=args.candidate_headroom)
     model = arg_value(launch, "--model-id")
     exe = Path(cfg["Executable"]).resolve(strict=True)
     require_window(args.port)
     (directory / "launch.json").write_text(json.dumps([str(exe), *launch], indent=2))
     fields = ("timestamp,temperature.gpu,clocks.current.sm,clocks.current.memory,"
               "power.limit,power.draw,memory.used,memory.free,utilization.gpu")
-    row = {"allowance": allowance, "seed": seed, "near_limit": []}
+    host_before = available_host_mib()
+    if args.host_mib == 24576:
+        require_host_headroom(host_before, args.host_mib)
+    row = {"allowance": allowance, "seed": seed, "near_limit": [],
+           "host_available_before_mib": host_before,
+           "configured_headroom_mib": int(arg_value(launch, "--kv-headroom-mib"))}
     with (directory / "server.log").open("xb") as log, (directory / "gpu.csv").open("xb") as gpu:
         monitor = sp.Popen(["nvidia-smi", "--query-gpu=" + fields, "--format=csv", "-lms", "250"],
                            stdout=gpu, stderr=sp.STDOUT, creationflags=sp.CREATE_NO_WINDOW)
@@ -75,6 +109,11 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
             row["startup"] = validate(start, allowance=allowance, automatic=True,
                                       capacity=PROMPT+OUTPUT, host_mib=args.host_mib)
             row["engine"] = {key: start["engine"][key] for key in ENGINE_KEYS if key != "kv_capacity"}
+            if start["memory"]["kv_capacity_headroom_bytes"] != row["configured_headroom_mib"] * MIB:
+                raise ValueError("effective KV headroom differs")
+            row["host_available_after_startup_mib"] = available_host_mib()
+            if args.host_mib == 24576 and row["host_available_after_startup_mib"] < 2048:
+                raise RuntimeError("available host RAM below 2 GiB after startup")
             if row["startup"]["startup_free_mib"] < 512:
                 raise ValueError("startup headroom below 512 MiB screening floor")
             # Two branches share 64K tokens, then diverge. Return to A to test
@@ -179,6 +218,7 @@ def main():
     p.add_argument("--pairs", type=int, default=2, choices=(1, 2, 3))
     p.add_argument("--candidate-mib", type=int, default=256, choices=(256, 384, 512))
     p.add_argument("--minimum-board-free-mib", type=int, default=768)
+    p.add_argument("--candidate-headroom", type=int, choices=(1024, 1536, 1664, 1792, 2048))
     args = p.parse_args()
     if sys.platform != "win32" or not 1024 <= args.port <= 65535:
         p.error("native Windows and unprivileged loopback port required")
@@ -198,6 +238,7 @@ def main():
         "reference_sha256": hashlib.sha256(ref.read_bytes()).hexdigest(),
         "prompt": PROMPT, "output": OUTPUT, "host_mib": args.host_mib,
         "pairs": args.pairs, "candidate_mib": args.candidate_mib,
+        "candidate_headroom_mib": args.candidate_headroom,
         "minimum_board_free_mib": args.minimum_board_free_mib, "prompt_hashes": [
             hashlib.sha256(json.dumps(t).encode()).hexdigest() for t in (a, b)],
     }, indent=2))
