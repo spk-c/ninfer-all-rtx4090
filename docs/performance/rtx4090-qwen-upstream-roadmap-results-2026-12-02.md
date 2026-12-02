@@ -1124,3 +1124,44 @@ route coverage, targeted repeated uninstrumented timing, then
 a newly built serving binary and scored replay before promotion.
 Evidence: build-kv-fused-trace.log, kv-fused-native-model-trace/
 and controller log.
+
+
+## Fourteenth handoff: native trace completed; serving replay started
+
+All ten additional native trace cases passed (20/20 total across
+instrumented and uninstrumented model tests). Exact route counts
+per control/candidate: restore-exact-dflash2 0/0, device-only turns
+3/3, interleaved 0/0, full-pool 2/2, lease-park 1/1. Aggregate six
+direct and six fused 64-plane PageMajor copies; no observed
+candidate fallback. This establishes route coverage, but the
+small number of copies limits expected end-to-end benefit.
+The instrumented lease-park durations were 80.453/80.563 s;
+they are not performance evidence (the serving CPU build was
+also active during part of this trace run).
+
+Built isolated portable SM89 serving target (17 build steps,
+success). Executable reports
+rtx4090-qwen-roadmap+rtx4090-v0.1.9-29-g37b6256c3.
+No installed binary replacement.
+
+Added fused_copy_replay.py and three tests. Reuses scored replay
+and journal join with child-server-only environment overrides.
+Same rebuilt launcher/runtime/kernel DLLs (SHA256 recorded),
+explicit 196608 physical/logical KV, 8 GiB host cache, fixed
+DFlash2 K7/N24, P4096, RK8V4, FP16 GDN, C1. One diagnostic trace
+pair (not counted for timing), then three uninstrumented
+counterordered pairs, matched seed within each pair. Reject
+incorrect tasks, incomplete request joins, configuration or
+aggregate token/workload counter mismatch, or fatal diagnostics.
+Route screen requires nonzero fused calls and matching copy
+counts in the diagnostic pair. If no copies occur, the workload
+cannot qualify this optimization despite correct outputs.
+Screen requires all three measured pairs within +2% wall time;
+this does not alone establish a speedup or release approval.
+58/58 selected Python regression tests passed.
+
+Started isolated job; results pending under kv-fused-serving-replay/
+and controller log. No production profile, scheduler coefficients
+or GitHub changes. Next inspect route coverage and paired metrics;
+if trace coverage is zero, add a targeted partial-tail fork
+workload rather than claiming a performance gain.

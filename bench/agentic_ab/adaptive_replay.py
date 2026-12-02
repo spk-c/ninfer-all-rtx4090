@@ -8,6 +8,7 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 from pathlib import Path
 import socket
 import statistics
@@ -117,7 +118,7 @@ def summarize_gpu(path):
             for key, samples in values.items()}
 
 
-def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, port, seed):
+def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, port, seed, *, server_env=None):
     directory.mkdir()
     exe = Path(cfg["Executable"]).resolve(strict=True)
     journal = directory / "journal.jsonl"
@@ -134,7 +135,8 @@ def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, po
         proc = None
         try:
             proc = sp.Popen([str(exe), *args], cwd=exe.parent, stdout=server_log,
-                            stderr=sp.STDOUT, creationflags=sp.CREATE_NO_WINDOW)
+                            stderr=sp.STDOUT, creationflags=sp.CREATE_NO_WINDOW,
+                            env=None if server_env is None else os.environ | server_env)
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline and proc.poll() is None:
                 try:
