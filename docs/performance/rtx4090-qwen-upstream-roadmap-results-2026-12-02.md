@@ -1446,3 +1446,50 @@ trace-attention-split-{qkv,qkv-output}-64x4-rk8v4/.
 No changes to installed executable, production profile or VMs.
 75/75 selected Python regressions from prior handoff remain
 the last established suite result pending rerun.
+
+
+## Twenty-first handoff: byte-identical diagnostic reference and width matrix
+
+Both new eager RK8V4 64/64/64/64 traced fixtures completed.
+QKV-only split (previous GDN input/output and FFN splits also
+enabled) passed the unchanged 0.26 readout gate; lane changes
+0.226332, 0.101528, 0.0961542, 0.184348. Splitting QKV and
+attention output as well gave four zero readout changes,
+identical selected token 248046 and reused 384 / computed 64.
+All traced columns matched the corresponding standalone columns
+at all 64 layer input/mixer/output stages, and all eleven first
+full-attention stages matched. Strict analyzers and native test
+returned zero in both runs. Hash equality is evidence for this
+fixture, not general equivalence of optimized packed arithmetic.
+Separate-projection diagnostics intentionally give up projection
+packing. Do not treat traced 10.484/9.843 s process wall times
+as throughput measurements. Evidence:
+trace-attention-split-{qkv,qkv-output}-64x4-rk8v4/{native.log,
+layers-analysis.json,attention-analysis.json,status.json}.
+
+Add a repeatable native shared_prefill_matrix.py correctness
+driver. Eight suffix-width groups: 22/42, 23/42, 22/43, 9/64,
+9/65, 9/24/25/27, 24/25/27/43, 64/64/64/64. Compare default
+arithmetic vs the full split diagnostic reference, RK4V4/RK8V4,
+graph-auto/eager, alternating control order across four mode
+groups (64 native width cases). The two out-of-domain shapes
+64 total and individual 65 are retained as fallback controls;
+the six other shapes satisfy the width predicate but eligibility
+alone does not prove the diagnostic path ran. Existing native
+assertions enforce shared prefill, token IDs, prefix/suffix counts
+and readout tolerance. The Python parser additionally rejects
+missing/repeated/reordered cases, nonfinite deltas, duplicate
+lanes and malformed width totals, and records native whole-arm
+status separately from the per-case readout screen. Sanitize
+inherited experimental/diagnostic/fixture flags, disable tracing,
+check exclusive inference window and >=6 GiB free host RAM before
+each arm. No production setting changes. Store test binary hash,
+source revision and artifact identity metadata; the artifact
+SHA256 is separately pinned in the original manifest.
+Seven new parser/matrix tests; selected suite 82/82 passed.
+Native matrix started against isolated rebuilt test bundle.
+Results pending under shared-prefill-matrix-v1/ and controller
+log. Native binary corresponds to the preceding implementation
+build (dirty build identifier before its source was committed);
+this handoff adds only test tooling and documentation. No
+throughput claims, no release, no push, no VM termination.
