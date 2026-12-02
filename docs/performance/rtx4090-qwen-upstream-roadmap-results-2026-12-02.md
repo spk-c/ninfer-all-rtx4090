@@ -1807,3 +1807,68 @@ near-limit and vision comparison on combined build, reproduce
 RC2 first-pair long regression or characterize variance;
 R17/R07 further measurable opportunities and final release
 qualification remain open. No merge/push/install.
+
+
+## Twenty-eighth handoff: Wavecut comparison and matched prefill profiling
+
+Frozen Wavecut d5af4f38be41 comparison finished 3/3
+functional pairs, 18/18 scored tasks, 96/96 requests.
+Settings matched, no fatal diagnostics, minimum sampled
+board-free >=1249 MiB. All pairs fail matched-work screen:
+Wavecut restores 120399872 host bytes, development restores
+240799744. Other aggregate counters identical. Paired wall
+changes +0.53511%, -1.32792%, +7.26271%; median +0.53511%,
+not a matched-work performance result. Control/candidate
+wall times 77.8624854/78.2791356, 78.3364265/77.2961849,
+79.2665456/85.0234449 seconds. Both restore a recurrent
+image for request 13 (745 prompt tokens, shared stable prefix);
+the fork additionally restores one image for request 3
+(533 prompt tokens, shared stable prefix), reproducibly
+in all three pairs. No evidence that this small state
+restore causes the multi-second outliers in long tasks.
+Evidence combined-wavecut-vs-roadmap/{pairs.json,
+summary.json,per-arm journals}.
+
+Source comparison with d5af4f38be41 confirms identical
+restore-byte accounting in hybrid_program.cpp. Fork
+a89031117 deliberately preserves recovery points until
+replacement publication. Wavecut supersedes resume/tap
+before acquisition or publication in several paths.
+Keep the fork's safety invariant, covered by
+test_replacement_reserves_before_supersession. The different
+retirement/admission policies are a plausible explanation
+for the different residency/restore behavior, not a
+controlled causal attribution. Do not revert recovery
+protection simply to match a restore counter.
+
+Journal phase totals: RC2 pair0 prefill 61.329 ->65.3253 s,
+decode 16.8701 ->18.1554 s; Wavecut pair2 prefill
+61.8611 ->63.764 s, decode 17.0467 ->17.6914 s. Other
+pairs fluctuate. Long task accounts for the main wall-time
+outliers; phase totals are not sufficient to attribute
+scheduler, clocks, or kernel cause. Prior 32K RC2 profile
+shows prefill GPU active 9133.956/9166.220 ms; large MMQ
+kernel contribution. R04/R07 follow-up: compare current
+build vs RC2 on identical cold prefill at 32768 and
+131072 input tokens, 512 decode tokens, one warmup, one
+measured repetition, fixed 196608 max context, P4096,
+RK8V4, FP16, K7/N24/min12. Existing native ninfer_bench
+disables context cache; no serving/host restore confound.
+Use Nsight Systems 2026.5.1, CUDA profiler API capture
+boundary, CUDA/NVTX trace, graph node granularity, no CPU
+sampling/context switches. Counterorder by context.
+Profile timings are diagnostic only, not a throughput
+release gate, and generated-token identity is not proven.
+
+Add bench/agentic_ab/profile_prefill_pair.py to record
+binary/runtime/kernel and corpus hashes, commands, full
+reports and phase breakdowns, interval unions clipped to
+measured NVTX range, idle gaps and per-kernel summed overlap
+(separate from union), with 6 GiB host and exclusive
+inference window checks. Three parser tests, selected
+Python regressions 104/104. Existing RC2 32K trace verified
+against earlier phase summary. Native product benchmark
+build and four profile runs launched in bounded job.
+Pending build-prefill-profile.log and prefill-profile-pair/
+results.json, SQLite traces, benchmark JSON and logs.
+No runtime edits, no production changes, no release.
