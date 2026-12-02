@@ -211,3 +211,89 @@ All 39 selected Python tests passed. Native execution of the new driver
 and C++ changes is pending a free verification window. Do not start a
 second inference/compilation alongside the existing controller. No
 default or production launcher changes; R03.1/R03.3/R09.3 remain open.
+
+
+## Second handoff: native rerun and complete auto-budget screen
+
+Native SM89 rebuild of `bd79a35d8` completed all 8 build steps. The
+new qualification run in `native-test-handoff/` passed explicit Huihui
+loading (20.406 s) and all six K0/K5/K7 raw-logprob traces (96.609 s).
+The strict reducer now completes both fixtures with exactly 256 generated
+tokens and aligned logprob rows per traced arm; recording logprobs leaves
+each arm's token sequence unchanged. First differing generated ID:
+
+| Fixture | K0 vs K5 | K0 vs K7 | K5 vs K7 |
+| --- | ---: | ---: | ---: |
+| MMQ | 130 | 208 | 130 |
+| Scheduler | 37 | 37 | 45 |
+
+This reproduces the route-dependent differences and corrects the
+presentation/trace mismatch, not the underlying arithmetic. The exact
+first divergent layer and higher-precision reference remain open.
+
+All four original shared-width reruns progressed beyond the previous
+vector-index failure but encountered the requested 9-token suffix
+being shorter than the template's rendered minimum. The new width fixture
+continues a final assistant prefix and marks the complete user boundary;
+historical shared-prefill chat fixtures are unchanged. The native test
+rebuilt successfully. In the first RK8V4 graph-default run, every
+requested width was actually executed and the shared frontier was 384.
+No tolerance was altered.
+
+| Widths | Largest absolute logprob/readout delta | Outcome (0.26 tolerance) |
+| --- | ---: | --- |
+| 22 + 42 | 0.246109 | PASS |
+| 23 + 42 | 0 | PASS |
+| 22 + 43 | 0 | PASS |
+| 9 + 64 | 0 | PASS |
+| 9 + 65 | 0.284739 | FAIL |
+| 9 + 24 + 25 + 27 | 0 | PASS |
+| 24 + 25 + 27 + 43 | 0 | PASS |
+| 64 + 64 + 64 + 64 | 0.316075 | FAIL |
+
+The 9+65 case is outside the present experiment's per-segment <=64 guard;
+64x4 lies inside the guard and must be investigated independently. All
+observed selected token IDs matched in these width cases. The native
+test as a whole is a failure, not a pass. Raw evidence:
+`shared-width-fixture-rk8v4.log`. R03.3 remains open, including RK4V4,
+eager and other coverage. Do not enable the arithmetic experiment by default
+or widen the tolerance to make this pass.
+
+### Five auto-budget fixed/adaptive pairs
+
+All ten RC2 launches with the 24 GiB host cache completed: 30/30 scored
+tasks and 155/155 joined client/server requests. All five pairs differ
+in effective KV capacity (fixed 227008, adaptive 207744), so the strict
+controller reports zero qualified isolated pairs.
+
+| Pair | Fixed task wall s | Adaptive task wall s |
+| ---: | ---: | ---: |
+| 0 | 76.943 | 107.140 |
+| 1 | 83.36 | 109.90 |
+| 2 | 80.583 | 95.412 |
+| 3 | 72.013 | 100.71 |
+| 4 | 75.455 | 98.839 |
+| Median | 76.943 | 100.706 |
+
+Adaptive median is about 30.9% slower in this auto-budget screen. Both
+arms repeat their task/token trajectories across seeds; this is one
+workload, not five independent task families. For pair zero the adaptive
+arm used 473 K7 and 12 K3 neural rounds, no selected-width transitions,
+and 12 n-gram rounds. Its larger prefill workload and different reasoning/
+tool trajectory, different physical budget, and startup calibration
+prevent attributing the wall delta directly to the controller. Keep fixed
+K7 and production settings. The matched-capacity three-pair run was
+started with 196608 explicit KV tokens in both arms, full 24576 MiB host
+cache, same RC2 launcher and reference; its results are not yet qualified.
+Evidence is retained separately under `adaptive-matched-24g/`.
+
+
+The initial explicit-capacity launch was rejected by the CLI because the
+CheckOnly launcher included `--kv-headroom-mib 1024`, which is valid only
+with automatic capacity. The isolated argument builder now removes that
+flag/value pair from both arms without editing the original launcher.
+A regression test covers the actual flag combination, preservation of
+the source arguments and a missing value. The selected Python suite is
+40/40 passing. The original failed startup is retained; the corrected
+three-pair run uses `adaptive-matched-24g-v2/` instead. No throughput
+result is claimed for the failed start.

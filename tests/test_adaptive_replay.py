@@ -85,3 +85,14 @@ def test_board_sample_summary_handles_missing_fields(tmp_path):
     assert summary["power_w"] == {"samples": 2, "median": 210, "peak": 300}
     assert summary["vram_mib"] == {"samples": 3, "median": 21000, "peak": 22000}
     assert summary["temperature_c"]["samples"] == 2
+
+
+def test_explicit_capacity_removes_auto_headroom_from_both_arms():
+    base = BASE + ["--kv-headroom-mib", "1024"]
+    fixed = args_for(base)
+    adaptive = args_for(base, adaptive=True)
+    assert "--kv-headroom-mib" not in fixed
+    assert adaptive == fixed + ["--adaptive-mtp"]
+    assert base[-2:] == ["--kv-headroom-mib", "1024"]
+    with pytest.raises(ValueError):
+        args_for(BASE + ["--kv-headroom-mib"])

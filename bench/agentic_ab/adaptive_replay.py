@@ -50,6 +50,12 @@ def arm_arguments(base, *, adaptive, host_mib, kv_capacity, port, journal):
     ):
         arg_value(args, flag)
         args[args.index(flag) + 1] = str(value)
+    # An automatic memory-headroom policy is incompatible with explicit capacity.
+    # Remove it from both isolated arms, not from the source launcher.
+    if "--kv-headroom-mib" in args:
+        arg_value(args, "--kv-headroom-mib")
+        start = args.index("--kv-headroom-mib")
+        del args[start:start + 2]
     if adaptive:
         args.append("--adaptive-mtp")
     return args

@@ -979,11 +979,20 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
                                : std::span<const std::string>(width_questions).first(widths.size());
     const auto prompt = [&](const std::string& question) {
         ninfer::ChatMessage user = text_message(ninfer::ChatRole::User, state);
-        user.parts.push_back(ninfer::MessagePart{
-            .kind = ninfer::MessagePartKind::Text, .text = question, .media = {}});
+        if (widths.empty()) {
+            user.parts.push_back(ninfer::MessagePart{
+                .kind = ninfer::MessagePartKind::Text, .text = question, .media = {}});
+        }
         ninfer::PromptInput input;
-        input.messages                                   = {system, user};
-        input.options.enable_thinking                    = false;
+        input.messages = {system, user};
+        input.options.enable_thinking = false;
+        if (!widths.empty()) {
+            // Continue a final assistant prefix instead of rendering a new generation
+            // opener with the disabled-thinking markup. This keeps the minimum
+            // suffix below nine tokens and preserves the explicit user boundary.
+            input.messages.push_back(text_message(ninfer::ChatRole::Assistant, question));
+            input.options.continuation = ninfer::PromptContinuationMode::ContinueFinalAssistant;
+        }
         input.context_cache.retention                    = ninfer::CacheRetentionHint::Disposable;
         input.context_cache.update_session_index         = false;
         input.context_cache.markers = {
@@ -996,8 +1005,10 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
                 .after_message_count      = 2,
                 .kind                     = ninfer::PromptCacheMarkerKind::SharedStablePrefix,
                 .evidence                 = ninfer::SharedCandidateEvidence::ExplicitBoundary,
-                .location                 = ninfer::PromptCacheMarkerLocation::MessagePartBoundary,
-                .after_message_part_count = 1}};
+                .location                 = widths.empty()
+                                                ? ninfer::PromptCacheMarkerLocation::MessagePartBoundary
+                                                : ninfer::PromptCacheMarkerLocation::MessageBoundary,
+                .after_message_part_count = widths.empty() ? 1U : 0U}};
         return input;
     };
     ninfer::RequestOptions read          = greedy(1);
@@ -1037,7 +1048,9 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
         const std::size_t tokens = prepared.token_ids().size();
         const std::size_t wanted = boundary + widths[index];
         if (tokens > wanted)
-            throw std::runtime_error("shared-prefill base suffix exceeds requested width");
+            throw std::runtime_error("shared-prefill base suffix exceeds requested width: " +
+                                     std::to_string(tokens) + " tokens vs " +
+                                     std::to_string(wanted) + " requested");
         const auto suffix =
             synthetic_tokens(wanted - tokens, static_cast<std::uint32_t>(index + 7));
         return engine.append_read_tokens(std::move(prepared), suffix);
