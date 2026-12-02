@@ -52,6 +52,9 @@ import workload
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, REPO)
+from tools.streaming_http.sse import SseDecoder
+
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -368,6 +371,8 @@ class Result:
         self.usage = None
         self.error = None
         self.t_send = self.t_first = self.t_done = None
+        self.sent_ns = self.first_ns = self.done_ns = None
+        self.input_sha256 = None
 
     def assistant_message(self):
         msg = {"role": "assistant", "content": self.content}
@@ -413,21 +418,35 @@ class ArmClient:
             body["tool_choice"] = "auto"
         data = json.dumps(body).encode("utf-8")
         r = Result()
+        r.input_sha256 = hashlib.sha256(data).hexdigest()
         conn = http.client.HTTPConnection(HOST, PORT, timeout=REQUEST_TIMEOUT_S)
         timer = None
         calls = {}
         terminal = False
         cancelled = threading.Event()
+
+        def frames(response):
+            decoder = SseDecoder()
+            for raw in response:
+                yield from decoder.feed(raw, time.perf_counter_ns())
+            if not cancelled.is_set():
+                yield from decoder.finish(time.perf_counter_ns())
+
         try:
             r.t_send = time.time()
+            r.sent_ns = time.perf_counter_ns()
             conn.request("POST", "/v1/chat/completions", body=data,
                          headers={"Content-Type": "application/json"})
             if abort_after:
+                # HTTPConnection may drop its socket reference when a response will close it.
+                active_socket = conn.sock
+
                 def cut():
                     cancelled.set()
                     try:
-                        conn.sock.shutdown(socket.SHUT_RDWR)
-                    except Exception:
+                        if active_socket is not None:
+                            active_socket.shutdown(socket.SHUT_RDWR)
+                    except OSError:
                         pass
                 timer = threading.Timer(abort_after, cut)
                 timer.start()
@@ -435,26 +454,32 @@ class ArmClient:
             if resp.status != 200:
                 r.error = "HTTP %d: %s" % (resp.status, resp.read()[:600].decode("utf-8", "replace"))
                 return r
-            for raw in resp:
-                line = raw.decode("utf-8", "replace").strip()
-                if not line.startswith("data:"):
+            for frame in frames(resp):
+                if not frame.data and frame.event == "message":
                     continue
-                payload = line[5:].strip()
+                payload = frame.data
                 if terminal:
                     raise ValueError("SSE emitted data after [DONE]")
                 if payload == "[DONE]":
                     terminal = True
                     continue
                 ev = json.loads(payload)
-                if ev.get("error"):
+                if frame.event == "error" or ev.get("error"):
                     raise ValueError("SSE reported a server error")
-                if ev.get("usage"):
-                    r.usage = ev["usage"]
+                if ev.get("usage") is not None:
+                    usage = ev["usage"]
+                    if r.usage is not None or not isinstance(usage, dict) or any(
+                        type(usage.get(key)) is not int or usage[key] < 0
+                        for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                    ):
+                        raise ValueError("SSE emitted duplicate or invalid usage")
+                    r.usage = usage
                 for ch in ev.get("choices") or []:
                     d = ch.get("delta") or {}
                     if (d.get("content") or d.get("reasoning_content") or d.get("tool_calls")) \
                             and r.t_first is None:
                         r.t_first = time.time()
+                        r.first_ns = frame.received_ns
                     r.content += d.get("content") or ""
                     r.reasoning += d.get("reasoning_content") or ""
                     for tc in d.get("tool_calls") or []:
@@ -464,8 +489,11 @@ class ArmClient:
                         fn = tc.get("function") or {}
                         e["name"] += fn.get("name") or ""
                         e["arguments"] += fn.get("arguments") or ""
-                    if ch.get("finish_reason"):
-                        r.finish = ch["finish_reason"]
+                    reason = ch.get("finish_reason")
+                    if reason is not None:
+                        if r.finish is not None or not isinstance(reason, str) or not reason.strip():
+                            raise ValueError("SSE emitted a duplicate or invalid finish reason")
+                        r.finish = reason
             if not terminal or not r.finish or r.usage is None:
                 if cancelled.is_set() and not terminal:
                     r.status = "aborted"
@@ -492,6 +520,7 @@ class ArmClient:
                         else "error")
             r.error = "%s: %s" % (type(e).__name__, e)
         finally:
+            r.done_ns = time.perf_counter_ns()
             r.t_done = time.time()
             if timer:
                 timer.cancel()
@@ -504,6 +533,8 @@ class ArmClient:
                "copy": bool(step.get("copy")), "seed": seed, "status": res.status,
                "error": res.error, "finish": res.finish, "usage": res.usage,
                "t_send": res.t_send, "t_first": res.t_first, "t_done": res.t_done,
+               "sent_ns": res.sent_ns, "first_ns": res.first_ns, "done_ns": res.done_ns,
+               "input_sha256": res.input_sha256,
                "messages": len(messages), "tool_calls": len(res.tool_calls),
                "content_chars": len(res.content), "reasoning_chars": len(res.reasoning),
                "tool_argument_chars": sum(len(t["arguments"]) for t in res.tool_calls)}
@@ -511,7 +542,7 @@ class ArmClient:
             message = json.dumps(res.assistant_message(), sort_keys=True, ensure_ascii=False)
             row["output_sha256"] = hashlib.sha256(message.encode("utf-8")).hexdigest()
         self.record(row)
-        wall = (res.t_done - res.t_send) if res.t_send else 0
+        wall = (res.done_ns - res.sent_ns) / 1e9 if res.sent_ns is not None else 0
         if res.status == "ok":
             u = res.usage or {}
             log("  [%s] %-11s %-14s ok  %5.1fs prompt=%s out=%s calls=%d finish=%s"

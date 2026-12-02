@@ -22,14 +22,22 @@ DONE = b"data: [DONE]\n\n"
 USAGE = event(usage={"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20})
 
 
-def post(monkeypatch, tmp_path, events, abort_after=None):
+def post(monkeypatch, tmp_path, events, abort_after=None, status=200, network_error=None):
     class Response:
-        status = 200
+        def __init__(self):
+            self.status = status
 
         def __iter__(self):
-            return iter(events)
+            yield from events
+            if network_error is not None:
+                raise network_error
+
+        def read(self):
+            return b"upstream unavailable"
 
     class Connection:
+        sock = None
+
         def __init__(self, *args, **kwargs):
             pass
 
@@ -65,12 +73,51 @@ def test_late_reasoning_and_split_tool_arguments(monkeypatch, tmp_path):
     assert json.loads(call["function"]["arguments"]) == {"path": "notes.txt"}
 
 
+def test_fragmented_utf8_and_multiline_events(monkeypatch, tmp_path):
+    frame = 'data: {"choices":[\r\ndata: {"delta":{"reasoning_content":"prüfen"}}]}\r\n\r\n'
+    wire = frame.encode("utf-8") + event(finish="stop") + USAGE + DONE
+    result = post(monkeypatch, tmp_path, [wire[i:i + 1] for i in range(len(wire))])
+    assert result.status == "ok", result.error
+    assert result.reasoning == "prüfen"
+    assert result.sent_ns <= result.first_ns <= result.done_ns
+    assert len(result.input_sha256) == 64
+
+
+@pytest.mark.parametrize("bad_frame", [
+    b'data: {"choices":[{"delta":{"content":"\xff"}}]}\n\n',
+    b'data: {"error":{"message":"server failed"}}\n\n',
+    event(usage={"prompt_tokens": 12, "completion_tokens": -8, "total_tokens": 4}),
+    event(usage={"prompt_tokens": True, "completion_tokens": 8, "total_tokens": 20}),
+])
+def test_rejects_bad_data_even_with_terminal(monkeypatch, tmp_path, bad_frame):
+    result = post(monkeypatch, tmp_path, [bad_frame, event(finish="stop"), USAGE, DONE])
+    assert result.status == "error"
+    assert result.error
+
+
+def test_http_error_is_not_a_completed_stream(monkeypatch, tmp_path):
+    result = post(monkeypatch, tmp_path, [], status=503)
+    assert result.status == "error"
+    assert result.error == "HTTP 503: upstream unavailable"
+
+
+def test_unscheduled_timeout_is_a_failed_sample(monkeypatch, tmp_path):
+    result = post(monkeypatch, tmp_path, [event(delta={"content": "Partial"})],
+                  network_error=TimeoutError("stream stalled"))
+    assert result.status == "error"
+    assert result.error == "TimeoutError: stream stalled"
+
+
 @pytest.mark.parametrize("events", [
     [event(finish="stop"), USAGE],
     [USAGE, DONE],
     [event(finish="stop"), DONE],
     [event(finish="stop"), USAGE, DONE, DONE],
     [event(finish="tool_calls"), USAGE, DONE],
+    [event(finish="stop"), USAGE, USAGE, DONE],
+    [event(finish="stop"), event(finish="stop"), USAGE, DONE],
+    [event(finish=42), USAGE, DONE],
+    [event(finish=" "), USAGE, DONE],
 ])
 def test_rejects_incomplete_or_duplicate_terminal(monkeypatch, tmp_path, events):
     result = post(monkeypatch, tmp_path, events)

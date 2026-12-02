@@ -143,6 +143,10 @@ Several workload seeds (`--seeds`) show how much a result depends on the particu
 | `AB_CORPUS_REPO` / `AB_CORPUS_COMMIT` | this checkout / `34c53fac` |
 
 A run is marked invalid (non-zero exit, warning in the report) if any workload request fails.
+The client parses complete SSE events, validates UTF-8 and requires a finish reason, token usage,
+and `[DONE]` for completed requests. The client journal stores the exact request-body SHA-256,
+the reconstructed assistant-message SHA-256 for successful requests, and monotonic send,
+first-output and completion timestamps. Wall-clock timestamps remain available for log alignment.
 The report also flags when the client's context guard had to clear old tool results to keep a
 prompt 24K tokens under `--max-context`.
 
