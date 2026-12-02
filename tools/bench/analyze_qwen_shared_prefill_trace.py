@@ -14,6 +14,8 @@ from pathlib import Path
 
 GDN_STAGES = ("input", "norm", "control-g", "control-beta", "query", "key", "value",
               "recurrent", "gate", "normalized", "output")
+ATTENTION_STAGES = ("input", "norm", "query", "key", "value", "query-rope",
+                    "key-rope", "gate", "attention", "gated", "output")
 
 
 def load_passes(rows, stage_names):
@@ -45,10 +47,13 @@ def load_passes(rows, stage_names):
     return passes
 
 
-def analyze(rows, widths, gdn=False):
+def analyze(rows, widths, gdn=False, attention=False):
     if not 2 <= len(widths) <= 4 or any(w <= 0 for w in widths):
         raise ValueError("expected two to four positive suffix widths")
-    passes = load_passes(rows, GDN_STAGES if gdn else ("input", "mixer", "layer"))
+    if gdn and attention:
+        raise ValueError("choose one mixer trace")
+    stages = GDN_STAGES if gdn else ATTENTION_STAGES if attention else ("input", "mixer", "layer")
+    passes = load_passes(rows, stages)
     packed_ids = [k for k, p in passes.items() if p["columns"] == sum(widths)]
     if len(packed_ids) != 1:
         raise ValueError("expected exactly one packed pass at requested total width")
@@ -62,8 +67,8 @@ def analyze(rows, widths, gdn=False):
     expected = [(first, "input")] + [
         (layer, stage) for layer in range(first, last + 1) for stage in ("mixer", "layer")
     ]
-    if gdn:
-        expected = [(0, stage) for stage in GDN_STAGES]
+    if gdn or attention:
+        expected = [(0 if gdn else first, stage) for stage in stages]
     if keys != expected:
         raise ValueError("packed trace stage order or coverage is incomplete")
     input_hashes = packed["stages"][packed["input_key"]]
@@ -107,10 +112,13 @@ def main():
     parser.add_argument("--trace", type=Path, required=True)
     parser.add_argument("--widths", type=int, nargs="+", required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--gdn", action="store_true", help="compare layer-zero GDN intermediates")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--gdn", action="store_true", help="compare layer-zero GDN intermediates")
+    mode.add_argument("--attention", action="store_true", help="compare first full-attention intermediates")
     args = parser.parse_args()
     with args.trace.open(encoding="utf-8") as source:
-        report = analyze([json.loads(line) for line in source], args.widths, gdn=args.gdn)
+        report = analyze([json.loads(line) for line in source], args.widths,
+                         gdn=args.gdn, attention=args.attention)
     with args.out.open("x", encoding="utf-8") as output:
         json.dump(report, output, indent=2)
     print(json.dumps({**report, "lanes": [

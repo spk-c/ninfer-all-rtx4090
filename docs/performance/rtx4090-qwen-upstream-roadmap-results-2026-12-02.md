@@ -1375,3 +1375,35 @@ FP16 GDN and unique trace directory. Analyze exact aligned layer
 hashes and the unchanged logprob gate. If first difference moves
 to full-attention layers, localize there before another arithmetic
 proposal. Keep all experimental flags off in production.
+
+
+## Nineteenth handoff: FFN split passes numerical gate; attention localization
+
+Native 64/64/64/64 suffix RK8V4 eager test with experimental
+GDN input/output and FFN split diagnostics passed. All four
+selected tokens 248046, reused prefix 384 and computed suffix
+64. Maximum readout/logprob changes by lane 0.0849018,
+0.151052, 0.0720539, 0.150775; max 0.151052 vs 0.296021
+with GDN input/output split only, below unchanged 0.26 gate.
+This is one narrow diagnostic case, not a general numerical
+or throughput qualification. Exact column fingerprints matched
+through model layers 0,1,2. First divergence layer 3 mixer,
+48/40/28/25 differing columns; 122 differing mixer/layer
+stages per lane remain. FFN per-segment work sacrifices packing.
+Evidence trace-gdn-in-out-ffn-64x4-rk8v4/analysis.json,
+native.log and controller log.
+
+Added separately opt-in NINFER_SHARED_PREFILL_ATTENTION_TRACE
+(directory) for the first full attention layer, eager single-device
+prefill with 9..256 columns; skip KV-only. Trace input, materialized
+norm, Q/K/V, normalized rotated Q/K, gate (after join), attention,
+gated output and residual. Refuse missing materialized norm rather
+than label a fused input as its norm. Tensor hashes only, D2H
+synchronization, not performance evidence. Layer number derived
+from model layer types. Extend existing analyzer with mutually
+exclusive --attention/--gdn and strict stage/column alignment.
+75/75 selected Python regressions passed. Next run the same
+split fixture in a new directory with both traces enabled.
+No production path changes, no tolerance relaxation, no VM
+shutdown. Remaining shared-prefill widths and graph mode
+qualification still open.

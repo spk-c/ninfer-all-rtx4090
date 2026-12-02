@@ -1584,6 +1584,20 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
     const auto& p  = std::get<AttentionParameters>(w.mixer);
     cudaStream_t s = ctx_.stream;
     const int T    = x.ne[1];
+    const char* trace_root = ph == Phase::Prefill && !kv_only && fidx == 0 && T >= 9 && T <= 256 &&
+                                     !parameters_.text.split_execution()
+                                 ? std::getenv("NINFER_SHARED_PREFILL_ATTENTION_TRACE") : nullptr;
+    const auto trace_pass = trace_root && *trace_root ? diagnostic::shared_prefill_trace_id() : 0;
+    const auto trace = [&](const char* name, const Tensor& tensor) {
+        if (trace_root && *trace_root) {
+            const auto first_full = std::find(config_.layer_types.begin(), config_.layer_types.end(),
+                                              MixerKind::FullAttention);
+            diagnostic::shared_prefill_trace(trace_root, trace_pass,
+                static_cast<std::uint32_t>(first_full - config_.layer_types.begin()), name,
+                tensor.view({static_cast<std::int32_t>(tensor.numel() / T), T}), s, "attention.jsonl");
+        }
+    };
+    trace("input", x);
     // A tensor-parallel rank runs its KV heads and the query heads that read them, over its own
     // planes of the layer's KV cache.
     const TextConfig& config = layer_config();
@@ -1659,6 +1673,10 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
     } else if (!fused_nvfp4 && !fused_int8) {
         ops::rmsnorm(x, w.input_norm, config_.rms_norm_eps, true, h, s);
     }
+    if (trace_root && *trace_root && h.data == nullptr) {
+        throw std::runtime_error("attention trace requires materialized input norm");
+    }
+    trace("norm", h);
     // The updates' product runs beside the projection and joins before the updates land.
     Tensor loop_u;
     std::array<std::int32_t, 3> loop_offsets{};
@@ -1719,6 +1737,9 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
         }
         ops::lowrank_expand_add_many(loop_u, std::span(expansions.data(), count), s);
     }
+    trace("query", q);
+    trace("key", k);
+    trace("value", v);
     // The layer's guessed experts are read beside the rest of the attention.
     if (read_ahead_ != nullptr) { read_ahead_->read(s); }
 
@@ -1738,12 +1759,15 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
 
     Tensor a = results.attention.view({dimension(config.attention->head_dim),
                                        dimension(config.attention->num_attention_heads), T});
+    trace("query-rope", qn);
+    trace("key-rope", kn);
     const bool rotated_output = rotated(p.output.hadamard_signs);
     gate_branch.join(s);
     // The query update's gate rows read the same u (the projection's gate rows joined above).
     if (const LoopLora* q_update = input_updates[0]; q_update != nullptr && q_update->up_gate.data) {
         loop_expand(loop_u, loop_offsets[0], *q_update, q_update->up_gate, gate_flat);
     }
+    trace("gate", gate);
     const Tensor& kv_table_rows =
         active_kv_table_rows_ != nullptr ? *active_kv_table_rows_ : io_.text_kv_table_row;
     if (kv_only) {
@@ -1878,6 +1902,7 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
                                      static_cast<std::size_t>(T), cudaMemcpyDeviceToDevice, s));
         return;
     }
+    trace("attention", a);
     const bool wide = wide_residual_verification(ph, row_width(T), row_width(T));
     Tensor gated    = a.view({dimension(config.attention->query_width()), T});
     if (rotated_output) {
@@ -1901,13 +1926,17 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
         LoopOutput update = loop_output_begin(primal, output_update);
         ops::sigmoid_mul_hadamard(gate, a, p.output.hadamard_signs, gated, s, output_vector,
                                   form == ops::GgufVectorInput::Transposed);
+        trace("gated", gated);
         project_residual(gated, p.output, x, InputBasis::Rotated, wide, output_vector);
         loop_output_finish(update, x);
+        trace("output", x);
         return;
     }
+    trace("gated", gated);
     LoopOutput update = loop_output_begin(gated, output_update);
     project_residual(gated, p.output, x, InputBasis::Primal, wide);
     loop_output_finish(update, x);
+    trace("output", x);
 }
 
 void TextContext::attn_merge_output(const BlockParameters& w, Tensor& x,

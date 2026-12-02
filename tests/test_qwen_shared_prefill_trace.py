@@ -73,3 +73,24 @@ def test_gdn_trace_allows_different_tensor_row_sizes():
     report = analyze(rows, [2, 2], gdn=True)
     assert report["lanes"][0]["first_difference"] is None
     assert report["lanes"][1]["first_difference"]["stage"] == "control-beta"
+
+
+def test_first_full_attention_trace():
+    from analyze_qwen_shared_prefill_trace import ATTENTION_STAGES
+    rows = []
+    for pid, values in ((0, ["a", "b"]), (1, ["c", "d"]), (2, ["a", "b", "c", "d"])):
+        for i, stage in enumerate(ATTENTION_STAGES):
+            hashes = values[:]
+            if pid == 2 and stage == "query":
+                hashes[2] = "e"
+            rows.append({"pass": pid, "layer": 3, "stage": stage,
+                         "columns": len(values), "column_bytes": 4 * (i + 1), "hashes": hashes})
+    report = analyze(rows, [2, 2], attention=True)
+    assert report["layers"] == 1
+    assert report["lanes"][0]["first_difference"] is None
+    assert report["lanes"][1]["first_difference"] == {
+        "layer": 3, "stage": "query", "different_columns": 1}
+    with pytest.raises(ValueError, match="coverage"):
+        analyze(rows[:-1], [2, 2], attention=True)
+    with pytest.raises(ValueError, match="choose one"):
+        analyze(rows, [2, 2], gdn=True, attention=True)
