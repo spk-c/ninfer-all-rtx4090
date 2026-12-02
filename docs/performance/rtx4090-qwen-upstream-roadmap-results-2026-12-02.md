@@ -921,3 +921,86 @@ launcher overrides. Selected suite 55/55. Job started; results
 pending. No production profile change.
 Evidence: graph-budget-512-vision/pairs.json, per-arm server.log,
 journal.jsonl and gpu.csv; new graph-budget-512-vision-h1664/.
+
+
+## Eleventh handoff: mixed headroom candidate passes, D2D submission diagnostic
+
+The 512 MiB graph / 1664 MiB automatic KV headroom candidate passed
+both mixed vision screens. All 12 image answers, all eight long
+text requests, matching output hashes/usage and actual overlay
+window checks passed. All returns reused 195583 tokens. No fatal
+diagnostics and all graph observations within allowances.
+
+| Pair | Graph / headroom MiB | Physical KV tokens | Min board free MiB | Cold s | 4K s | Return s |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 960 / 1024 | 227008 | 603 | 90.344 | 4.656 | 2.640 |
+| 0 | 512 / 1664 | 219328 | 892 | 86.078 | 4.516 | 2.531 |
+| 1 | 512 / 1664 | 219328 | 984 | 90.516 | 4.500 | 2.469 |
+| 1 | 960 / 1024 | 227008 | 781 | 91.594 | 4.485 | 2.515 |
+
+Candidate sacrifices 7680 physical tokens (-3.38%, 191.25 MiB
+payload) vs control; worst sampled free VRAM improves by 289 MiB
+(+47.93%). All four 4K requests used exclusive weight-tail windows.
+The measured timing differences do not establish a general speedup;
+different graph and headroom settings and background load contribute.
+This is the preferred mixed safety candidate, not an unconditional
+production recommendation. The text branch/coding screen used
+512/1024, not 512/1664; therefore full production qualification
+remains open. At this handoff only 18614580 KiB (~17.75 GiB) Windows
+physical RAM was free, insufficient to start a 24 GiB pinned cache.
+No application was stopped and no production launcher modified.
+Evidence: graph-budget-512-vision-h1664/pairs.json.
+
+R13 next: standalone native `tools/bench/d2d_submission_sm89.cu`
+isolates the contiguous copy shape from the failed transfer fit.
+35 shapes (1/4/8/32/64 MiB by 1/2/4/8/16/64/256 operations),
+direct cudaMemcpyAsync vs captured graph with one node per copy.
+21 alternating measured repetitions per path after five warmups.
+Reports CPU submission, CUDA event and host completion wall medians
+separately. Each path is independently byte-checked after clearing
+the destination; no runtime transfer-model changes. Build and
+two runs launched in isolation; inspect logs before claiming results.
+Evidence: build-d2d-submission.log, d2d-submission-run{1,2}.csv
+and .log. Graph execution is a diagnostic alternative, not yet
+applicable to dynamic KV page addresses.
+
+
+### D2D submission results
+
+Native CUDA 13.4 SM89 build succeeded, both independent runs returned
+PASS: 70 path/shape byte comparisons (140 total). All copy paths
+verified the deterministic source bytes independently. Times below
+are medians in microseconds (21 alternating samples per path):
+
+| Payload / operations | Run | Direct CPU submit | Graph CPU submit | Direct event | Graph event |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 MiB / 256 | 1 | 1333.0 | 3.3 | 1568.768 | 275.424 |
+| 1 MiB / 256 | 2 | 1323.7 | 3.1 | 1370.112 | 251.904 |
+| 64 MiB / 8 | 1 | 31.5 | 3.0 | 130.976 | 128.000 |
+| 64 MiB / 8 | 2 | 31.7 | 2.9 | 132.096 | 128.864 |
+| 32 MiB / 2 | 1 | 7.3 | 3.0 | 23.552 | 22.528 |
+| 32 MiB / 2 | 2 | 6.9 | 2.9 | 23.552 | 22.528 |
+| 64 MiB / 1 | 1 | 3.4 | 2.9 | 135.168 | 135.840 |
+| 64 MiB / 1 | 2 | 3.3 | 2.7 | 136.960 | 136.192 |
+
+For 1 MiB / 256 copies graph replay cuts event duration by 82.44%
+and 81.61%, and CPU submission by >99%. Across the 35 equally
+weighted shapes median event change -52.38% and -51.73%, not a
+model-level performance estimate. For 64 MiB / 8 the event gain
+is only ~2.3-2.4%; CPU submission falls substantially but large
+copy cost remains. Thus submission overhead is a meaningful
+problem for many small D2D operations, but not a sufficient
+explanation for the failed large-copy cost prediction. Different
+data residency/cache effects may matter; old 64 MiB / 1 samples
+were faster than this probe, so do not equate these independent
+test configurations.
+
+Graph capture/instantiate is outside the measured interval, source
+and destination addresses are fixed, and each operation is contiguous.
+Dynamic KV copies require variable source/destination page tables;
+neither the measured graph savings nor byte tests prove safety or
+speed for that path. Next compare a descriptor-driven batched D2D
+copy implementation against the real fragmented KV plane/page
+geometry, including overlap/alias validation, stream ordering and
+independent reference output. No change to production copies or
+calibration tolerance. No upstream or release changes.
