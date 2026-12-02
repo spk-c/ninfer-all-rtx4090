@@ -14,7 +14,10 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <numeric>
 #include <optional>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -946,9 +949,14 @@ int exercise_drafting_off(const char* artifact, ninfer::SpeculativeBackend backe
 // chunk is staged (without concurrent prefill too) or with concurrent prefill (the MTP Engine, its
 // reads drafting-free). Each read must produce what it produces alone: the same first token and
 // reuse, its log probability and readout values within the rounding the wider projections allow.
-int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend backend) {
-    const char* name =
-        backend == ninfer::SpeculativeBackend::Mtp ? "shared-prefill-mtp" : "shared-prefill";
+int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend backend,
+                            std::span<const std::size_t> widths = {}) {
+    const char* name = "shared-prefill";
+    if (!widths.empty()) {
+        name = "shared-prefill-widths";
+    } else if (backend == ninfer::SpeculativeBackend::Mtp) {
+        name = "shared-prefill-mtp";
+    }
     const ninfer::ChatMessage system = text_message(
         ninfer::ChatRole::System,
         "You answer typed questions about a state with one label only. No words before or after "
@@ -959,12 +967,16 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
                  std::to_string(line * 5 % 11) + " and waited " + std::to_string(line % 4 + 1) +
                  " hours.\n";
     }
-    const std::array<std::string, 4> questions{
+    const std::array<std::string, 4> historical_questions{
         "Question: Did the parcel pass hub 3? Answer yes or no.",
         "Question: Did the parcel pass hub 12? Answer yes or no.",
         "Question: Which hub came first? Options:\nA. hub 0\nB. hub 5\nC. hub 10\nReply with "
         "one letter.",
         "Question: How many hours did the parcel wait at most? Reply with a single number."};
+    const std::array<std::string, 4> width_questions{"A", "B", "C", "D"};
+    const auto questions = widths.empty()
+                               ? std::span<const std::string>(historical_questions)
+                               : std::span<const std::string>(width_questions).first(widths.size());
     const auto prompt = [&](const std::string& question) {
         ninfer::ChatMessage user = text_message(ninfer::ChatRole::User, state);
         user.parts.push_back(ninfer::MessagePart{
@@ -993,25 +1005,60 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
     read.execution.speculative_drafting = false;
     read.execution.readout_tokens        = {9, 13, 220, 1000, 4000};
     ninfer::EngineOptions options = hybrid_options(artifact, backend, 16384, 1ULL << 30, 8);
-    options.max_concurrency       = 4;
+    options.max_concurrency              = static_cast<std::uint32_t>(questions.size());
     options.max_pending_requests  = 8;
     options.concurrent_prefill    = backend == ninfer::SpeculativeBackend::Mtp;
+    if (const char* eager = std::getenv("NINFER_HYBRID_SHARED_PREFILL_EAGER");
+        !widths.empty() && eager != nullptr && std::string_view(eager) == "1") {
+        options.cuda_graph_mode = ninfer::CudaGraphMode::Off;
+    }
+
+    // Measure the cache frontier from a different suffix. Appending raw tokens to the prepared
+    // read preserves the marker and avoids approximating the suffix width with character counts.
+    std::uint32_t boundary = 0;
+    if (!widths.empty()) {
+        ninfer::Engine calibration(options);
+        (void)calibration.generate(calibration.prepare(prompt("Warm up.")), read);
+        const auto result =
+            calibration.generate(calibration.prepare(prompt(questions.front())), read);
+        boundary = result.reused_prompt_tokens;
+        if (boundary == 0)
+            throw std::runtime_error("shared-prefill width fixture did not cache its prefix");
+    }
+    const auto prepare_read = [&](ninfer::Engine& engine, std::size_t index) {
+        auto prepared = engine.prepare(prompt(questions[index]));
+        if (widths.empty()) return prepared;
+        const std::size_t tokens = prepared.token_ids().size();
+        const std::size_t wanted = boundary + widths[index];
+        if (tokens > wanted)
+            throw std::runtime_error("shared-prefill base suffix exceeds requested width");
+        const auto suffix =
+            synthetic_tokens(wanted - tokens, static_cast<std::uint32_t>(index + 7));
+        return engine.append_read_tokens(std::move(prepared), suffix);
+    };
+    const auto warm = [&](ninfer::Engine& engine) {
+        (void)engine.generate(
+            engine.prepare(prompt(widths.empty() ? questions.front() : "Warm up.")), read);
+    };
 
     struct Read {
         ninfer::TokenLogprob logprob;
         std::uint32_t reused = 0;
+        std::uint32_t computed = 0;
     };
+
     const auto first_read = [&](const ninfer::GenerationResult& result) {
-        return Read{.logprob = result.content_logprobs.at(0),
-                    .reused  = result.reused_prompt_tokens};
+        return Read{.logprob  = result.content_logprobs.at(0),
+                    .reused   = result.reused_prompt_tokens,
+                    .computed = result.prompt.prompt_tokens - result.reused_prompt_tokens};
     };
     // Alone: the first read leaves the state boundary, then each read runs by itself.
     std::vector<Read> alone;
     {
         ninfer::Engine engine(options);
-        (void)engine.generate(engine.prepare(prompt(questions[0])), read);
-        for (const std::string& question : questions) {
-            alone.push_back(first_read(engine.generate(engine.prepare(prompt(question)), read)));
+        warm(engine);
+        for (std::size_t index = 0; index < questions.size(); ++index) {
+            alone.push_back(first_read(engine.generate(prepare_read(engine, index), read)));
         }
     }
     // Together: after the same first read, the reads are submitted as one group.
@@ -1020,11 +1067,11 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
     ninfer::RuntimeStats after;
     {
         ninfer::Engine engine(options);
-        (void)engine.generate(engine.prepare(prompt(questions[0])), read);
+        warm(engine);
         before = engine.runtime_stats();
         std::vector<ninfer::GenerationSubmission> group;
-        for (const std::string& question : questions) {
-            group.push_back(ninfer::GenerationSubmission{.prompt  = engine.prepare(prompt(question)),
+        for (std::size_t index = 0; index < questions.size(); ++index) {
+            group.push_back(ninfer::GenerationSubmission{.prompt  = prepare_read(engine, index),
                                                          .options = read});
         }
         for (ninfer::GenerationHandle& handle : engine.submit_group(std::move(group))) {
@@ -1055,7 +1102,14 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
             worst = std::max(worst, std::fabs(a.logprob.readout[k] - b.logprob.readout[k]));
         }
         std::cerr << name << ": read " << index << " token " << b.logprob.id << " reused "
-                  << b.reused << ", largest log probability change " << worst << '\n';
+                  << b.reused << ", computed " << b.computed << ", largest log probability change "
+                  << worst << '\n';
+        if (!widths.empty() && (a.reused != boundary || b.reused != boundary ||
+                                a.computed != widths[index] || b.computed != widths[index])) {
+            std::cerr << "shared-prefill did not run the requested suffix width " << widths[index]
+                      << " at boundary " << boundary << '\n';
+            ++failures;
+        }
         if (a.logprob.id != b.logprob.id || a.reused != b.reused || !shaped ||
             !(worst <= kTolerance)) {
             std::cerr << name << ": read " << index << " together gave token " << b.logprob.id
@@ -1065,6 +1119,30 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
             ++failures;
         }
     }
+    return failures;
+}
+
+int exercise_shared_prefill_widths(const char* artifact) {
+    const std::array cases{
+        std::array<std::size_t, 4>{9, 24, 25, 27},
+        std::array<std::size_t, 4>{24, 25, 27, 43},
+        std::array<std::size_t, 4>{64, 64, 64, 64},
+    };
+    const std::array pairs{
+        std::array<std::size_t, 2>{22, 42}, std::array<std::size_t, 2>{23, 42},
+        std::array<std::size_t, 2>{22, 43}, std::array<std::size_t, 2>{9, 64},
+        std::array<std::size_t, 2>{9, 65},
+    };
+    int failures   = 0;
+    const auto run = [&](std::span<const std::size_t> widths) {
+        std::cerr << "shared-prefill widths";
+        for (const auto width : widths) std::cerr << ' ' << width;
+        std::cerr << " sum " << std::accumulate(widths.begin(), widths.end(), std::size_t{0})
+                  << '\n';
+        failures += exercise_shared_prefill(artifact, ninfer::SpeculativeBackend::None, widths);
+    };
+    for (const auto& pair : pairs) run(pair);
+    for (const auto& group : cases) run(group);
     return failures;
 }
 
@@ -1206,7 +1284,7 @@ int main() {
     }
     const char* selected            = std::getenv("NINFER_HYBRID_REAL_SCENARIO");
     const std::string_view scenario = selected != nullptr && *selected != '\0' ? selected : "all";
-    constexpr std::array<std::string_view, 20> kScenarios{"all",
+    constexpr std::array<std::string_view, 21> kScenarios{"all",
                                                           "stop-string",
                                                           "stop-string-mtp",
                                                           "restore-exact",
@@ -1216,6 +1294,7 @@ int main() {
                                                           "drafting-off-dflash2",
                                                           "shared-prefill",
                                                           "shared-prefill-mtp",
+                                                          "shared-prefill-widths",
                                                           "turns",
                                                           "turns-device-only",
                                                           "vision",
@@ -1253,6 +1332,9 @@ int main() {
         }
         if (all || scenario == "shared-prefill-mtp") {
             failures += exercise_shared_prefill(artifact, ninfer::SpeculativeBackend::Mtp);
+        }
+        if (scenario == "shared-prefill-widths") {
+            failures += exercise_shared_prefill_widths(artifact);
         }
         if (all || scenario == "turns") { failures += exercise_turns(artifact, 1ULL << 30); }
         if (all || scenario == "turns-device-only") { failures += exercise_turns(artifact, 0); }

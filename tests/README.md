@@ -448,6 +448,12 @@ use behavior and state accounting rather than another numerical path's generated
 The hybrid test accepts `NINFER_HYBRID_KV_DTYPE=rk4v4` and `NINFER_HYBRID_GDN_FP16=1`.
 Select `NINFER_HYBRID_REAL_SCENARIO=restore-exact-dflash2`, `turns-protocol` or
 `persist-dflash2` to qualify the respective tier restore, conversation or persistence behavior.
+For the scoped Huihui experiment, select `shared-prefill-widths` explicitly and enable
+`NINFER_EXPERIMENTAL_SHARED_PREFILL_ARITHMETIC=1`. The real-artifact test checks the actual
+cached prefix boundary, two- and four-request grouping, exact suffix widths and logprob parity
+within the shared-prefill contract. Repeat with `NINFER_HYBRID_SHARED_PREFILL_EAGER=1` to exercise
+eager execution and use RK8V4 and RK4V4 separately. The case with a 65-token suffix probes the
+existing fallback beyond the experiment's supported width.
 The DFlash2 scenarios use five draft tokens. Flexible snapshot frontiers depend on the device's
 aligned prefill chunk; tier restores must agree and stay within the actual common prefix.
 `persist-dflash2` also checks incompatible identities, a smaller Host tier and abandoned saves.
