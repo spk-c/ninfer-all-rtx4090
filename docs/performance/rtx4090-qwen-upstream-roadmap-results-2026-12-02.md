@@ -1599,3 +1599,69 @@ Evidence build-attention-envelope.log and
 attention-envelope-screen/{config.json,results.json,*.csv,*.log}.
 No production install/merge/push. Native compile and screen
 pending; no performance claim yet.
+
+
+## Twenty-fourth handoff: GQA envelope decision and lazy live N-gram proposals
+
+The exact-vs-broad attention screen completed all 120 paired
+shape observations. Both codecs have median exact-envelope wall
+change 0.0%, also 0.0% restricted to matching hashes and route
+families. 112/120 observations have matching finite BF16 output
+fingerprints and public route family. All eight mismatches are
+W8 at context 4096 (both cache temperatures, both repetitions,
+both codecs). Exact vs broad workspace 6340608 vs 12681216 bytes,
+two graph nodes both. RK8V4 cold 35.840/37.888 us in both repeats,
+warm 32.768/36.864 us; RK4V4 cold 36.864/39.936 us, warm
+34.784/37.888 and 34.496/37.888 us. These are isolated public-Op
+measurements, not server improvements. No general envelope
+change justified; the faster corner has different output and
+needs an independent numerical oracle before any promotion.
+Evidence attention-envelope-screen/{summary.json,results.json,
+*.csv,*.command.json}. R07.1/R14 partial screen, not proof of
+production graph envelope selection or a new split kernel.
+
+R17 CPU follow-up: NgramProposer::propose previously built a
+temporary growing vector for every eligible match. Keep the
+best start, count and matched history length instead, scanning
+the continuation for a boundary. Skip candidates with an equal
+match length whose maximum possible continuation cannot beat
+the existing winner. Materialize just the winner with a single
+reserve, retaining the old preference for longer matches and
+then longer nonempty continuation, and first-entry tie behavior.
+No change to the hash, bucket order, ring lifetime, boundaries,
+archive, proposal cap, admission rule or target verification.
+This applies to the per-request live index only.
+
+Native MSVC x64 /O2 same-process paired CPU screen, 4096 queries
+per corpus, eight repetitions of each query set per timing
+sample, 21 alternate-order pairs, three process runs. Queries
+include zero budgets, misses, 4..64 history lengths, caps 26/63,
+match thresholds 4/12; use 196608-token repeated repository
+fixture, mixed fixture with control-token boundaries, random
+corpus and 128-token/8-bucket wrapped collision fixture.
+
+| Corpus | Old/new ns per query run 1 | Run 2 | Run 3 |
+| --- | ---: | ---: | ---: |
+| Repeated | 1895.975/221.976 | 1939.658/224.234 | 1805.698/227.609 |
+| Mixed | 1260.553/212.097 | 1266.901/210.202 | 1205.472/209.525 |
+| Random | 569.724/161.969 | 579.700/168.295 | 542.255/163.217 |
+| Wrapped collisions | 52.505/36.374 | 52.332/36.572 | 50.012/37.457 |
+
+Each run compares all match fields and exact tokens for both
+propose and propose_for_round before timing. Timed checksums
+match in every sample. Reconstructed old/candidate headers
+and live implementation compared on 99,937 additional
+mutating-ring queries (9,178 hits), with round admissions also
+compared; zero mismatches. Existing standalone native CPU
+test passed, including 62,370 round-boundary checks, pressure,
+bulk/append parity, threaded build, and 13,708 independent
+live-ring oracle proposals. Promote the lazy materialization
+change in this development branch. Retain the reproducible
+screen generator that reconstructs both variants from the
+old or new source. Evidence ngram-lazy/{build.log,run1.csv,
+run2.csv} and ngram-lazy-v2/{build.log,run.csv,test-build.log,
+test.log}. These timings include checksum work and allocation
+overhead, not GPU work; a multi-fold CPU microbenchmark gain
+does not imply a comparable agent throughput gain. Full
+engine build and real-model regression still required.
+No production installation, push or release.

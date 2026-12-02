@@ -129,6 +129,8 @@ public:
                                 std::uint32_t minimum_match = 12) const {
         Match best;
         if (maximum == 0) { return best; }
+        std::uint64_t best_start = 0;
+        std::size_t best_count = 0;
         for (const auto n : widths_) {
             if (history.size() < n) { continue; }
             const auto tail = history.last(n);
@@ -157,17 +159,22 @@ public:
                     ++matched;
                 }
                 if (matched < minimum_match || matched < best.matched) { continue; }
-                std::vector<Token> draft;
-                for (std::uint64_t p = entry.end; p < end_ && draft.size() < maximum; ++p) {
-                    const auto token = at(p);
-                    if (token < 0) { break; }
-                    draft.push_back(token);
+                const auto bound = std::min<std::uint64_t>(end_ - entry.end, maximum);
+                if (matched == best.matched && bound <= best_count) { continue; }
+                std::size_t count = 0;
+                for (; count < bound; ++count) {
+                    if (at(entry.end + count) < 0) { break; }
                 }
-                if (!draft.empty() &&
-                    (matched > best.matched || draft.size() > best.tokens.size())) {
-                    best = {std::move(draft), matched};
+                if (count != 0 && (matched > best.matched || count > best_count)) {
+                    best_start = entry.end;
+                    best_count = count;
+                    best.matched = matched;
                 }
             }
+        }
+        best.tokens.reserve(best_count);
+        for (std::size_t i = 0; i < best_count; ++i) {
+            best.tokens.push_back(at(best_start + i));
         }
         return best;
     }
