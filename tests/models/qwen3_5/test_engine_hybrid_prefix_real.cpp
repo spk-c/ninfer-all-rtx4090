@@ -1004,6 +1004,12 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
     read.execution.logprobs              = true;
     read.execution.speculative_drafting = false;
     read.execution.readout_tokens        = {9, 13, 220, 1000, 4000};
+    // Synthetic suffixes can elicit a special token. The width test compares raw
+    // first-token arithmetic, not chat presentation; keep the original chat fixture intact.
+    if (!widths.empty()) {
+        read.output.raw = true;
+        read.stop.include_model_defaults = false;
+    }
     ninfer::EngineOptions options = hybrid_options(artifact, backend, 16384, 1ULL << 30, 8);
     options.max_concurrency              = static_cast<std::uint32_t>(questions.size());
     options.max_pending_requests  = 8;
@@ -1048,6 +1054,10 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
     };
 
     const auto first_read = [&](const ninfer::GenerationResult& result) {
+        if (result.generated_token_ids.size() != 1 || result.content_logprobs.size() != 1 ||
+            result.generated_token_ids.front() != result.content_logprobs.front().id) {
+            throw std::runtime_error("shared-prefill expected one aligned generated token/logprob");
+        }
         return Read{.logprob  = result.content_logprobs.at(0),
                     .reused   = result.reused_prompt_tokens,
                     .computed = result.prompt.prompt_tokens - result.reused_prompt_tokens};

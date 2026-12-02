@@ -70,6 +70,9 @@ int main(int argc, char** argv) {
         r.execution.sampling.seed           = 42;
         r.execution.allow_prefix_reuse      = false;
         r.stop.include_model_defaults       = false;
+        // This is a token-level arithmetic diagnostic, not rendered chat content.
+        // Keep special tokens in the output channel so their logprobs remain aligned.
+        r.output.raw = true;
         for (bool logprobs : {false, true}) {
             r.execution.logprobs = logprobs;
             auto g               = engine.generate(engine.prepare_tokens(ids), r);

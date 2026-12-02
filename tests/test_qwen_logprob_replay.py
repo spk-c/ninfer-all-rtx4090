@@ -30,3 +30,29 @@ def test_logprob_replay_rejects_changed_generation(tmp_path):
     write_trace(trace, [1] * 256, [2] * 256)
     with pytest.raises(ValueError, match="generation changed"):
         read_trace(trace, 12)
+
+
+def test_raw_special_tokens_are_not_removed_from_logprob_trace(tmp_path):
+    trace = tmp_path / "trace.txt"
+    tokens = [1] * 100 + [248046, 198, 248045, 846] + [1] * 152
+    write_trace(trace, tokens)
+    generated, rows = read_trace(trace, 12)
+    assert generated == tokens
+    assert [row["id"] for row in rows] == tokens
+
+    lines = trace.read_text(encoding="utf-8").splitlines()
+    lines[3] = "run 1 255"
+    del lines[105]
+    trace.write_text("\n".join(lines), encoding="utf-8")
+    with pytest.raises(ValueError, match="logprob rows are incomplete"):
+        read_trace(trace, 12)
+
+
+def test_logprob_replay_rejects_misaligned_rows(tmp_path):
+    trace = tmp_path / "trace.txt"
+    write_trace(trace, [1] * 256)
+    lines = trace.read_text(encoding="utf-8").splitlines()
+    lines[5] = "lp 2 -0.5 2:-0.5"
+    trace.write_text("\n".join(lines), encoding="utf-8")
+    with pytest.raises(ValueError, match="not aligned"):
+        read_trace(trace, 12)
