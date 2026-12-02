@@ -1721,3 +1721,44 @@ Evidence nfc-ascii-screen/{build.log,run1.csv,run2.csv,test-build.log,
 test.log}. Full bundle rebuild and frontend regression pending.
 N-gram real suite and NFC timings were not run concurrently.
 No production installation, push, merge or release.
+
+
+## Twenty-sixth handoff: frontend qualification and combined build replay
+
+NFC development build completed 9/9 native steps, source
+ccbad68f8. Targeted CTest: 6 passed, 1 skipped, 0 failed.
+Passed NFC (including extended independent utf8proc oracle),
+live ngram proposer, Qwen3.5, Flint, DeepSeek and Inkling
+frontends. Real-vocabulary bad-words tokenizer fixture skipped
+because NINFER_BAD_WORDS_TOKENIZER was not configured; do not
+count this as a pass. Evidence build-nfc-ascii-native.log and
+nfc-ascii-native-regression.log.
+
+Begin combined R22 screening against the frozen installed RC2
+executable, without changing its installation. Rebuild the isolated
+portable ninfer-serve target and runtime DLL from current source;
+the prior test-bundle rebuild alone did not refresh the serving
+DLL. New roadmap_build_replay.py uses the same fixed DFlash2 K7,
+N24/min12, RK8V4, FP16 GDN, P4096, C1, explicit physical/logical
+196608, fixed 8192 MiB host profile. No experimental KV copy or
+shared-prefill arithmetic; preserve the original launcher JSON.
+Three counterordered pairs, same seed within each pair, scored
+read/mixed/long tasks and native request-journal joins. Record
+exe/runtime/kernel SHA256 before execution and recheck each arm.
+Validate effective engine settings, cache policy and sampling
+defaults, all task scores, request completion, aggregate token/
+prefill/speculation counters, no fatal diagnostics, startup and
+sampled board-free >=768 MiB. Pre-arm host guard cache+4 GiB;
+not a continuous RAM safety guarantee. Report functional pairs,
+matched safe pairs and <=2% wall regression screen separately.
+Matching aggregate counters is not proof of token-by-token
+identity; differing workload is not an isolated throughput
+comparison. This is a combined build comparison, not attribution
+of effects to either new CPU optimization and not the full
+live Qwen CLI or 15-minute release replay.
+Ten additional Python tests; selected suite 101/101 passed.
+Native serving build and 3-pair replay launched as one bounded
+job. Pending evidence build-roadmap-combined-serve.log and
+combined-rc2-vs-roadmap/{config.json,pairs.json,summary.json,
+per-arm logs}. No merge/push, installed profile changes, or
+release. Broader release qualifications still open.
