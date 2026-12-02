@@ -796,27 +796,19 @@ def run_seed(seed, plan, run_dir, arms, model, flags, control_host, config, ctx)
     with open(os.path.join(run_dir, "plan.json"), "w", encoding="utf-8") as f:
         json.dump(plan, f)
     log("=== seed %d: %s" % (seed, workload.summarize(plan).splitlines()[-1]))
-    config = dict(config, seed=seed, corpus_commit=plan["corpus_commit"], max_context=ctx)
+    config = dict(config, seed=seed, corpus_commit=plan["corpus_commit"], max_context=ctx,
+                  arm_order=arms)
     t0 = time.time()
     failures = []
-    starts = {}
-    if "treatment" in arms:
-        config["treatment_flags"] = set_flag(flags["treatment"], "--max-context", str(ctx))
-        starts["treatment"], f = run_arm("treatment", TREATMENT_EXE, model,
-                                         config["treatment_flags"], plan, run_dir, ctx)
-        failures += f
-    if "alt" in arms:
-        config["alt_flags"] = set_flag(flags["alt"], "--max-context", str(ctx))
-        starts["alt"], f = run_arm("alt", TREATMENT_EXE, model, config["alt_flags"], plan,
-                                   run_dir, ctx)
-        failures += f
-    if "control" in arms:
-        ctrl = set_flag(flags["control"], "--max-context", str(ctx))
-        for n, v in control_host:
-            ctrl = set_flag(ctrl, n, v)
-        config["control_flags"] = ctrl
-        starts["control"], f = run_arm("control", CONTROL_EXE, model, ctrl, plan, run_dir, ctx)
-        failures += f
+    for arm in arms:
+        arm_flags = set_flag(flags[arm], "--max-context", str(ctx))
+        if arm == "control":
+            for name, value in control_host:
+                arm_flags = set_flag(arm_flags, name, value)
+        config[f"{arm}_flags"] = arm_flags
+        exe = CONTROL_EXE if arm == "control" else TREATMENT_EXE
+        _, arm_failures = run_arm(arm, exe, model, arm_flags, plan, run_dir, ctx)
+        failures += arm_failures
     config["total_seconds"] = time.time() - t0
     with open(os.path.join(run_dir, "config.json"), "w", encoding="utf-8") as f:
         json.dump(config, f, indent=1)
@@ -835,7 +827,9 @@ def main():
     global _log_path
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--arms", default="treatment,control",
-                    help="any of treatment, alt, control; they run in that order")
+                    help="any of treatment, alt, control, in that order by default")
+    ap.add_argument("--alternate-order", action="store_true",
+                    help="reverse arm order in every second seed")
     ap.add_argument("--ctx", type=int, help="skip calibration and run every arm at this context")
     ap.add_argument("--scale", type=float, default=1.0, help="stretch the session loop lengths")
     ap.add_argument("--use-launch-cache", action="store_true",
@@ -846,10 +840,13 @@ def main():
     ap.add_argument("--out", help="run directory (default: AB_OUT/<timestamp>)")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and flags only")
     args = ap.parse_args()
-    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
-    unknown = set(arms) - {"treatment", "alt", "control"}
+    requested_arms = {a.strip() for a in args.arms.split(",") if a.strip()}
+    arms = [arm for arm in ("treatment", "alt", "control") if arm in requested_arms]
+    unknown = requested_arms - set(arms)
     if unknown:
         raise SystemExit("unknown arm(s): %s" % ", ".join(sorted(unknown)))
+    if not arms:
+        ap.error("--arms needs at least one arm")
     if args.use_launch_cache and "alt" in arms:
         ap.error("--use-launch-cache cannot be combined with the alternate hybrid arm")
     force_catalog = not args.use_launch_cache
@@ -922,10 +919,11 @@ def main():
     flags = {"treatment": treat_flags, "alt": alt_flags, "control": ctrl_flags}
     failures = []
     run_dirs = []
-    for seed in seeds:
+    for index, seed in enumerate(seeds):
         run_dir = out_dir if len(seeds) == 1 else os.path.join(out_dir, "seed-%d" % seed)
         os.makedirs(run_dir, exist_ok=True)
-        failures += run_seed(seed, plans[seed], run_dir, arms, model, flags, control_host,
+        arm_order = list(reversed(arms)) if args.alternate_order and index % 2 else arms
+        failures += run_seed(seed, plans[seed], run_dir, arm_order, model, flags, control_host,
                              config, ctx)
         run_dirs.append(run_dir)
     log("all seeds finished in %.1f min" % ((time.time() - t0) / 60))

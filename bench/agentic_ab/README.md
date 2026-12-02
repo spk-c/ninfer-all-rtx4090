@@ -119,7 +119,8 @@ Several workload seeds (`--seeds`) show how much a result depends on the particu
    ```
 
    `--arms treatment,alt,control` adds the hybrid-prefix-cache arm (the arms always run in that
-   order). `--seeds 42,43,44` runs every arm once per workload seed, seed by seed, into
+   order by default). `--alternate-order` reverses the order on every second seed and records
+   the order in each seed's configuration. `--seeds 42,43,44` runs every arm once per seed, into
    `<out>/seed-<n>`, and writes a combined report to `<out>/report.md`; each seed replays
    different observations. `--ctx N` skips calibration, `--scale F` stretches or shrinks the
    session loops (0.3 is a quick smoke run and retains the scheduled cancellation/retry), `--dry-run` prints the plans and flags.

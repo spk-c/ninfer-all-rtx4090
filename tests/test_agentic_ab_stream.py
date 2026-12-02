@@ -233,3 +233,37 @@ def test_replay_can_preserve_separate_family_cache_policy(monkeypatch, tmp_path,
     runner.main()
     printed = capsys.readouterr().out
     assert ("--use-original-prefix-caching" in printed) == (not use_launch_cache)
+
+
+def test_replay_alternates_and_records_matched_arm_order(monkeypatch, tmp_path):
+    launch = tmp_path / "launch.bat"
+    launch.write_text("ninfer-serve.exe model.ninfer --max-context 128000\n")
+    exe = tmp_path / "ninfer-serve.exe"
+    exe.touch()
+    monkeypatch.setattr(runner, "LAUNCH_BAT", str(launch))
+    monkeypatch.setattr(runner, "TREATMENT_EXE", str(exe))
+    monkeypatch.setattr(runner, "CONTROL_EXE", str(exe))
+    monkeypatch.setattr(runner, "help_flags", lambda _exe: {
+        "--max-context", "--host", "--port", "--use-original-prefix-caching",
+    })
+    monkeypatch.setattr(runner.workload, "build_plan",
+                        lambda seed, scale: {"seed": seed, "corpus_commit": "pinned"})
+    monkeypatch.setattr(runner.workload, "summarize", lambda _plan: "Pinned plan")
+    monkeypatch.setattr(analyze, "main", lambda _args: None)
+    monkeypatch.setattr(analyze, "aggregate", lambda *_args: None)
+    calls = []
+
+    def run_arm(arm, _exe, _model, flags, plan, _out, ctx):
+        assert dict(flags)["--max-context"] == str(ctx)
+        calls.append((plan["seed"], arm))
+        return None, []
+
+    monkeypatch.setattr(runner, "run_arm", run_arm)
+    out = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["runner.py", "--out", str(out), "--ctx", "196608",
+                                    "--seeds", "12,13,14", "--alternate-order"])
+    runner.main()
+    assert calls == [(12, "treatment"), (12, "control"), (13, "control"),
+                     (13, "treatment"), (14, "treatment"), (14, "control")]
+    middle = json.loads((out / "seed-13" / "config.json").read_text())
+    assert middle["arm_order"] == ["control", "treatment"]

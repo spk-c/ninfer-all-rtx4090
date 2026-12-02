@@ -13,7 +13,7 @@ Qualification is in progress on `perf/rtx4090-qwen-roadmap` from fork master `00
 | R02.1 | PASS | Six existing PR #73 patches apply without conflict, local commit `a4c4913ea`. Original PR suite 15/15 passed. |
 | R02.2, R02.4 | RUNNING | Native journal join passed on all 16 requests in the first scored replay. The SSE gap field was added afterward and needs a fresh live run. GPU power and VRAM over the full replay and matched multi-arm evidence remain open. |
 | R02.3 | RUNNING | Read, review/edit/test and long-context edit/compact/edit fixtures implemented in `fea81be9e`, all three passed on the first diagnostic run at 8 GiB. Live Qwen Code coverage still uses the separate short workload. |
-| R02.5 | TODO | Paired production baseline and the 15-minute replay gate remain open. |
+| R02.5 | RUNNING | The existing replay runner can alternate AB/BA per seed, records the actual arm order, and passed the matched-order test. Paired production baseline and the 15-minute replay gate remain open. |
 | R03.1 | RUNNING | CMake target and K0/K5/K7 fixture driver in `3d6aec429`. The driver generated a byte-identical historical scheduler prompt and reproduced position 37 by re-reading the historical traces. The fresh native comparison is pending. |
 | R03.4 | RUNNING | The first target compiled the corrected loading test object. A follow-up build targets the executable bundle, its staged dependencies and the native logprob probe. The GPU loading test is still pending. |
 | R04.1 | RUNNING | Measured-range Nsight Systems traces at 8192+512 and 32768+512. Serving cache-hit, long-context and separate phase analysis remain open. |
@@ -74,7 +74,7 @@ The new bounded Python fixture drives the Chat Completions stream directly. It s
 
 This was one RC2 run with 8 GiB hybrid cache, port 18189 and the production compute options. All 16 client requests had matching native journal completions. Maximum prompt was 86,655 tokens. The run produced 3,237 output tokens, including 2,205 model-thinking tokens. It computed 173,540 prefill tokens, reused 269,119, restored 240,799,744 host bytes and accepted 2,553 of 4,975 draft tokens. Across the 16 requests client TTFT was 0.101 s P50 and 27.546 s P95. The P95 is the slowest sample at this count. The first long tool-result prefill and subsequent compaction each took around 30 s. These are diagnostic samples without a matched comparison.
 
-Raw logs and the pinned input digest are in `scored-rc2-8g/`. The revised telemetry join used the recorded monotonic request timestamps and server instance ID to reproduce these results. The first run predates SSE-gap logging. Python 3.11 syntax checks and the stream, scoring, telemetry, logprob reducer and serving tests passed 47/47.
+Raw logs and the pinned input digest are in `scored-rc2-8g/`. The revised telemetry join used the recorded monotonic request timestamps and server instance ID to reproduce these results. The first run predates SSE-gap logging. Python 3.11 syntax checks and the stream, scoring, telemetry, logprob reducer and serving tests passed 48/48, including the alternating run-order test.
 
 ## Measured-range traces
 
