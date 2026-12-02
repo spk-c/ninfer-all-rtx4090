@@ -710,3 +710,63 @@ Evidence: `graph-budget-startup-v2/results.json`.
 Selected Python regression suite 51/51. Native store/bridge tests
 2/2. Full DS bridge qualification blocked by writable-file sharing.
 Keep installed runtime and all production defaults unchanged.
+
+
+## Seventh handoff: near-limit graph budget replay
+
+Two counterbalanced pairs, installed RC2, same 196608 logical context,
+RK8V4, FP16 GDN, fixed K7/N24, C1, P4096, 8 GiB host budget, automatic
+physical KV capacity and 1024 MiB configured headroom. The real HTTP
+completion endpoint consumes 195584 token IDs and emits 1024 tokens.
+Branches A and B share 65536 tokens, then diverge; return to A after
+B. Each fresh server subsequently runs three scored coding tasks.
+The long prompt is a repeated fixed corpus, not independent code
+repositories or a multi-hour soak.
+
+All four arms completed: 12/12 near-limit requests, 12/12 coding
+tasks, 72/72 joined coding API requests, no matching fatal diagnostics.
+All six paired near-limit output token hashes agree. Physical KV
+capacity 227008 vs 255296 in both pairs, +28288 tokens (+12.46%).
+Coding trajectory and request counts match across the four arms:
+4321 completion, 3077 thinking, 259504 computed prefill, 531558
+cache-hit tokens, 6865 drafted / 3410 accepted, 910 decode rounds.
+
+| Pair | Allowance MiB | A wall s | B wall s | A-return wall s | Coding wall s | Startup free MiB | Peak board used MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 960 | 78.078 | 59.672 | 2.344 | 102.932 | 1639.44 | 22874 |
+| 0 | 256 | 78.906 | 59.781 | 2.328 | 102.955 | 841.09 | 23579 |
+| 1 | 256 | 79.047 | 59.828 | 2.313 | 103.038 | 925.19 | 23578 |
+| 1 | 960 | 79.000 | 59.859 | 2.359 | 103.021 | 1564.25 | 22876 |
+
+Paired median coding duration +0.01949%, negligible. No long-request
+duration regression exceeds 2%. A-return reuses 195583 tokens and
+computes only one prefill token in all arms. Host restoration decreases
+from 2725750784 to 1987094528 bytes, exactly 738656256 bytes (~704.44
+MiB, -27.10%) in both pairs. This is a material transfer saving, not
+a material end-to-end speed improvement. Candidate graph observation
+128 MiB both arms; default 128 / 203.195 MiB. Maximum board temperature
+82.18 C in control, 81.09 C candidate.
+
+Original logger did not sample memory.free directly. On this host
+used + free was observed around 24139 MiB (reported total 24564 MiB,
+driver-reserved difference). Approximate free capacity at candidate
+peak is therefore only ~560 MiB; this is an estimate, not a directly
+sampled minimum. Do not select 256 MiB as production default from
+these two text-only pairs: other WDDM clients, vision and long
+sessions may require additional margin.
+
+New driver `bench/agentic_ab/graph_budget_replay.py` now supports
+256/384/512 MiB candidates, records actual board memory.free, and
+separates functional qualification from release screen. Release
+screen requires each pair to have matching three branch identities
+and token hashes, both startup graph observations within allowances,
+no >2% wall regression on any long request or aggregate coding tasks,
+and at least 768 MiB directly sampled minimum board free (chosen
+screening margin, not a universal safety guarantee). Two focused
+tests added, selected suite 53/53. The 512 MiB candidate is next,
+as a compromise between physical KV capacity and WDDM headroom.
+No production launcher change.
+Evidence: `graph-budget-long-replay/pairs.json`, per-arm journals,
+scores, GPU samples and server logs. Original run used the earlier
+driver with functional gates only; it is not retroactively called a
+release-screen pass.
