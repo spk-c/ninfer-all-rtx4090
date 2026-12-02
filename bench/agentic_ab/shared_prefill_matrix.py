@@ -31,7 +31,7 @@ READ = re.compile(r"shared-prefill-widths: read (\d+) token (\d+) reused (\d+), 
                   r"computed (\d+), largest log probability change (\S+)")
 
 
-def analyze(log, status):
+def analyze(log, status, expected_widths=WIDTHS):
     cases = []
     for line in log.splitlines():
         m = HEADER.fullmatch(line)
@@ -51,7 +51,7 @@ def analyze(log, status):
                 raise ValueError("nonfinite or negative logprob delta")
             cases[-1]["lanes"].append({"lane": idx, "token": token, "reused": reused,
                 "computed": computed, "delta": delta})
-    if tuple(c["widths"] for c in cases) != WIDTHS:
+    if tuple(c["widths"] for c in cases) != tuple(expected_widths):
         raise ValueError("missing, duplicate or reordered width case")
     for case in cases:
         widths, lanes = case["widths"], case["lanes"]
@@ -81,6 +81,8 @@ def main():
     p.add_argument("--artifact", type=Path, required=True)
     p.add_argument("--build", type=Path, required=True)
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--width65-reference", action="store_true",
+                   help="test only the diagnostic 9+65 boundary reference")
     args = p.parse_args()
     if sys.platform != "win32":
         p.error("native Windows required")
@@ -100,16 +102,22 @@ def main():
                 "NINFER_HYBRID_GDN_FP16": "1", "NINFER_KV_COPY_TRACE": "0"})
     env["PATH"] = os.pathsep.join(map(str, (build / "tests",
         build / "portable/backends/cuda13"))) + os.pathsep + env["PATH"]
+    arms = [arm for arm in matrix() if not args.width65_reference or arm[2]]
+    widths = ((9, 65),) if args.width65_reference else WIDTHS
+    if args.width65_reference:
+        env.update({"NINFER_HYBRID_SHARED_PREFILL_CASE": "9,65",
+                    "NINFER_SHARED_PREFILL_DIAGNOSTIC_WIDTH65": "1"})
     with test.open("rb") as f:
         exe_sha = hashlib.file_digest(f, "sha256").hexdigest()
     (out / "config.json").write_text(json.dumps({
         "source": sp.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
         "test_sha256": exe_sha, "artifact": str(artifact),
         "artifact_size": artifact.stat().st_size, "artifact_mtime_ns": artifact.stat().st_mtime_ns,
-        "widths": WIDTHS, "matrix": list(matrix()), "tolerance": TOLERANCE,
+        "widths": widths, "matrix": arms, "tolerance": TOLERANCE,
+        "width65_reference": args.width65_reference,
     }, indent=2))
     results = []
-    for kv, eager, split in matrix():
+    for kv, eager, split in arms:
         label = f"{kv}-eager{eager}-split{split}"
         row = {"label": label, "kv": kv, "eager": bool(eager), "split": bool(split)}
         results.append(row)
@@ -129,8 +137,8 @@ def main():
                                 timeout=360).returncode
             row["wall_s"] = time.monotonic() - started
             row["host_after_mib"] = available_host_mib()
-            row.update(analyze(log.read_text(encoding="utf-8", errors="replace"), status))
-            print(label, row["native_status"], row["readout_pass_cases"], "/8", flush=True)
+            row.update(analyze(log.read_text(encoding="utf-8", errors="replace"), status, widths))
+            print(label, row["native_status"], row["readout_pass_cases"], "/", len(widths), flush=True)
         except (RuntimeError, ValueError, OSError, sp.TimeoutExpired) as exc:
             row["error"] = str(exc)
             print(label, row["error"], flush=True)
@@ -138,15 +146,16 @@ def main():
                 break
         finally:
             (out / "results.json").write_text(json.dumps(results, indent=2))
-    summary = {"completed_arms": sum("cases" in r for r in results), "expected_arms": 8,
+    summary = {"completed_arms": sum("cases" in r for r in results), "expected_arms": len(arms),
                "native_pass_arms": sum(bool(r.get("native_pass")) for r in results),
                "readout_pass_cases": sum(r.get("readout_pass_cases", 0) for r in results),
-               "expected_cases": 64,
+               "expected_cases": len(arms) * len(widths),
+               "width65_reference": args.width65_reference,
                "split_eligible_zero_cases": sum(c["eligible_shape"] and c["max_delta"] == 0
                    for r in results if r["split"] for c in r.get("cases", []))}
     (out / "summary.json").write_text(json.dumps(summary, indent=2))
     print(summary, flush=True)
-    return 0 if summary["native_pass_arms"] == 8 else 1
+    return 0 if summary["native_pass_arms"] == len(arms) else 1
 
 
 if __name__ == "__main__":

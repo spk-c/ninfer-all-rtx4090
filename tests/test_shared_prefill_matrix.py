@@ -47,3 +47,16 @@ def test_bad_trace_rejected(old, new):
 def test_missing_case_rejected():
     with pytest.raises(ValueError):
         analyze(fixture().split("shared-prefill widths 64 64 64 64")[0], 1)
+
+
+def test_targeted_width65_boundary_reference():
+    log = ("shared-prefill widths 9 65 sum 74\n"
+           "shared-prefill-widths: read 0 token 248046 reused 384, computed 9, largest log probability change 0\n"
+           "shared-prefill-widths: read 1 token 248046 reused 384, computed 65, largest log probability change 0\n"
+           "hybrid prefix real tests passed")
+    result = analyze(log, 0, ((9, 65),))
+    assert result["native_pass"]
+    assert result["readout_pass_cases"] == 1
+    assert not result["cases"][0]["eligible_shape"]
+    with pytest.raises(ValueError):
+        analyze(log, 0)

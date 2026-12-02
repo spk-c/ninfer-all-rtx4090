@@ -1493,3 +1493,52 @@ log. Native binary corresponds to the preceding implementation
 build (dirty build identifier before its source was committed);
 this handoff adds only test tooling and documentation. No
 throughput claims, no release, no push, no VM termination.
+
+
+## Twenty-second handoff: complete width matrix and isolated 65-column boundary
+
+The 64-case native matrix completed all eight arms. Default
+arithmetic readout passes: RK8V4 2/8 for each eager/graph-auto
+arm; RK4V4 5/8 for each. Full split diagnostic passes 7/8 in
+all four combinations. Aggregate readout passes 42/64
+(14/32 control, 28/32 diagnostic). All eight native arms
+returned 1 because the 9/65 case exceeds the unchanged 0.26
+tolerance in both codecs. Graph-auto and eager gave identical
+reported readouts; this does not prove a graph captured the
+prefill body. Full split results by width:
+| Widths | RK8V4 max delta | RK4V4 max delta |
+| --- | ---: | ---: |
+| 22/42 | 0.246109 | 0.145475 |
+| 23/42 | 0 | 0 |
+| 22/43 | 0 | 0 |
+| 9/64 | 0 | 0 |
+| 9/65 | 0.284739 | 0.266666 |
+| 9/24/25/27 | 0 | 0 |
+| 24/25/27/43 | 0 | 0 |
+| 64/64/64/64 | 0 | 0 |
+
+All 24 eligible diagnostic cases have zero readout delta.
+The two excluded shapes preserve their established arithmetic:
+22/42 (total 64) and 9/65 (one lane >64). The latter is a
+pre-existing out-of-domain numerical failure, not a proven
+regression from split diagnostics. Do not equate 42 readout
+passes with 42 independently passed native executables.
+Evidence: shared-prefill-matrix-v1/{results.json,summary.json,
+*.log}.
+
+Add separate NINFER_SHARED_PREFILL_DIAGNOSTIC_WIDTH65 flag
+requiring exactly 9+65 (either order), all five split flags,
+and the existing dense-model / state / sample / geometry
+guard. No widening of the original experimental domain
+without this explicit diagnostic reference. Use standalone
+arithmetic scopes in already-separated GDN controls, input
+and output projections so width 65 cannot accidentally
+inherit the packed IQ1_M override. This is a localization
+reference, not a new production policy. Add targeted
+--width65-reference mode to shared_prefill_matrix.py and
+a parser test. Selected Python tests 83/83 passed. Rebuild
+and four targeted native cases pending, with prior matrix
+unchanged as historical evidence. Need rerun the six
+previously eligible cases on the new binary before claiming
+parity after the scope changes. All flags remain off by
+default. No production profile edits or push.

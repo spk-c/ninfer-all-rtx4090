@@ -2122,6 +2122,7 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
                 Tensor hp = h.slice(1, segment.column, segment.columns);
                 Tensor gp = g.slice(1, segment.column, segment.columns);
                 Tensor bp = beta.slice(1, segment.column, segment.columns);
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
                 projection_basis = gdn_norm_control(part, w.input_norm, config.rms_norm_eps, p,
                     hp, gp, bp, work_, ctx_.execution_view(), nullptr, false);
             }
@@ -2252,6 +2253,7 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
                 const Tensor part = h.slice(1, segment.column, segment.columns);
                 Tensor qp = qkv.slice(1, segment.column, segment.columns);
                 Tensor zp = z_flat.slice(1, segment.column, segment.columns);
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
                 gdn_projection(part, p, qp, zp, work_, s, projection_basis, nullptr, nullptr);
             }
         } else {
@@ -2447,6 +2449,7 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
                 auto scope = work_.scope();
                 const Tensor part = normalized.slice(1, segment.column, segment.columns);
                 Tensor residual = x.slice(1, segment.column, segment.columns);
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
                 project_residual(part, p.output, residual, basis, false);
             }
         } else {
@@ -4222,6 +4225,23 @@ PrefillChunkResult TextContext::prefill_final_batch(std::span<const PrefillSegme
         // text-only lanes and small suffixes. Long or mixed-width requests, branches, adapters
         // and loop variants retain the established dispatch. Default off.
         const char* experimental = std::getenv("NINFER_EXPERIMENTAL_SHARED_PREFILL_ARITHMETIC");
+        const auto enabled = [](const char* name) {
+            const char* value = std::getenv(name);
+            return value != nullptr && std::string_view(value) == "1";
+        };
+        // Isolate only the 9+65 boundary fixture. The 65-column standalone route
+        // must not inherit the packed IQ1_M override. Never widen the ordinary
+        // experiment merely because its arithmetic flag is set.
+        const bool boundary_reference =
+            segments.size() == 2 && columns == 74 &&
+            ((segments[0].ids.size() == 9 && segments[1].ids.size() == 65) ||
+             (segments[0].ids.size() == 65 && segments[1].ids.size() == 9)) &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_WIDTH65") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_PROJECTION") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_OUTPUT") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_FFN") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_PROJECTION") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_OUTPUT");
         const bool compatible = experimental != nullptr && std::string_view(experimental) == "1" &&
             config_.hidden_size == 5120 && config_.gdn &&
             config_.gdn->linear_num_value_heads == 48 &&
@@ -4231,10 +4251,11 @@ PrefillChunkResult TextContext::prefill_final_batch(std::span<const PrefillSegme
                             return std::holds_alternative<DenseParameters>(block.ffn);
                         }) &&
             segments.size() >= 2 && segments.size() <= 4 && columns > 64 && columns <= 256 &&
-            std::all_of(segments.begin(), segments.end(), [](const PrefillSegment& segment) {
+            std::all_of(segments.begin(), segments.end(), [boundary_reference](const PrefillSegment& segment) {
                 return segment.output == SegmentOutput::Sample &&
                        segment.state_destination_slot >= 0 &&
-                       segment.ids.size() >= 9 && segment.ids.size() <= 64;
+                       segment.ids.size() >= 9 &&
+                       segment.ids.size() <= (boundary_reference ? 65U : 64U);
             });
         ops::detail::ScopedSharedPrefillVectorArithmetic arithmetic(compatible);
         embed_input(ids_device, x, s);
