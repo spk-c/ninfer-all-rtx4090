@@ -490,3 +490,102 @@ The 24 GiB pinned allocation cannot fit in that window. No VM or
 unrelated process was stopped, no 24 GiB sweep was started, and no
 host-cache recommendation is inferred from this unexecuted test.
 Production launcher and installed runtime unchanged.
+
+
+## Fifth handoff: matched host cache and closed-form SM89 fold candidate
+
+### R11.5 completed bounded replay
+
+The VM was gracefully shut down at the operator's request; the
+physical RAM availability increased to about 35.7 GiB. Three rotated
+rounds of 8/12/24 GiB host budget, at identical physical 196608 KV
+capacity, fixed K7, RK8V4, FP16 state, C1, P4096 and the pinned RC2
+launcher, all qualified: 27/27 scored tasks and 144/144 native joins.
+
+| Budget | Per-round wall seconds | Median seconds | Median paired duration change vs 24 GiB |
+| --- | --- | ---: | ---: |
+| 8 GiB | 68.859 / 69.430 / 69.436 | 69.430 | -0.08595% |
+| 12 GiB | 69.285 / 69.389 / 69.460 | 69.389 | -0.07538% |
+| 24 GiB | 69.352 / 69.441 / 69.495 | 69.441 | reference |
+
+All nine runs have identical 173540 computed prefill, 269119 cache-hit
+tokens, 3237 completion tokens, 4975 drafted / 2553 accepted tokens,
+683 decode rounds and 240799744 restored host bytes. Startup journals
+confirm budget values; host KV capacity and host state slots at startup
+are zero in each arm. These are budget comparisons for the existing
+hybrid cache, not a fully occupied pinned cache or a capacity pressure
+test. No additional hit benefit was observed and the timing differences
+are negligible. Retain the launcher as-is pending a long-context
+eviction/edit/branch workload. Evidence: `host-cache-matched/`.
+
+### R10.2: recurrence-only closed-form ReplaySSM SM89 prototype
+
+Source: Neroued/ninfer commit 65148de2a033b510028717fb944f5ec2172b2736
+(2026-11-25), specifically the pre-solved delta, decay and closed-form
+linear fold idea. The upstream implementation targets a different
+record ABI and RTX5090/DGX Spark; a direct cherry-pick is inappropriate.
+The local `tools/bench/gdn_linear_fold_sm89.cu` is a standalone native
+CUDA prototype, with independent storage, using the existing FP16
+load/store, BF16 raw key normalization and FP32 transition primitives.
+No public ABI, model dispatch, convolution history or graph state is
+modified. The raw reference uses the same per-warp 4-row recurrence
+as the existing SM89 raw-record fold. It excludes convolution work
+on both sides.
+
+The record kernel emits FP32 delta and alpha for each valid position,
+without updating persistent state. The candidate uses a shared suffix
+decay product and scaled normalized key, then streams FP16 state
+through FP32 outer-product accumulation and rounds only at writeback.
+Positive decay products that underflow the normal FP32 range trigger
+sequential application; represented zero resets the state. Full
+integration would emit delta/alpha during verification, rather than
+run the standalone record kernel separately. The candidate does not
+test the incremental overhead of recording while computing logits.
+
+Geometry 48 layers, 48 value heads, 16 key heads, 128x128 state,
+physical verification width 8. Four input modes: ordinary random
+finite data, -50 log-decays causing suffix underflow, -120 log-decay
+representing zero, mixed valid lengths including zero. All prefix
+commits 0..8, nonzero deterministic starting states, BF16 input and
+FP16 final state. Four candidate geometries (4/8 warps per full head,
+4 warps per 32 rows, 8 per 64 rows) and in-place writeback with the
+8-warp full-head geometry are compared to raw reference.
+
+Native build 2 passed. All 36 input/commit cases, 180 full-state
+comparisons (37,748,736 elements each), zero tolerance violations.
+Independent double-precision sequential oracle covers five selected
+heads per case including zero-commit preservation; 152 nonzero
+comparisons and 28 zero-commit checks. Maximum sampled absolute
+error to the FP16-rounded oracle is 1.52587891e-5 for both reference
+and candidate; maximum sampled candidate/reference difference is
+7.62939453e-6. Fixed absolute threshold 0.000125; this is mathematical
+consistency, not bit-exact equality or a long-session model quality
+claim. Underflow mode uses sequential fallback for all 2304 heads
+at commits 4..8; normal mode never falls back. No compiler spills.
+
+Run 2 median CUDA-event time, microseconds, 5 warmups and 25 samples:
+
+| Commit | Raw | 4 warp | 8 warp | 32-row tile | 64-row tile |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 160.768 | 166.816 | 161.792 | 161.792 | 161.792 |
+| 4 | 163.840 | 168.832 | 164.864 | 164.832 | 162.464 |
+| 8 | 164.864 | 173.056 | 167.936 | 168.992 | 166.720 |
+
+Run 1 also shows no material advantage for the original full-head
+candidate. Raw FP16 state read/write alone is 150,994,944 bytes
+per full C1 fold, so around 915 GB/s at 165 us before record traffic.
+A closed-form candidate cannot eliminate the state IO floor. The
+new FP32 delta planes also increase record traffic compared with raw
+BF16 values. This isolated prototype has no reproducible >=5%
+advantage even before verification/ABI costs, and is not qualified
+for model integration. Retain the current raw record/fold route.
+R10 remains open for other ideas such as state placement, FP16
+memory scheduling and distinct graph/verification profiling.
+
+Reproduce from a VS x64 native command prompt:
+```cmd
+nvcc -arch=sm_89 -std=c++20 -O3 -DNINFER_SM8X_COMPAT=1 -DNINFER_TIER_AMPERE=1 -DNOMINMAX -DWIN32_LEAN_AND_MEAN --extended-lambda -Xcompiler=/MD,/Zc:preprocessor,/Zc:__cplusplus,/utf-8 -Xptxas=-v -I src -I include tools\bench\gdn_linear_fold_sm89.cu -o gdn-linear-fold.exe
+gdn-linear-fold.exe
+```
+Evidence: `build-linear-fold-sm89-v2.log`, `linear-fold-sm89/run2.log`.
+Production profile and runtime unchanged.
