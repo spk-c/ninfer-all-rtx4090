@@ -119,7 +119,7 @@ def summarize_gpu(path):
 
 
 def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, port, seed, *,
-            server_env=None, startup_min_free_mib=None):
+            server_env=None, startup_min_free_mib=None, duration_s=None):
     directory.mkdir()
     exe = Path(cfg["Executable"]).resolve(strict=True)
     journal = directory / "journal.jsonl"
@@ -166,8 +166,12 @@ def run_arm(root, cfg, directory, reference, adaptive, host_mib, kv_capacity, po
                 cmd.extend(("--model-id", arg_value(args, "--model-id")))
             for task in TASKS:
                 cmd.extend(("--task", task))
+            if duration_s is not None:
+                cmd.extend(("--duration-seconds", str(duration_s)))
             with (directory / "replay.log").open("xb") as log:
-                result = sp.run(cmd, stdout=log, stderr=sp.STDOUT, timeout=360, check=False)
+                result = sp.run(cmd, stdout=log, stderr=sp.STDOUT,
+                                timeout=360 if duration_s is None else duration_s + 240,
+                                check=False)
         finally:
             for process in (proc, monitor):
                 if process is not None and process.poll() is None:

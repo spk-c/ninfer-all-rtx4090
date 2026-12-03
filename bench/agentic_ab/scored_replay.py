@@ -231,11 +231,15 @@ def main():
     parser.add_argument("--reference", type=Path, help="Pinned public UTF-8 repository context for long.")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--max-turns", type=int, default=10)
+    parser.add_argument("--duration-seconds", type=int,
+                        help="repeat task order until this task-admission window ends")
     args = parser.parse_args()
     if "long" in args.task and args.reference is None:
         parser.error("--reference is required for long")
     if args.max_turns < 1:
         parser.error("--max-turns must be positive")
+    if args.duration_seconds is not None and not 1 <= args.duration_seconds <= 900:
+        parser.error("--duration-seconds must be in 1..900")
     reference = args.reference.read_text(encoding="utf-8") if args.reference else ""
     args.out.mkdir(parents=True, exist_ok=False)
     runner.HOST, runner.PORT = "127.0.0.1", args.port
@@ -246,15 +250,38 @@ def main():
               "reference_sha256": hashlib.sha256(reference.encode("utf-8")).hexdigest()}
     (args.out / "scored-config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
     success = True
+    start_ns = time.perf_counter_ns()
+    deadline_ns = (start_ns + args.duration_seconds * 1_000_000_000
+                   if args.duration_seconds is not None else None)
+    if deadline_ns is not None:
+        # Keep individual stalled requests bounded; the parent also enforces a
+        # whole-process deadline. No mid-task interruption on the normal window.
+        runner.REQUEST_TIMEOUT_S = 120
+        config["duration_seconds"] = args.duration_seconds
+        config["request_timeout_s"] = runner.REQUEST_TIMEOUT_S
+        (args.out / "scored-config.json").write_text(json.dumps(config, indent=2), encoding="utf-8")
+    order = itertools.cycle(args.task) if deadline_ns is not None else iter(args.task)
     with (args.out / "scores.jsonl").open("x", encoding="utf-8") as output:
-        for index, name in enumerate(args.task):
+        for index, name in enumerate(order):
+            if deadline_ns is not None and time.perf_counter_ns() >= deadline_ns:
+                break
             seed = args.seed + index * (3 * args.max_turns + 1)
             try:
                 score = run_task(client, name, reference, seed, args.max_turns)
             except RuntimeError as error:
                 score = {"task": name, "seed": seed, "correct": False, "error": str(error)}
+            if deadline_ns is not None:
+                score["within_window"] = score.get("done_ns", deadline_ns + 1) <= deadline_ns
             print(json.dumps(score), file=output, flush=True)
             success = success and score["correct"]
+            if deadline_ns is not None and not score["correct"]:
+                # Retain failure and stop rather than repeatedly retrying a broken arm.
+                break
+    if deadline_ns is not None:
+        (args.out / "window.json").write_text(json.dumps({
+            "start_ns": start_ns, "deadline_ns": deadline_ns, "end_ns": time.perf_counter_ns(),
+            "duration_seconds": args.duration_seconds,
+        }, indent=2), encoding="utf-8")
     return 0 if success else 1
 
 

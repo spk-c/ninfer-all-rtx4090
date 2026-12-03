@@ -2507,3 +2507,57 @@ comparison remains outstanding. The larger goal of
 shape-independent FP16 numerical equivalence remains open.
 Two new Python tests, selected suite134/134 passed.
 No production source arithmetic edits, install/push/release.
+
+
+## Thirty-ninth handoff: matched-partition gate and bounded scored replay
+
+The native concurrency regression driver now explicitly selects
+auto alignment for its ordinary matrix and removes inherited
+diagnostic/trace flags. A separate --matched-partition mode
+runs only coalesce on RK8V4/RK4V4 with NINFER_PREFILL_ALIGN=0.
+Original strict native fixture, FP16 GDN, diagnostic logprobs
+off, no forced split, no numerical gate changes. Both native
+cases passed: RK8V4 10.688 s, RK4V4 10.672 s.
+Evidence coalesce-matched-partition/{config.json,results.json,
+summary.json,per-codec logs}; original auto-aligned 11/12
+result remains. These are matched-partition correctness
+controls, not speed tests or a fix to arbitrary-shape parity.
+
+R22/B6: add optional duration_seconds to scored_replay and
+duration_s to adaptive_replay.run_arm, leaving the existing
+fixed-work default unchanged. Repeat the existing read/mixed/
+long tasks with stable order and distinct deterministic seeds.
+A 900s monotonic task-admission window starts after setup;
+finish the final admitted task, count it only if completion
+precedes the deadline. Failed tasks stop the timed arm and
+remain recorded. Each task remains bounded by existing turn
+limits and 120s request socket timeout; parent process hard
+limit window+240s, with server/monitor cleanup. The 15-minute
+window is not a hard kill of an in-progress request.
+
+timed_build_replay.py compares frozen RC2 against isolated
+combined candidate, exact physical/logical196608, fixed8GiB
+Host, original production alignment, experimental flags off,
+same scored fixture, separate server starts and AB/BA ordering.
+Record manifest hashes, frozen launcher/reference hashes,
+engine identity, TTFT/gaps, all scored requests with journal
+joins, output correctness and 250ms sampled board reserve.
+Report completed correct tasks within the window, total
+correct/started and exact common request-hash sequences
+separately. Do not equate aggregate tokens or equal task
+counts with bit-identical work. A repeated warm fixture
+exercises tool calls, edits, tests and simulated compaction;
+this is a scored HTTP agent replay, not an actual Qwen Code
+CLI benchmark or independent diverse cold workload. Different
+work counts are legitimate in a timed screen, not proof of
+isolated kernel speedup. Host guard before each arm only.
+All started tasks must score correct, all requests must join,
+both windows must complete, settings must match, no fatal
+diagnostics and board reserve >=768MiB. No new promotion gate.
+
+16 new accounting/qualification tests; selected suite150/150
+passed, separate scorer+timed suite24/24 (16 overlapping,
+8 additional). Native runtime unchanged in this handoff.
+Pending fresh server rebuild and first 900s A/B pair, two
+further counterordered pairs and actual CLI qualification.
+No production launch changes, merge, push or release.

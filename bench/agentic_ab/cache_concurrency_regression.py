@@ -19,6 +19,8 @@ def main():
     p.add_argument("--build",type=Path,required=True)
     p.add_argument("--artifact",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
+    p.add_argument("--matched-partition",action="store_true",
+                   help="separate coalesce-only control with exact requested prefill width")
     a=p.parse_args()
     root=Path(__file__).resolve().parents[2]
     build=a.build.resolve(strict=True)
@@ -28,16 +30,21 @@ def main():
     require_window(18189)
     out.mkdir(parents=True,exist_ok=False)
     env={k:v for k,v in os.environ.items() if not k.startswith(
-        ("NINFER_HYBRID_","NINFER_EXPERIMENTAL_","NINFER_SHARED_PREFILL_","NINFER_PROMPT_"))}
+        ("NINFER_HYBRID_","NINFER_EXPERIMENTAL_","NINFER_SHARED_PREFILL_","NINFER_PROMPT_",
+         "NINFER_DIAGNOSTIC_","NINFER_CACHE_TRACE_","NINFER_TARGET_TRACE",
+         "NINFER_PREFILL_ALIGN"))}
+    scenarios=("coalesce",) if a.matched_partition else SCENARIOS
+    env["NINFER_PREFILL_ALIGN"]="0" if a.matched_partition else "1"
     env["PATH"]=os.pathsep.join(map(str,(build/"tests",build/"portable/backends/cuda13")))+os.pathsep+env["PATH"]
     env.update(NINFER_TEST_ARTIFACT=str(artifact),NINFER_HYBRID_GDN_FP16="1")
     with exe.open("rb") as f:sha=hashlib.file_digest(f,"sha256").hexdigest()
     (out/"config.json").write_text(json.dumps({"test_sha256":sha,"artifact":str(artifact),
-        "scenarios":SCENARIOS,"codecs":CODECS,"source":sp.check_output(
+        "scenarios":scenarios,"codecs":CODECS,"prefill_align":env["NINFER_PREFILL_ALIGN"],
+        "source":sp.check_output(
         ["git","rev-parse","HEAD"],cwd=root,text=True).strip()},indent=2))
     results=[]
     for codec in CODECS:
-        for scenario in SCENARIOS:
+        for scenario in scenarios:
             row={"codec":codec,"scenario":scenario}
             results.append(row)
             try:
@@ -63,7 +70,7 @@ def main():
                 raise
             finally:
                 (out/"results.json").write_text(json.dumps(results,indent=2))
-    summary={"expected":len(CODECS)*len(SCENARIOS),
+    summary={"expected":len(CODECS)*len(scenarios),"matched_partition":a.matched_partition,
              "passed":sum(bool(r.get("passed")) for r in results)}
     (out/"summary.json").write_text(json.dumps(summary,indent=2))
     print(summary,flush=True)
