@@ -15,7 +15,7 @@ import time
 
 import hf_client
 
-BUCKET = "WaveCut/ninfer-cache"
+BUCKET = "SPK1337/ninfer-rtx4090-cache"
 ROOT = "native-artifacts/v2/iamwavecut/ninfer-all"
 
 
@@ -103,16 +103,19 @@ def failure(error):
 
 def main():
     workflow = os.environ.get("GITHUB_WORKFLOW_REF", "").split("@", 1)
-    allowed = ("iamwavecut/ninfer-all/.github/workflows/native-release.yml",
+    allowed = ("spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-linux-release.yml",
+               "iamwavecut/ninfer-all/.github/workflows/native-release.yml",
                "iamwavecut/ninfer-all/.github/workflows/linux-cache-bootstrap.yml")
     if (len(workflow) != 2 or workflow[0] not in allowed or not workflow[1].startswith("refs/heads/")
-            or os.environ.get("GITHUB_JOB") not in ("linux", "universal-linux")):
+            or os.environ.get("GITHUB_JOB") not in ("linux", "universal-linux", "build")):
         raise ValueError("Only a native Linux artifact job may archive release volumes")
+    if workflow[0].startswith("spk-c/") and (workflow[1] != "refs/heads/master" or os.environ.get("GITHUB_JOB") != "build" or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch"):
+        raise ValueError("Invalid RTX 4090 artifact writer")
     api = hf_client.open_api()
     if not api.bucket_info(BUCKET).private:
         raise ValueError("Artifact bucket must be private")
     manifest, = Path("dist").glob("SHA256SUMS-ninfer-linux-*.txt")
-    archive(api, manifest, os.environ["GITHUB_SHA"], os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_REF"])
+    archive(api, manifest, os.environ.get("SOURCE_REVISION", os.environ["GITHUB_SHA"]), os.environ["GITHUB_RUN_ID"], os.environ["GITHUB_REF"])
 
 
 if __name__ == "__main__":
