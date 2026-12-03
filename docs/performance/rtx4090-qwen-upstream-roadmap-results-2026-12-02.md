@@ -3571,3 +3571,35 @@ Added current major-package status index
 rtx4090-upstream-roadmap-status-2026-12-03.md. This is not a
 claim that all subitems are finished. No runtime source edits,
 frozen native artifacts unchanged, no push/deployment/release.
+
+
+## Sixty-fourth handoff: attention regression and SM89 extraction verifier
+
+Native batch1 completed10/10 PASS, no skips/failures, CTest
+954.87s, previously time-limited softmax_attention_test passed
+448.15s under1500s default. Quantized depth286.77s; NVFP4,
+K8V4, RK4V4-E8, RK2V4-E8, tensor-share, position split,
+invariant and history-rescale tests passed. Complete JUnit and
+frozen hashes verified. Aggregate277/440 recorded,224 pass,
+53 historical skips,0 failures/new skips,2/5 batches complete.
+Started batch2 job_986086e665c4,67 cases, bounded3000s batch
+and3300s remote cap. No concurrent GPU jobs.
+
+R19/R22: extend existing universal package extract/validate
+helpers with optional architecture list, preserving original
+default variants. Check outer volume set exhaustively,
+reject empty/oversize parts and noncanonical checksum paths.
+Add verify_sm89_package.py for trusted local Windows13.4 SM89
+archives: actual 7-Zip extraction to a new directory, metadata,
+required backend DLLs and licenses, inner manifest coverage,
+actual launcher --version and --help with clean PATH. Report
+archive integrity separately from GPU inference and release
+approval. New tests include real 7-Zip fixture extraction,
+unlisted volume rejection, bad architecture, missing kernel DLL
+and noncanonical checksum path. 13 selected release tests
+passed, no skips. 7-Zip installed in Program Files, absent
+from default PATH; use scoped PATH only. The test archives
+contain synthetic files, not actual inference binaries; full
+six-command package and extracted real-model smoke still
+pending. Current runtime remains frozen. No production config,
+long agent tests, push or release.
