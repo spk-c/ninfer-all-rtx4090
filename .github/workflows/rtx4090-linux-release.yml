@@ -1,0 +1,184 @@
+name: RTX 4090 Linux release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing RTX 4090 release tag to build
+        required: true
+        type: string
+      publish:
+        description: Add Linux assets to the existing release (no overwrite)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rtx4090-linux-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    container: debian:13-slim
+    timeout-minutes: 350
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CUDA_VERSION: '13.4.3'
+      ARCHS: '89'
+      NINFER_VERSION: ${{ inputs.tag }}
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 4Gi
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: 'true'
+      DEBIAN_FRONTEND: noninteractive
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - name: Validate release tag and install checkout tools
+        run: |
+          set -euo pipefail
+          [[ "$NINFER_VERSION" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Record exact release source
+        id: source
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          revision=$(git rev-parse HEAD)
+          test "$revision" = "$(git rev-parse "refs/tags/$NINFER_VERSION^{commit}")"
+          git merge-base --is-ancestor "$revision" origin/master
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Install pinned Linux toolchain
+        run: .github/scripts/install-linux-release-tools.sh
+      - name: Install compiler cache
+        run: |
+          apt-get clean
+          rm -rf /var/lib/apt/lists/* /tmp/cuda-keyring.deb
+          python3.11 .github/scripts/install-compiler-cache.py
+          df -h "$GITHUB_WORKSPACE"
+      - uses: actions/cache@v4
+        with:
+          path: .cache/objects
+          key: linux-debian13-cuda13.4.3-sm89-${{ steps.source.outputs.revision }}
+          restore-keys: linux-debian13-cuda13.4.3-sm89-
+      - name: Configure single-architecture release
+        run: .github/scripts/configure-linux-build.sh OFF
+      - name: Choose build parallelism
+        id: capacity
+        run: python3.11 .github/scripts/check-build-capacity.py --jobs 4
+      - name: Compile six portable commands
+        run: |
+          set -euo pipefail
+          cmake --build build-release -j "${{ steps.capacity.outputs.jobs }}" --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
+      - name: Package Linux archive
+        env:
+          NINFER_BUILD_ROOT: ${{ github.workspace }}/build-release
+        run: scripts/package-release.sh
+      - name: Verify package identity and checksums
+        env:
+          SOURCE_REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          set -euo pipefail
+          name="ninfer-linux-x64-cuda13.4-sm89-${SOURCE_REVISION:0:12}"
+          python3.11 - "$name" <<'PY'
+          import json, os, pathlib, sys
+          info = json.loads((pathlib.Path("dist") / sys.argv[1] / "BUILD-INFO.json").read_text())
+          assert info["source_revision"] == os.environ["SOURCE_REVISION"]
+          assert info["version"] == os.environ["NINFER_VERSION"]
+          assert info["architectures"] == ["89"] and info["cuda"] == "13.4"
+          assert info["platform"] == "linux-x64" and not info["modified_sources"]
+          PY
+          cd dist
+          sha256sum -c "SHA256SUMS-$name.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rtx4090-linux-sm89
+          path: |
+            dist/ninfer-linux-x64-cuda13.4-sm89-*.tar.gz.*
+            dist/SHA256SUMS-ninfer-linux-x64-cuda13.4-sm89-*.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: inputs.publish && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      SOURCE_REVISION: ${{ needs.build.outputs.revision }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rtx4090-linux-sm89
+          path: release-assets
+      - name: Add Linux assets without replacing existing downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          repo="$GITHUB_REPOSITORY"
+          remote=$(git ls-remote "https://github.com/$repo.git" "refs/tags/$RELEASE_TAG^{}" | cut -f1)
+          if [[ -z "$remote" ]]; then
+            remote=$(git ls-remote "https://github.com/$repo.git" "refs/tags/$RELEASE_TAG" | cut -f1)
+          fi
+          test "$remote" = "$SOURCE_REVISION"
+          gh release view "$RELEASE_TAG" -R "$repo" --json isDraft,assets,body > release.json
+          name="ninfer-linux-x64-cuda13.4-sm89-${SOURCE_REVISION:0:12}"
+          export PACKAGE_NAME="$name"
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          root = pathlib.Path("release-assets")
+          name = os.environ["PACKAGE_NAME"]
+          manifest = root / ("SHA256SUMS-" + name + ".txt")
+          volumes = sorted(root.glob(name + ".tar.gz.*"))
+          assert volumes and manifest.is_file()
+          assert [p.name for p in volumes] == [f"{name}.tar.gz.{i:03d}" for i in range(1, len(volumes)+1)]
+          entries = [line.split() for line in manifest.read_text().splitlines()]
+          assert all(len(e) == 2 and re.fullmatch(r"[a-f0-9]{64}", e[0]) for e in entries)
+          assert [e[1] for e in entries] == [p.name for p in volumes]
+          assert set(root.iterdir()) == set(volumes + [manifest])
+          release = json.loads(pathlib.Path("release.json").read_text())
+          assert not release["isDraft"]
+          assert not ({p.name for p in root.iterdir()} & {a["name"] for a in release["assets"]})
+          PY
+          (cd release-assets && sha256sum -c "SHA256SUMS-$name.txt")
+          gh release upload "$RELEASE_TAG" release-assets/* -R "$repo"
+          gh release view "$RELEASE_TAG" -R "$repo" --json assets,body > release-after.json
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          root = pathlib.Path("release-assets")
+          release = json.loads(pathlib.Path("release-after.json").read_text())
+          assets = {a["name"]: a for a in release["assets"]}
+          for p in root.iterdir():
+              with p.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              assert assets[p.name]["digest"] == "sha256:" + digest
+              assert assets[p.name]["size"] == p.stat().st_size
+          note = "\n\n## Linux x64 (CUDA 13.4 / SM89)\n\n" \
+                 "Debian 13 build (glibc 2.41 or newer). Archive, loader and checksums verified; Linux GPU inference has not been tested. " \
+                 "Download all Linux archive volumes and the matching SHA256 manifest. See the included README for extraction and runtime dependencies.\n"
+          body = release["body"]
+          if "## Linux x64 (CUDA 13.4 / SM89)" not in body:
+              pathlib.Path("notes.md").write_text(body.rstrip() + note)
+          PY
+          if [[ -f notes.md ]]; then
+            gh release edit "$RELEASE_TAG" -R "$repo" --notes-file notes.md
+          fi
