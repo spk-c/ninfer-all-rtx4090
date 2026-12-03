@@ -748,6 +748,95 @@ private:
     std::atomic<bool> reached_{false};
 };
 
+// Exercise the real masked adaptive transaction path, with no copy drafter.
+// A partial stop and streaming cancellation must leave the Engine reusable.
+// The strict recovery comparison is intentional; if adaptive arithmetic
+// changes the trajectory, retain the failure rather than relaxing the gate.
+int exercise_adaptive_cancel_stop(const char* artifact) {
+    auto options = hybrid_options(artifact, ninfer::SpeculativeBackend::DFlash2,
+                                  8192, 1ULL << 30, 2);
+    options.speculative.draft_tokens = 7;
+    options.speculative.mtp_policy = ninfer::MtpDraftPolicy::Adaptive;
+    options.speculative.ngram_draft_tokens = 0;
+    options.enable_vision = false;
+    ninfer::Engine engine(options);
+    std::string source;
+    for (unsigned i = 0; i < 32; ++i) {
+        source += "def record_" + std::to_string(i) +
+                  "(value):\n    return value + " + std::to_string(i + 17) + "\n\n";
+    }
+    const auto prompt = engine.tokenize_text("Repeat this Python file exactly:\n" +
+        source + "\nThe same file:\ndef record_0(value):\n    return value + 17");
+    auto request = greedy(128);
+    request.execution.allow_prefix_reuse = false;
+    request.stop.publish_stop_token = true;
+    const auto reference = engine.generate(engine.prepare_tokens(prompt), request);
+    const auto adaptive_rounds = [](const ninfer::GenerationResult& r) {
+        return std::accumulate(r.speculative.rounds_per_window.begin(),
+                               r.speculative.rounds_per_window.end(), std::uint64_t{0});
+    };
+    const auto idle = [&] {
+        const auto stats = engine.runtime_stats();
+        return stats.running_requests == 0 && stats.terminal_pending_requests == 0;
+    };
+    if (reference.generated_token_ids.size() != 128 ||
+        !reference.speculative.adaptive || adaptive_rounds(reference) == 0 || !idle()) {
+        std::cerr << "adaptive-cancel-stop: reference did not exercise adaptive decode\n";
+        return 1;
+    }
+    bool partial = false;
+    const auto& ids = reference.generated_token_ids;
+    unsigned attempts = 0;
+    for (std::size_t i = 4; i < 96 && attempts < 16; ++i) {
+        if (std::find(ids.begin(), ids.begin() + i, ids[i]) != ids.begin() + i) continue;
+        ++attempts;
+        auto stop = request;
+        stop.stop.token_ids.push_back(ids[i]);
+        const auto result = engine.generate(engine.prepare_tokens(prompt), stop);
+        const auto licensed = 1U + result.speculative.rounds +
+            result.speculative.accepted_tokens + result.speculative.fallback_steps;
+        if (!idle()) {
+            std::cerr << "adaptive-cancel-stop: stop left a running lane\n";
+            return 1;
+        }
+        if (result.finish_reason == ninfer::FinishReason::StopToken &&
+            result.generated_token_ids.size() < licensed && adaptive_rounds(result) > 0) {
+            partial = true;
+            std::cout << "adaptive partial stop: output=" << result.generated_token_ids.size()
+                      << " licensed=" << licensed << " rounds=" << adaptive_rounds(result) << '\n';
+            break;
+        }
+    }
+    if (!partial) {
+        std::cerr << "adaptive-cancel-stop: no partial stop after " << attempts << " attempts\n";
+        return 1;
+    }
+    auto long_request = request;
+    long_request.execution.requested_output_tokens = 512;
+    CancelAfterTokensSink sink(48);
+    const auto cancelled = engine.submit(engine.prepare_tokens(prompt), long_request,
+        ninfer::OutputConsumerMode::Streaming,
+        ninfer::GenerationObservationOptions{.live_timings = true})
+        .wait(&sink, ninfer::CancellationView([&sink] { return sink.reached(); }));
+    if (cancelled.finish_reason != ninfer::FinishReason::Cancelled ||
+        !sink.reached() || cancelled.generated_token_ids.size() >= 512 ||
+        adaptive_rounds(cancelled) == 0 || !idle()) {
+        std::cerr << "adaptive-cancel-stop: cancellation or resource release failed\n";
+        return 1;
+    }
+    const auto recovered = engine.generate(engine.prepare_tokens(prompt), request);
+    const bool exact = recovered.generated_token_ids == ids;
+    std::cout << "adaptive cancellation: output=" << cancelled.generated_token_ids.size()
+              << " rounds=" << adaptive_rounds(cancelled)
+              << " recovered=" << recovered.generated_token_ids.size()
+              << " recovery_exact=" << exact << '\n';
+    if (!exact || !idle() || adaptive_rounds(recovered) == 0) {
+        std::cerr << "adaptive-cancel-stop: strict fresh recovery gate failed\n";
+        return 1;
+    }
+    return 0;
+}
+
 // One lane over a KV pool exactly its context (--kv-capacity equal to --max-context), serving
 // requests without an output limit: each receives the derived budget. The generation-opener tap
 // lies inside a page, so it copies its tail into a page of its own, and a repeat of the prompt
@@ -1424,7 +1513,8 @@ int main() {
     }
     const char* selected            = std::getenv("NINFER_HYBRID_REAL_SCENARIO");
     const std::string_view scenario = selected != nullptr && *selected != '\0' ? selected : "all";
-    constexpr std::array<std::string_view, 23> kScenarios{"all",
+    constexpr std::array<std::string_view, 24> kScenarios{"all",
+                                                          "adaptive-cancel-stop",
                                                           "stop-string",
                                                           "stop-string-mtp",
                                                           "restore-exact",
@@ -1495,6 +1585,9 @@ int main() {
         }
         if (all || scenario == "interleaved") { failures += exercise_interleaved(artifact); }
         if (all || scenario == "full-pool") { failures += exercise_full_pool(artifact); }
+        if (scenario == "adaptive-cancel-stop") {
+            failures += exercise_adaptive_cancel_stop(artifact);
+        }
         if (scenario == "full-pool-vision-return") {
             failures += exercise_full_pool_vision_return(artifact);
         }

@@ -3311,3 +3311,37 @@ Separate functional verdict and observed-work equality. It is
 a semantic regression screen, not proof of speedup or targeted
 cancel/rollback integration. Currently running fixed-old.
 No production configuration, push or release changes.
+
+
+## Fifty-seventh handoff: matched old/new adaptive feedback and real cancellation
+
+Committed-feedback build completed both old/new scored comparisons.
+Fixed policy old74.5788846s/new73.0021179s (-2.1142%);
+adaptive old97.7027052s/new96.9795216s (-0.7402%).
+All12 tasks and62 terminal requests passed; within each policy,
+all eight observed aggregate work counters and request counts
+match. Fixed16 requests per arm, adaptive15. Minimum board
+reserve fixed1797/1768MiB, adaptive1668/1829MiB old/new.
+No fatal diagnostics. Evidence adaptive-commit-ab/results.json.
+Single matched-observable-work pair per policy, not repeatable
+speed or token identity proof. Fixed remains leading profile;
+adaptive work differs from fixed. No thinking policy change.
+
+Add explicit adaptive-cancel-stop real hybrid scenario (excluded
+from default all). DFlash2 K7 adaptive, N0 to isolate neural
+survival feedback, raw deterministic Python repetition fixture,
+128-token no-reuse reference. Require actual adaptive rounds,
+stop-token partial commit (bounded16 distinct token attempts),
+streaming cancellation after48 tokens, zero running/terminal
+pending requests after stop/cancel, exact128-token fresh
+recovery. Strict recovery may expose width-dependent arithmetic;
+do not silently accept a divergence as correct or infer a leak
+without diagnosis. This integration fixture exercises behavior,
+not direct inspection of private pooled feedback. Native test
+bundle build5/5 succeeded; runtime serving binaries not rebuilt.
+Started RK8V4/FP16 auto-aligned real test job_207aef3b483a,
+360s cap; log adaptive-cancel-stop-rk8v4.log. Result pending.
+Follow with RK4V4 and graph/eager as needed, preserve test
+binary hash and logs. Existing controller CPU unit checks
+cover exact accepted/rejected feedback updates. No promotion
+of adaptive mode, product installation change, push or release.
