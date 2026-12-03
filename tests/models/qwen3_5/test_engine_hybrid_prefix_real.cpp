@@ -1197,10 +1197,10 @@ std::vector<std::uint8_t> gradient_ppm(int size, int phase) {
 // image's content key) and never resume inside the image's span.
 // Targeted reduction of the serving failure after a full-context raw request,
 // unrelated media, and a return to the original raw prompt. Keep out of the
-// default suite until the reduced reproducer has been qualified.
-int exercise_full_pool_vision_return(const char* artifact) {
+// default suite because this focused regression requires a DFlash2 vision artifact.
+int exercise_full_pool_vision_return(const char* artifact, std::size_t host_bytes = 1ULL << 30) {
     auto options = hybrid_options(artifact, ninfer::SpeculativeBackend::DFlash2,
-                                  4096, 1ULL << 30, 3);
+                                  4096, host_bytes, 3);
     options.enable_vision = true;
     options.speculative.draft_tokens = 7;
     options.speculative.ngram_draft_tokens = 24;
@@ -1369,7 +1369,7 @@ int main() {
     }
     const char* selected            = std::getenv("NINFER_HYBRID_REAL_SCENARIO");
     const std::string_view scenario = selected != nullptr && *selected != '\0' ? selected : "all";
-    constexpr std::array<std::string_view, 22> kScenarios{"all",
+    constexpr std::array<std::string_view, 23> kScenarios{"all",
                                                           "stop-string",
                                                           "stop-string-mtp",
                                                           "restore-exact",
@@ -1390,6 +1390,7 @@ int main() {
                                                           "interleaved",
                                                           "full-pool",
                                                           "full-pool-vision-return",
+                                                          "full-pool-vision-return-device-only",
                                                           "lease-park"};
     if (std::find(kScenarios.begin(), kScenarios.end(), scenario) == kScenarios.end()) {
         std::cerr << "unknown NINFER_HYBRID_REAL_SCENARIO " << scenario << '\n';
@@ -1441,6 +1442,9 @@ int main() {
         if (all || scenario == "full-pool") { failures += exercise_full_pool(artifact); }
         if (scenario == "full-pool-vision-return") {
             failures += exercise_full_pool_vision_return(artifact);
+        }
+        if (scenario == "full-pool-vision-return-device-only") {
+            failures += exercise_full_pool_vision_return(artifact, 0);
         }
         if (all || scenario == "lease-park") { failures += exercise_lease_park(artifact); }
         if (all || scenario == "coalesce") {

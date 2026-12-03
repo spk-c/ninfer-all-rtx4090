@@ -1291,6 +1291,30 @@ void test_reclaim_slot_tails_for_admission() {
     index.check_invariants();
 }
 
+void test_reclaim_slot_tail_image_only() {
+    RecordingBackend backend;
+    auto config = small_config(8, 2);
+    config.image_slabs = 1;
+    config.host_blocks = false;
+    PrefixCacheIndex index(config, backend);
+    const auto tokens = make_tokens(74, 304);
+    const auto path = insert_sequence(index, backend, tokens);
+    const auto endpoint = publish_at(index, backend, path, tokens, 74, SnapshotKind::Endpoint);
+    backup_snapshot(index, endpoint);
+    const auto aligned = publish_tap(index, path[0]);
+    index.release_path(path);
+    require(index.reclaimable_slot_tails() == 1, "aligned slot owns no extra page");
+    require(index.reclaimable_slot_tails(endpoint) == 0, "selected tail cannot yield");
+    const auto id = index.snapshot(endpoint).tail_device;
+    require(index.reclaim_slot_tail(), "image-only owner can yield its unbacked tail");
+    require(!index.valid(endpoint) && index.valid(aligned) && !backend.live.contains(id),
+            "image-only snapshot cannot survive the loss of its KV tail");
+    require(index.stats().host_free_slabs == 8, "image-only Host slab must be returned");
+    require(index.reclaimable_slot_tails() == 0 && !index.reclaim_slot_tail(),
+            "never evict an aligned image to reclaim a nonexistent tail");
+    index.check_invariants();
+}
+
 void test_write_through_claim() {
     RecordingBackend backend;
     // 4 slabs: one tail-less image.
@@ -1870,6 +1894,7 @@ int main() {
         test_image_only_host_tier();
         test_slot_snapshot_keeps_tail();
         test_reclaim_slot_tails_for_admission();
+        test_reclaim_slot_tail_image_only();
         test_write_through_claim();
         test_image_write_keeps_superseded_tap();
         test_random_stress();

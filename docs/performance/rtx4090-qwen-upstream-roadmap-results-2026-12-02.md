@@ -2282,3 +2282,56 @@ if RC2 still fails; evaluate candidate's individual correctness,
 cold/return exact hashes, cache reuse, board reserve and
 terminal journal independently. No claim of 196K fix until
 that evidence. No installed launcher changes, push or release.
+
+
+## Thirty-fifth handoff: full 196K admission fix confirmed
+
+Corrected candidate completed all five requests at exactly
+196608 physical/logical KV tokens, fixed 8192 MiB Host cache,
+same RK8V4/FP16/K7/N24/P4096 settings and experimental paths off.
+Initial text 81.859 s; 512/FHD/4K images 0.391/0.875/4.063 s,
+correct RED/GREEN/BLUE with all three overlay windows executed.
+Return text 6.609 s, 188416 reused of 195584 prompt tokens
+(96.3351%), 7168 computed, 188917760 restored Host bytes.
+Both 1024-token output SHA256 values match the frozen RC2 cold
+reference 939ed8966d268ee0f7f37afdde8b08fac1b38c97b525a93d12755e9d48827c7b.
+Cold and return both draft1012/accepted980. All five terminal
+journal records joined, client/server token counts exact.
+Minimum sampled board free1692 MiB, startup free2237.449 MiB,
+measured graph192.9375 within960 MiB allowance, no fatal
+diagnostics. One successful full-capacity candidate run;
+not a general performance claim. RC2 again completed initial
+text and images but failed return with HTTP429/no placement.
+Pair functional_pairs=0 correctly reflects failed comparator.
+Independent evaluation of existing result with new qualify_arm
+gives candidate pass=true, control pass=false. Evidence
+slot-tail-vision196k/{pairs.json,summary.json,0-candidate/result.json,
+0-control/result.json,per-arm journals}.
+
+Extend driver with explicit candidate-only mode and mandatory
+frozen expected output hash in that mode, recording independent
+per-arm functional verdicts and preserving each completed arm
+before running its comparator. Require complete text/media
+coverage, exact within-arm and reference token hashes, exact
+prompt/output counts, correct media answers and actual overlay
+windows, fixed capacity, sampled board floor768 MiB, no fatal
+diagnostics, and nonzero actual cache reuse. Do not retry
+known-failing RC2 unnecessarily or count that failure as a
+successful A/B pair. Nine additional tests; selected suite
+132/132 passed. Existing result re-evaluated successfully.
+
+Expand native index test to image-only Host tier: image-backed
+but tail-unbacked snapshot removed whole, image slab returned,
+aligned snapshot retained. Add targeted no-Host variant of
+reduced DFlash2 media-return fixture; keep opt-in since
+requires a DFlash2 vision artifact. Run small matrix
+RK8V4/RK4V4 x 1 GiB/0 Host cache, each with full token identity
+gate. Native tests and two candidate-only exact196K repetitions
+started sequentially in job_f6be40c5cbae. No runtime source
+changes since 28f49794d. Pending build-slot-tail-regressions.log,
+slot-tail-index-expanded.log, slot-tail-native-matrix.log,
+slot-tail-<codec>-<scenario>.log, slot-tail-vision196k-repeat/.
+Previously proved fix does not imply all alternate codecs or
+device-only mode pass yet. Remaining release gates include
+matched live coding, concurrency and broader native regression.
+No production install, push or release.
