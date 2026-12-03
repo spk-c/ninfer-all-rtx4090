@@ -701,7 +701,14 @@ bool ProgramImpl::hybrid_make_room(std::uint32_t text_pages, std::uint32_t backe
             hybrid_->drain();
             continue;
         }
-        if (admission && hybrid_->index().reclaim_slot_tail()) { continue; }
+        if (admission && hybrid_->index().reclaim_slot_tail()) {
+            static const bool trace = [] {
+                const char* value = std::getenv("NINFER_HYBRID_ADMISSION_TRACE");
+                return value && value[0] == '1';
+            }();
+            if (trace) { std::fprintf(stderr, "[hybrid-fit] reclaimed idle slot tail\n"); }
+            continue;
+        }
         return false;
     }
     return true;

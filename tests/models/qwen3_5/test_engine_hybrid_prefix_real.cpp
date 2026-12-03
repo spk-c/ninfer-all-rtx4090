@@ -420,16 +420,55 @@ int exercise_coalesce(const char* artifact, std::uint32_t shared_tokens, bool co
     options.max_concurrency = 2;
     // The follower is admitted only while the leader still prefills.
     options.concurrent_prefill = true;
+    const char* diagnostic = std::getenv("NINFER_HYBRID_COALESCE_DIAGNOSTIC");
+    const bool trace = compare_output && diagnostic && std::string_view(diagnostic) == "1";
+    if (trace) {
+        const char* eager = std::getenv("NINFER_HYBRID_COALESCE_EAGER");
+        if (eager && std::string_view(eager) == "1") {
+            options.cuda_graph_mode = ninfer::CudaGraphMode::Off;
+        }
+    }
+    auto read = greedy(16);
+    if (trace) {
+        read.execution.logprobs = true;
+        read.output.raw = true;
+    }
+    const auto report = [&](const char* label, const ninfer::GenerationResult& result) {
+        if (!trace) { return; }
+        std::cout << "coalesce-diagnostic " << label << " reused=" << result.reused_prompt_tokens
+                  << " tokens=";
+        for (auto id : result.generated_token_ids) { std::cout << id << ','; }
+        std::cout << " logprobs=";
+        for (const auto& token : result.content_logprobs) {
+            std::cout << token.id << ':' << token.logprob << ',';
+        }
+        std::cout << std::endl;
+    };
     std::vector<ninfer::TokenId> reference;
     if (compare_output) {
         ninfer::Engine engine(options);
-        reference = engine.generate(engine.prepare_tokens(second), greedy(16)).generated_token_ids;
+        const auto result = engine.generate(engine.prepare_tokens(second), read);
+        report("fresh", result);
+        reference = result.generated_token_ids;
+        if (trace) {
+            const auto cached = engine.generate(engine.prepare_tokens(second), read);
+            report("same-prompt", cached);
+        }
+    }
+    if (trace) {
+        ninfer::Engine sequential(options);
+        const auto lead = sequential.generate(sequential.prepare_tokens(first), greedy(1));
+        report("sequential-leader", lead);
+        const auto cached = sequential.generate(sequential.prepare_tokens(second), read);
+        report("sequential-follower", cached);
     }
     ninfer::Engine engine(options);
     ninfer::GenerationHandle leader    = engine.submit(engine.prepare_tokens(first), greedy(1));
-    ninfer::GenerationHandle follower  = engine.submit(engine.prepare_tokens(second), greedy(16));
+    ninfer::GenerationHandle follower  = engine.submit(engine.prepare_tokens(second), read);
     const ninfer::GenerationResult led = leader.wait();
     const ninfer::GenerationResult followed = follower.wait();
+    report("concurrent-leader", led);
+    report("concurrent-follower", followed);
     int failures                            = 0;
     if (led.reused_prompt_tokens != 0 || followed.reused_prompt_tokens != expected) {
         std::cerr << "coalesce " << shared_tokens << ": the leader reused "

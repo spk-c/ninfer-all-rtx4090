@@ -2380,3 +2380,64 @@ window. Job_997640befd7e launched, pending
 slot-tail-concurrency/{results.json,summary.json,*.log}
 and slot-tail-concurrency.log. Broader release and live
 coding qualification still open. No install/push/release.
+
+
+## Thirty-seventh handoff: concurrency results and RK8V4 coalescing diagnostic
+
+Native matrix completed 11/12. Both codecs passed interleaved,
+lease-park, restore-exact-dflash2, turns-device-only and
+persist-dflash2. RK4V4 coalesce passed; RK8V4 coalesce exit1:
+"coalesce 3072: the follower generated different tokens than an
+uncached run". Neither shared-prefix accounting nor the 3000
+token nonaligned case emitted a failure. The failing fixture
+uses C2, concurrent prefill, no speculative backend, 512
+prefill chunk, FP16 GDN, 16384 physical KV and 4096 logical
+context. Shared 3072 tokens, separate 40-token suffixes,
+leader output1 and follower output16. This is not the C1
+P4096 production workload. No proof yet that failure is
+introduced by 28f49794d or pre-existing. Do not waive strict
+token equality or general release gate. Evidence
+slot-tail-concurrency/{results.json,summary.json,rk8v4-coalesce.log}.
+
+Add opt-in NINFER_HYBRID_COALESCE_DIAGNOSTIC=1 to the same
+native fixture: report fresh follower, same-prompt repeat,
+sequential leader/follower, concurrent leader/follower,
+reused frontier, generated IDs and content logprobs. Keep
+the original test's strict output and reuse gates. Optional
+NINFER_HYBRID_COALESCE_EAGER=1 disables CUDA graphs in the
+diagnostic fixture. Diagnostics enable raw output and
+logprobs, which can change execution routes; they are not an
+unmodified reproduction. Extra admission trace records
+actual emergency slot-tail reclamation when it occurs.
+No change to the eviction decision or production defaults.
+
+Rebuilt native tests and probe 9/9 successful. Four RK8V4
+diagnostic cases launched: FP16/FP32 GDN x graph-auto/eager,
+experimental routes disabled. Pending complete per-case
+logs coalesce-diag-fp16-*-eager-*.log and status file,
+job_68de096ce86b. Need compare original unmodified fixture
+and exact pre-fix control if causal attribution remains
+unclear; no rollback of cache fix, no production changes.
+Long live coding screen remains open.
+
+Diagnostic matrix completed: FP16 graph-auto/eager both
+exit1, FP32 graph-auto/eager both exit0. All four fresh,
+same-prompt repeat and sequential-follower outputs match
+16/16 token IDs; cached repeat and sequential follower
+reuse2560. Concurrent follower reuses3072 in all four.
+FP16 first six IDs match reference; divergence starts
+at output7 (26 vs14). First-token logprob already differs
+(-6.53903 fresh vs -6.53404 concurrent). FP32 concurrent
+matches all16 output IDs, with or without graphs.
+All four concurrent 3072-frontier quotes have free208,
+need1, restored0, ordinary evictable0, slot_tails0; no
+emergency reclamation observed anywhere in those logs.
+Thus the new emergency eviction is not exercised by
+this reproduction. The differing cached frontier is a
+remaining confound: compare sequential restore at an
+explicitly forced identical 3072 frontier before
+attributing to FP16 snapshot conversion or concurrent
+execution. Exact pre-fix binary comparison still not
+performed. No change to production FP16 profile, no
+equality-gate relaxation. Evidence coalesce-diagnostic-
+status.log and coalesce-diag-fp16-*-eager-*.log.
