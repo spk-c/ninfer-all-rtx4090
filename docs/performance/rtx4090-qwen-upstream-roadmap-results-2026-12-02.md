@@ -2811,3 +2811,43 @@ execution not yet performed. Run after the third timed pair
 and the actual CLI comparison, without interfering with GPU.
 No production source arithmetic edits, installed profile
 changes, push or release.
+
+
+## Forty-fifth handoff: native JUnit preflight and sequential CLI qualification
+
+Real CTest 4.4.4 preflight used three inert Python subprocesses
+with exit0, exit77 (configured skip), and exit1 (intentional
+failure). The actual generated JUnit report was parsed
+correctly: 1 pass, 1 skip, 1 failure, no missing records;
+skip reason SKIP_RETURN_CODE=77 and failure output retained.
+Evidence ctest-junit-preflight/CTestTestfile.cmake and report.xml.
+This is a test of the qualification tooling, not a result of
+the 440 native runtime cases. No compiled code or serving
+artifact was changed.
+
+CI Python dependency inventory: torch, numpy, safetensors,
+jinja2, gguf, pytest, requests and jsonschema are present;
+tokenizers and transformers are absent in Python3.11.
+The condense-vocabulary test has an explicit tokenizers
+importorskip. Do not silently count missing-dependency skips
+as passes. Full CI artifact/convert/reference/pods suites
+are still unrun on the combined source; run after timed
+GPU qualification, with missing dependencies addressed
+or explicitly documented. No package install during timing.
+
+Pair2 candidate had194 correct completed tasks at814.4s
+when inspected. Existing pair2 job remains active.
+Started finite local controller run-post-timed-cli.py,
+job_dab98190ad47: bounded240s handoff wait for final pair
+verdict and exclusive window on18189/18589, recompute
+all three paired verdicts from raw metrics into
+timed-agent-final-summary.json, require all functional
+pairs and frozen launcher/candidate/RC2 manifests, then
+run the isolated installed0.25.3 Qwen CLI pair0 using
+qwen_cli_replay.py. If any functional/hash/resource gate
+fails, stop and retain evidence. No concurrent GPU jobs.
+Outputs post-timed-cli-controller.log and
+combined-qwen-cli-pair0{.log,/config.json,/result.json}.
+The controller is a running host test job, not completed
+CLI evidence. Full native compile/CTest remains separate
+and has not been started. No install, push or release.
