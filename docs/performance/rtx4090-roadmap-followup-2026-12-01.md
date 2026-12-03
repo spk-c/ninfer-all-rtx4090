@@ -73,3 +73,11 @@ Acceptance is total accepted / proposed for the three repetitions. Sampled board
 ## Release disposition
 
 T03 initial route/profile review and expanded screen, T04 initial native screen, T05 initial live contract, T06 initial pilot now have evidence. They are not blanket completion of the full roadmap. Draft #74 remains unmerged; the three inherited Qwen hybrid failures, cross-build Inkling greedy difference, unqualified full release suite and broader performance/quality gates remain open. No source default, existing stable release, graph allowance or production launcher was changed.
+
+## SM89 IQ3 activation-only staging: final disposition (2026-12-03)
+
+- [x] Investigate and benchmark the activation-only `cp.async` prototype on the native RTX 4090 using the actual Huihui Qwen3.8 launcher profile.
+- [x] Record the outcome as **rejected for production**, not an implemented optimization: +0.89% median 32K prefill, 0.80% median 32K wall-time reduction, +0.38% single-pair 128K prefill, no meaningful decode gain; below the 5% model-level gate. Additional shared memory and incomplete numerical/build/graph qualification do not justify merging the experimental path.
+- [x] Archive the [report](rtx4090-huihui-iq3-activation-2026-12-01.md) and [raw benchmark evidence](rtx4090-huihui-iq3-activation-2026-12-01.json); retain the implementation on the original experiment branch ([PR #75](https://github.com/spk-c/ninfer-all-rtx4090/pull/75), commit `b33a6a197a0d21963efe165934096316b27e66b2`). This experiment is not a release blocker. No production changes or further qualification are planned for this rejected approach.
+
+This disposition applies only to the IQ3 activation staging experiment; it does not change any other roadmap or release gate.
