@@ -1872,3 +1872,51 @@ build and four profile runs launched in bounded job.
 Pending build-prefill-profile.log and prefill-profile-pair/
 results.json, SQLite traces, benchmark JSON and logs.
 No runtime edits, no production changes, no release.
+
+
+## Twenty-ninth handoff: long-context profile and Ada prompt CTA screen
+
+All four Nsight profiles completed, identical input geometry,
+warmup and profiler capture boundary. Evidence prefill-profile-pair/
+results.json and per-arm SQLite/report/log files.
+| Input | RC2 prefill ms | Roadmap prefill ms | RC2 idle ms | Roadmap idle ms |
+| --- | ---: | ---: | ---: | ---: |
+| 32768 | 10091.915 | 9933.656 | 41.438 | 39.136 |
+| 131072 | 50492.124 | 50216.870 | 151.160 | 152.571 |
+Measured total 11009.93/10744.55 ms at 32K and
+51594.44/51284.36 ms at 128K. Single profiled repetitions,
+not an uninstrumented repeatable speed result. At 128K,
+the packed-value INT8 fast prompt kernel (D256, GQA6,
+4 KV heads, 8 warps, unsplit) is the largest individual
+kernel: 481 calls, 14309.12/14181.09 ms summed prefill
+overlap. About 28.24% of candidate prefill; at 32K the
+same kernel is only 919.52 ms. GPU idle fraction 0.304%
+at 128K. Prior 3090-derived prompt plan chooses 4 or 8
+warps using an SM-aware sweep model; no Ada-specific
+measurement at P4096 long contexts yet in this roadmap.
+Do not infer that smaller CTAs are faster from register
+pressure alone.
+
+Add experimental NINFER_EXPERIMENTAL_PROMPT_SM89_WARPS=4|8
+in prompt.cpp, restricted to SM89, RK8V4, width >=1024,
+existing wide-launch-capable fast prompt, and splits==1.
+Uses existing compiled kernels only; no arithmetic or
+workspace reservation changes, no split or verification
+override. Default 0 retains plan. Optional
+NINFER_PROMPT_WARP_TRACE=1 records actual launch shape
+and visible keys. New prompt_warp_screen.py uses public
+append Op, D256/H24/KV4, B1 W4096, prior contexts
+0/28672/61440/126976/192512 (up to visible196608),
+same physical capacity196608, fragmented cache mapping,
+cold graph, fast prompt requested, splits explicitly off
+for all arms. Three counterordered 0/4/8 arms per round
+(three rounds), 3 warmups/11 measured calls per shape,
+trace actual dispatch, finite BF16 hashes and timing.
+Trace only on host launch/capture path, not graph replay.
+A hash match is synthetic parity, not a full numerical
+oracle or real-model qualification. The controlled
+unsplit experiment does not justify changing the
+general production split planner. Three new parser
+tests; selected suite 107/107 passed. Native rebuild
+and screen pending. No production profile or install
+changes, no release.
