@@ -72,6 +72,26 @@ class ArtifactBackupTest(unittest.TestCase):
         BACKUP.archive(api, manifest, self.revision, '123', self.ref)
         self.assertTrue(any(key.endswith('/COMPLETE.json') for key in api.files))
 
+    def test_windows_sm89_backups_are_separate_and_verified(self):
+        api = Bucket()
+        for toolkit in ("12.9", "13.4"):
+            name = f"ninfer-windows-x64-cuda{toolkit}-sm89-" + "a" * 12
+            folder = self.root / name
+            folder.mkdir()
+            (folder / "BUILD-INFO.json").write_text(json.dumps(
+                dict(source_revision=self.revision, platform="windows-x64")))
+            volume = self.root / (name + ".7z.001")
+            volume.write_bytes(b"windows archive")
+            manifest = self.root / ("SHA256SUMS-" + name + ".txt")
+            manifest.write_text(f"{BACKUP.digest(volume)}  {volume.name}\n")
+            BACKUP.archive(api, manifest, self.revision, "123", self.ref, "windows-x64")
+            with self.assertRaises(ValueError):
+                BACKUP.archive(api, manifest, self.revision, "124", self.ref)
+        receipts = [key for key in api.files if key.endswith("/COMPLETE.json")]
+        self.assertEqual(len(receipts), 2)
+        for toolkit in ("12.9", "13.4"):
+            self.assertTrue(any(f"windows-x64-cuda{toolkit}-sm89/" in key for key in receipts))
+
     def test_corrupt_download_never_publishes_completion(self):
         api = Bucket(corrupt=True)
         with self.assertRaisesRegex(ValueError, "round-trip"):
