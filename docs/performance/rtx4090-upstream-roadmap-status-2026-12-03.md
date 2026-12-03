@@ -42,3 +42,9 @@ fix have independent evidence; no measured general 5% agent speedup.
 The leading profile remains explicit196608 physical/logical, 8 GiB
 host, RK8V4, FP16, fixed DFlash2 K7/N24/min12, P4096, C1,
 xhigh/16384. Additional long agent tests explicitly waived.
+
+## Final local candidate qualification (2026-12-03)
+
+The local Windows SM89 release gate supersedes the pending native and archive checks in the table above. Native qualification: 440/440 accounted for, 384 passed, 56 historical skips, zero failures or new skips. Python: 983 passed, one skip in the complete CPU run; 51 Windows release checks passed. Tested portable source 289ea18cdca66fbe7053469c9cc7a9ffc3f9bfda, CUDA 13.4.92, native SM89, six launchers. Archive SHA256: 12581b72bed51d50faa6bb6c7cfb0b2aef9c0d96815c9bd586c9e0c1ebbfd79d. Extracted fixed-196608-token Huihui Vision test passed near-limit fill, 512x512, 1080p and 4K images, and near-limit cache recovery. Windows verifier environment-key fix fbcb849af and master integration a983996eb passed 46 targeted tests; compiled source unchanged from tested candidate. Actual version stamp was rtx4090-qwen-roadmap, not an official v0.1.10 release.
+
+Evidence: adaptive-native-batches/summary.json, final-windows-independent-recheck.xml, final-portable-package/summary.json and extracted-smoke-gate.json in the local roadmap evidence directory. Broad Linux/CI-tool tests on Windows had 24 failures; Linux CI is not qualified by that run. Additional long agent sessions waived by user. No general 5% agent speedup established. Experimental shared-prefill parity, adaptive RK4V4 repeat identity, automatic mixed-Vision reserve, C2 promotion, DirectStorage and unavailable real-model coverage remain open or excluded from the recommended default. Final version-stamped archive requires its own identity checks. No production launcher change or publication is implied by these local results.
