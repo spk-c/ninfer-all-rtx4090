@@ -88,8 +88,7 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
     fields = ("timestamp,temperature.gpu,clocks.current.sm,clocks.current.memory,"
               "power.limit,power.draw,memory.used,memory.free,utilization.gpu")
     host_before = available_host_mib()
-    if args.host_mib == 24576 or auto_cap is not None:
-        require_host_headroom(host_before, args.host_mib)
+    require_host_headroom(host_before, args.host_mib)
     row = {"allowance": allowance, "seed": seed, "near_limit": [],
            "host_available_before_mib": host_before,
            "configured_headroom_mib": int(arg_value(launch, "--kv-headroom-mib"))}
@@ -123,7 +122,7 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
             if start["memory"]["kv_capacity_headroom_bytes"] != row["configured_headroom_mib"] * MIB:
                 raise ValueError("effective KV headroom differs")
             row["host_available_after_startup_mib"] = available_host_mib()
-            if args.host_mib == 24576 and row["host_available_after_startup_mib"] < 2048:
+            if auto_cap is None and row["host_available_after_startup_mib"] < 2048:
                 raise RuntimeError("available host RAM below 2 GiB after startup")
             if auto_cap is not None and row["host_available_after_startup_mib"] < 4096:
                 raise RuntimeError("available host RAM below 4 GiB after auto-cache startup")
@@ -138,8 +137,9 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
                 row["near_limit"].append(result | {"branch": name})
                 row["host_available_checkpoints_mib"].append(available_host_mib())
                 (directory / "progress.json").write_text(json.dumps(row, indent=2))
-                if auto_cap is not None and row["host_available_checkpoints_mib"][-1] < 4096:
-                    raise RuntimeError("available host RAM below 4 GiB after long request")
+                floor = 4096 if auto_cap is not None else 2048
+                if row["host_available_checkpoints_mib"][-1] < floor:
+                    raise RuntimeError(f"available host RAM below {floor} MiB after long request")
             if proc.poll() is not None:
                 raise RuntimeError("server died after long requests")
             print(f"{directory.name}: scored coding", flush=True)
@@ -154,6 +154,10 @@ def run_arm(root, cfg, directory, ref, tokens, args, allowance, seed):
             if proc.poll() is not None:
                 raise RuntimeError("server died during coding")
             row["host_available_checkpoints_mib"].append(available_host_mib())
+            (directory / "progress.json").write_text(json.dumps(row, indent=2))
+            floor = 4096 if auto_cap is not None else 2048
+            if row["host_available_checkpoints_mib"][-1] < floor:
+                raise RuntimeError(f"available host RAM below {floor} MiB after coding")
             events = read_jsonl(journal)
             raw = {item["seed"]: item for item in row["near_limit"]}
             raw_events = {}
@@ -242,6 +246,10 @@ def main():
         p.error("native Windows and unprivileged loopback port required")
     root = Path(__file__).resolve().parents[2]
     cfg = json.loads(args.launcher.resolve(strict=True).read_text(encoding="utf-8-sig"))
+    exe = Path(cfg["Executable"]).resolve(strict=True)
+    from roadmap_build_replay import binary_manifest
+    frozen = binary_manifest(exe)
+    require_host_headroom(available_host_mib(), args.host_mib)
     ref = args.reference.resolve(strict=True)
     corpus = [int(x) for x in (root / "bench/fixtures/bench_corpus.ids").read_text().split()]
     if len(corpus) < 16:
@@ -254,6 +262,7 @@ def main():
     (out / "config.json").write_text(json.dumps({
         "launcher_sha256": hashlib.sha256(args.launcher.read_bytes()).hexdigest(),
         "reference_sha256": hashlib.sha256(ref.read_bytes()).hexdigest(),
+        "binary_sha256": frozen,
         "prompt": PROMPT, "output": OUTPUT, "host_mib": args.host_mib,
         "pairs": args.pairs, "candidate_mib": args.candidate_mib,
         "candidate_headroom_mib": args.candidate_headroom,
@@ -266,19 +275,33 @@ def main():
         pairs.append(pair)
         try:
             for allowance in ((0, args.candidate_mib) if rep % 2 == 0 else (args.candidate_mib, 0)):
+                if binary_manifest(exe) != frozen:
+                    raise RuntimeError("frozen graph-screen binary changed")
                 print(f"pair {rep}: allowance {allowance}", flush=True)
                 pair[str(allowance)] = run_arm(root, cfg, out / f"{rep}-{allowance}", ref,
                                                (a, b), args, allowance, 500000 + rep * 10000)
+                if binary_manifest(exe) != frozen:
+                    raise RuntimeError("frozen graph-screen binary changed during arm")
             candidate = pair[str(args.candidate_mib)]
             pair.update(compare(pair["0"], candidate))
             free = candidate["minimum_board_free_mib"]
             pair["board_headroom_pass"] = free is not None and free >= args.minimum_board_free_mib
+            control_free = pair["0"]["minimum_board_free_mib"]
+            pair["control_board_headroom_pass"] = (
+                control_free is not None and control_free >= args.minimum_board_free_mib)
+            pair["both_board_headroom_pass"] = (
+                pair["board_headroom_pass"] and pair["control_board_headroom_pass"])
             pair["graph_observation_pass"] = all(pair[str(a)]["startup"]["within_allowance"]
                                                   for a in (0, args.candidate_mib))
             pair["release_screen_pass"] = bool(pair["qualified"] and pair["board_headroom_pass"]
                 and pair["graph_observation_pass"]
                 and pair["coding_wall_change_pct"] <= 2
                 and max(pair["near_limit_wall_change_pct"]) <= 2)
+        except (RuntimeError, ValueError, OSError, sp.SubprocessError) as exc:
+            pair["error"] = str(exc)
+            pair["release_screen_pass"] = False
+            print("screen aborted:", str(exc), flush=True)
+            break
         finally:
             (out / "pairs.json").write_text(json.dumps(pairs, indent=2))
     qualified = [pair for pair in pairs if pair.get("qualified")]

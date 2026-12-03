@@ -63,3 +63,11 @@ def test_branch_candidate_headroom_override():
     assert b[b.index("--kv-headroom-mib")+1] == "1664"
     assert b[b.index("--kv-capacity")+1] == "auto"
     assert base[base.index("--kv-headroom-mib")+1] == "1024"
+
+
+def test_fixed_eight_gib_cache_requires_twelve_gib_available():
+    import pytest
+    from graph_budget_replay import require_host_headroom
+    require_host_headroom(12288, 8192)
+    with pytest.raises(RuntimeError, match="host RAM below"):
+        require_host_headroom(12287, 8192)

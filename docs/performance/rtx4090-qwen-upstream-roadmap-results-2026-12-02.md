@@ -3163,3 +3163,50 @@ changes. Output cli-capture-pair0{.log,/config.json,/per-arm
 captured-requests}. Proxy overhead makes timing a separate diagnostic.
 Exact same-body replay and opt-in conclude guard experiment still
 pending; guard not enabled in production. No push/release.
+
+
+## Fifty-fourth handoff: return to original R03/R13/R14/R15 roadmap
+
+User explicitly prefers normal unrestricted Qwen thinking behavior;
+retain xhigh/16384 and no reasoning-loop policy change. The optional
+synthetic request capture pair completed functional pass (6/6 scored
+tasks, both arms), no further reasoning-shortening experiment planned.
+Historical five-pair CLI timing result remains documented; do not
+erase the observed wall-time variability or claim a speed win.
+
+R03.3/R15: launched final native shared-prefill matrix against the
+fully built test bundle, both rotated codecs, graph-auto/eager,
+default arithmetic vs all diagnostic split flags, eight width cases
+per arm. Evidence shared-prefill-final-matrix, job_b70ca93cad66.
+First three arms completed with native nonzero status, readout counts
+2/8,7/8,7/8 respectively. These are known strict numerical gates,
+not a new functional pass; no production shared-prefill activation.
+Continue investigation only from complete result, not a partial
+readout. This is separate from the passing general native CTest suite.
+
+R13/R14: prepare missing fixed8GiB host-cache automatic-KV text/coding
+comparison on frozen combined candidate: default graph960/headroom1024
+versus allowance512/headroom1664. Extend graph_budget_replay.py to
+require cache+4GiB available system RAM for every arm, check fixed-cache
+2GiB / auto-cache4GiB host floor at startup and after long branches and
+coding, persist checkpoints, record frozen binary/DLL hashes, verify
+before/after arms, retain errors and report control as well as candidate
+board floor. Existing candidate release-screen criterion retained;
+both-arm headroom separately reported. 28 selected offline tests pass,
+including explicit fixed8GiB threshold boundary test. These are
+checkpoint guards, not continuous host-memory enforcement.
+
+Finite sequential host controller job_7a6f9b126f2d waits for complete
+shared-prefill matrix and exclusive GPU window (up to1000s), verifies
+frozen native artifact manifest and serving binary/launcher, executes
+R03.4 explicit Huihui DFlash2+vision loading test (150s cap), then
+two counterordered R13/R14 automatic-capacity text/coding pairs
+(1900s cap) with candidate binary and isolated copy of launcher.
+No rebuild, no experimental arithmetic activation, no production
+configuration change. Evidence huihui-final-loading and
+graph-budget-final-8g plus post-shared-prefill-controller.log.
+If matrix incomplete/loading fails/resources insufficient, stop.
+Numerical shared-prefill failures are retained and cannot promote C2.
+Graph budget screen compares a joint graph/headroom policy, not an
+isolated graph allowance speed attribution. Actual results pending.
+No push, release, or change to thinking limits.
