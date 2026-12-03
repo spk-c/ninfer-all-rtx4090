@@ -80,3 +80,20 @@ def test_invalid_evidence(kind):
     if kind=="wall":row["wall_s"]=float("nan")
     with pytest.raises(ValueError):
         compare(a,b)
+
+
+def test_phase_totals_preserve_cold_and_warm_separately():
+    from analyze_timed_common_work import PHASES
+    a,b=arm(4),arm(4)
+    for x in a["request_rows"]:
+        x["server_timings_s"]={p:1.0 for p in PHASES}
+    for x in b["request_rows"]:
+        x["server_timings_s"]={p:0.9 for p in PHASES}
+    result=compare(a,b)["server_phase_totals"]
+    assert result["all"]["requests"]==4
+    assert result["first_cycle"]["requests"]==3
+    assert result["repeated_cycles"]["requests"]==1
+    assert result["all"]["phases"]["decode"]["change_pct"]==pytest.approx(-10)
+    del b["request_rows"][0]["server_timings_s"]["decode"]
+    with pytest.raises(ValueError,match="server timing"):
+        compare(a,b)

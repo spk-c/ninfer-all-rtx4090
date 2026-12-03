@@ -32,6 +32,33 @@ def index_requests(metrics):
     return result
 
 
+PHASES=("prepare","prefill","decode","vision","total","ttft")
+
+
+def phase_totals(ca,cb,keys,first_seed):
+    """Report server journal timings for the exact common request set."""
+    if not keys:
+        return {}
+    if not any("server_timings_s" in r[k] for r in (ca,cb) for k in keys):
+        return {}
+    groups={"all":keys,"first_cycle":[k for k in keys if k<first_seed+93],
+            "repeated_cycles":[k for k in keys if k>=first_seed+93]}
+    output={}
+    for group,selected in groups.items():
+        totals={}
+        for phase in PHASES:
+            values=[]
+            for arm in (ca,cb):
+                samples=[arm[k].get("server_timings_s",{}).get(phase) for k in selected]
+                if any(type(x) not in (int,float) or not math.isfinite(x) or x<0 for x in samples):
+                    raise ValueError(f"missing or invalid server timing: {phase}")
+                values.append(math.fsum(samples))
+            totals[phase]={"control_s":values[0],"candidate_s":values[1],
+                           "change_pct":100*(values[1]/values[0]-1) if values[0]>0 else None}
+        output[group]={"requests":len(selected),"phases":totals}
+    return output
+
+
 def compare(control,candidate):
     """Match the common prefix of *all* started tasks, including the last overrun."""
     a,b=control["task_scores"],candidate["task_scores"]
@@ -110,6 +137,7 @@ def compare(control,candidate):
             "stage_counts":[{"stage":k[0],"work_match":k[1],"input_hash_match":k[2],
                              "output_hash_match":k[3],"requests":v}
                             for k,v in sorted(stage_counts.items())],
+            "server_phase_totals":phase_totals(ca,cb,keys,a[0]["seed"]),
             "token_identity_proven":False}
 
 

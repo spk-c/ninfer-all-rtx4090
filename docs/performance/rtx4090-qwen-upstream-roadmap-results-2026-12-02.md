@@ -2628,3 +2628,56 @@ using unchanged driver and binaries, job_ e026a778832a
 timed-agent-900s-pair1.log and result.json.
 Final third pair, Wavecut long replay, actual CLI and full
 relevant native suite still open. Production unchanged.
+
+
+## Forty-first handoff: matched server phase timing and real CLI harness
+
+Pair0 common-work-v2.json adds phase totals for the same
+1087 shared requests, no filtering on raw hash agreement.
+| Server journal phase | RC2 s | Candidate s | Change |
+| --- | ---: | ---: | ---: |
+| prepare | 1.552070 | 1.565266 | +0.850% |
+| prefill | 91.940015 | 91.616959 | -0.351% |
+| decode | 794.924072 | 777.092732 | -2.243% |
+| total | 890.042727 | 871.841671 | -2.045% |
+| ttft (sum) | 94.592873 | 94.242202 | -0.371% |
+
+TTFT overlaps other phase timings, not an additive component.
+First task cycle (16 requests): prefill54.127853/54.906414,
+decode14.536101/14.718189, total68.766567/69.719331
+(+1.386% slower). Repeated cycles (1071 requests):
+prefill37.812162/36.710544, decode780.387972/762.374543,
+total821.276161/802.122340 (-2.332%). Thus the observed
+advantage is dominated by warm repeated decode work, not
+improved cold long-prefill. Both runs still have matching
+observable work counters, not proven token identity.
+The timing analysis is offline and does not change any
+benchmark or runtime configuration.
+
+Prepare bench/agentic_ab/qwen_cli_replay.py from the previous
+successful read-only local CLI protocol. Pin supplied CLI entry
+SHA256, package.json SHA256/version, Node version, executable
+and runtime/kernel manifests. Current installed CLI package
+metadata says0.25.3, unlike the previous0.29.1 runs; no update
+or assumption of compatibility. Fresh QWEN_HOME, runtime,
+project and isolated ordinary home/AppData/temp fallback;
+dummy local key, loopback only, no MCP, no shell or edit tools.
+Three tasks in a resumed session: exact file expression after
+actual read_file call, literal32-entry squares dictionary,
+repeat. Parse output AST without executing generated source.
+Require successful terminal, correct tool name/path/result
+and same session ID, exact arithmetic expression/dictionary,
+no tools for generation, no denied permissions, successful
+server terminal records, fixed196608 capacity, fixed8GiB host,
+startup and sampled board-free>=768MiB, unchanged fixture and
+matching engine settings. Tool allowlist and profile isolation
+are benchmark configuration, not an OS security sandbox.
+Short read-only CLI qualification only; actual CLI edit/test
+and compaction coverage remain open. No live CLI run yet;
+existing 0.29.1 transcript scorer validated3/3 offline.
+22 new CLI scoring/settings tests plus one phase-accounting
+test, selected suite193/193 passed. Pair1 remains in progress;
+do not launch concurrent GPU jobs, rebuild the serving
+artifact, or edit the active timed replay driver. Pair2 and
+subsequent real CLI A/B remain to be executed once exclusive
+GPU window available. No production changes, push or release.
