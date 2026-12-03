@@ -24,6 +24,8 @@
 #include <bit>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <cstring>
 #include <limits>
@@ -263,24 +265,40 @@ HybridAdmissionQuote ProgramImpl::hybrid_quote(const PreparedPromptData& prompt,
             if (view.pins == 0 && view.device == pc::CopyState::Resident) { ++evictable_on_path; }
         }
         if (candidate != nullptr && candidate->tail && candidate->tail_on_device &&
-            index.snapshot(candidate->snapshot).pins == 0) {
+            index.snapshot(candidate->snapshot).pins == 0 &&
+            index.snapshot(candidate->snapshot).device_slot == pc::kNoId) {
             ++evictable_on_path;
         }
         const std::uint64_t evictable = index.device_evictable_blocks() - evictable_on_path;
         const std::uint64_t text_need = static_cast<std::uint64_t>(plan.text_kv_page_entitlement) -
                                         frontier / kBlock + restored;
-        if (text_need > text_kv_pages->physical_pool().available_pages() + evictable) {
-            return false;
+        static const bool trace_admission = [] {
+            const char* value = std::getenv("NINFER_HYBRID_ADMISSION_TRACE");
+            return value && value[0] == '1';
+        }();
+        if (trace_admission) {
+            std::fprintf(stderr,
+                "[hybrid-fit] n=%u frontier=%u restored=%u free=%u evictable=%u on_path=%u need=%llu slot_tails=%u\n",
+                n, frontier, restored, static_cast<unsigned>(text_kv_pages->physical_pool().available_pages()),
+                index.device_evictable_blocks(), evictable_on_path,
+                static_cast<unsigned long long>(text_need),
+                index.reclaimable_slot_tails(candidate ? candidate->snapshot : pc::SnapshotRef{}));
         }
-        if (backend_pool) {
-            const std::uint64_t backend_need =
-                static_cast<std::uint64_t>(plan.backend_kv_page_entitlement) -
-                hybrid_backend_frontier(frontier) / kBlock + restored;
-            if (backend_need > backend_kv_pages->physical_pool().available_pages() + evictable) {
-                return false;
-            }
-        }
-        return true;
+        // A slot-owned tail is intentionally not on the normal page LRU.
+        // Count it only as a last-resort admission resource, excluding the
+        // selected snapshot (which staging will pin).
+        const auto backend_need = backend_pool
+            ? static_cast<std::uint64_t>(plan.backend_kv_page_entitlement) -
+                  hybrid_backend_frontier(frontier) / kBlock + restored
+            : 0ULL;
+        const auto has_room = [&](std::uint64_t reclaimable) {
+            return text_need <= text_kv_pages->physical_pool().available_pages() + reclaimable &&
+                   (!backend_pool || backend_need <=
+                       backend_kv_pages->physical_pool().available_pages() + reclaimable);
+        };
+        return has_room(evictable) ||
+               has_room(evictable + index.reclaimable_slot_tails(
+                   candidate ? candidate->snapshot : pc::SnapshotRef{}));
     };
 
     std::optional<pc::MatchCandidate> selected;
@@ -671,15 +689,20 @@ ProgramImpl::progress_hybrid_materialization(runtime::CancellationFlagView cance
     return out;
 }
 
-bool ProgramImpl::hybrid_make_room(std::uint32_t text_pages, std::uint32_t backend_pages) {
+bool ProgramImpl::hybrid_make_room(std::uint32_t text_pages, std::uint32_t backend_pages,
+                                   bool admission) {
     const DeviceKVPagePool& text_pool = text_kv_pages->physical_pool();
     const DeviceKVPagePool* backend_pool =
         backend_kv_pages ? &backend_kv_pages->physical_pool() : nullptr;
     while (text_pool.available_pages() < text_pages ||
            (backend_pool != nullptr && backend_pool->available_pages() < backend_pages)) {
         if (hybrid_->index().evict_device_blocks(1) != 0) { continue; }
-        if (!hybrid_->transfers_pending()) { return false; }
-        hybrid_->drain();
+        if (hybrid_->transfers_pending()) {
+            hybrid_->drain();
+            continue;
+        }
+        if (admission && hybrid_->index().reclaim_slot_tail()) { continue; }
+        return false;
     }
     return true;
 }
@@ -749,7 +772,7 @@ bool ProgramImpl::hybrid_stage(HybridMaterializationTransaction& transaction,
             : 0U;
     // The quote counted these pages; failing here means it went stale, and the Engine plans the
     // request again instead of failing it.
-    if (!hybrid_make_room(text_need, backend_need)) { return false; }
+    if (!hybrid_make_room(text_need, backend_need, true)) { return false; }
     transaction.text_pages = text_kv_pages->physical_pool().reserve(text_need);
     if (!transaction.text_pages) { return false; }
     if (backend_pool) {

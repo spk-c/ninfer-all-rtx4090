@@ -591,6 +591,63 @@ std::uint32_t PrefixCacheIndex::device_backed_evictable_blocks() const noexcept 
     return lru_[kBacked].count;
 }
 
+std::uint32_t PrefixCacheIndex::reclaimable_slot_tails(SnapshotRef exclude) const noexcept {
+    std::uint32_t count = 0;
+    for (std::uint32_t slot = 0; slot < slot_state_.size(); ++slot) {
+        if (slot_state_[slot] != SlotState::Owned) { continue; }
+        const auto owner = slot_owner_[slot];
+        const Snapshot& s = snapshots_[owner];
+        if (s.pins == 0 && s.host != CopyState::Filling &&
+            s.tail_device_copy == CopyState::Resident && ref_of_snapshot(owner) != exclude) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+bool PrefixCacheIndex::reclaim_slot_tail() {
+    // Prefer a complete Host-backed snapshot, which remains usable after
+    // surrendering its Device image and tail. Otherwise lose an idle snapshot
+    // only as a last resort to make a valid admission possible.
+    std::uint32_t chosen = kNoId;
+    const auto rank = [&](const Snapshot& s) {
+        if (config_.host_blocks && s.host == CopyState::Resident) { return 0; }
+        return s.superseded ? 1 : 2;
+    };
+    for (std::uint32_t slot = 0; slot < slot_state_.size(); ++slot) {
+        if (slot_state_[slot] != SlotState::Owned) { continue; }
+        const auto owner = slot_owner_[slot];
+        const Snapshot& s = snapshots_[owner];
+        if (s.pins != 0 || s.host == CopyState::Filling ||
+            s.tail_device_copy != CopyState::Resident) { continue; }
+        if (chosen == kNoId || rank(s) < rank(snapshots_[chosen]) ||
+            (rank(s) == rank(snapshots_[chosen]) &&
+             priority(s) < priority(snapshots_[chosen]))) {
+            chosen = owner;
+        }
+    }
+    if (chosen == kNoId) { return false; }
+    Snapshot& s = snapshots_[chosen];
+    ++counters_.device_slot_evictions;
+    ++counters_.device_block_evictions;
+    if (config_.host_blocks && s.host == CopyState::Resident) {
+        backend_->drop_snapshot_device_image(ref_of_snapshot(chosen));
+        const auto slot = s.device_slot;
+        s.device_slot = kNoId;
+        slot_owner_[slot] = kNoId;
+        set_slot(slot, SlotState::Free);
+        const auto tail = s.tail_device;
+        s.tail_device = kNoId;
+        s.tail_device_copy = CopyState::Absent;
+        refresh_tail(chosen);
+        backend_->release_device_block(tail);
+    } else {
+        inflation_ = std::max(inflation_, priority(s));
+        remove_snapshot(chosen);
+    }
+    return true;
+}
+
 void PrefixCacheIndex::drop_node_device_copy(std::uint32_t index) {
     Node& node = nodes_[index];
     if (node.device != CopyState::Resident) { invariant("prefix cache drops a non-resident page"); }

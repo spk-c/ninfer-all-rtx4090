@@ -1238,6 +1238,59 @@ void test_slot_snapshot_keeps_tail() {
 
 // A lane's blocks serve the snapshots it published: their write-through displaces no retained
 // snapshot worth more than the most valuable of those.
+// Admission pressure can reclaim an idle slot's tail only after normal page
+// eviction cannot fit the request. Host-backed snapshots stay usable.
+void test_reclaim_slot_tails_for_admission() {
+    RecordingBackend backend;
+    PrefixCacheIndex index(small_config(64, 4), backend);
+    const auto a = make_tokens(74, 301);
+    const auto b = make_tokens(75, 302);
+    const auto c = make_tokens(76, 303);
+    const auto pa = insert_sequence(index, backend, a);
+    const auto pb = insert_sequence(index, backend, b);
+    const auto pc = insert_sequence(index, backend, c);
+    const auto sa = publish_at(index, backend, pa, a, 74, SnapshotKind::Endpoint);
+    const auto sb = publish_at(index, backend, pb, b, 75, SnapshotKind::Endpoint);
+    const auto sc = publish_at(index, backend, pc, c, 76, SnapshotKind::Endpoint);
+    backup_snapshot(index, sa);
+    index.release_path(pa);
+    index.release_path(pb);
+    index.release_path(pc);
+    require(index.device_evictable_blocks() == 3, "normal LRU excludes slot-owned tails");
+    require(index.reclaimable_slot_tails() == 3, "three idle slot tails can yield");
+    require(index.reclaimable_slot_tails(sa) == 2, "selected snapshot excluded from quote");
+    index.pin_snapshot(sb);
+    require(index.reclaimable_slot_tails() == 2, "pinned snapshot cannot yield");
+    require(index.reclaimable_slot_tails(sa) == 1, "both protections apply");
+    const auto tail_a = index.snapshot(sa).tail_device;
+    require(index.reclaim_slot_tail(), "backed slot yields first");
+    require(index.valid(sa) && index.snapshot(sa).host == CopyState::Resident &&
+                index.snapshot(sa).device_slot == kNoId &&
+                index.snapshot(sa).tail_device_copy == CopyState::Absent &&
+                !backend.live.contains(tail_a),
+            "complete Host snapshot survives the eviction");
+    require(index.valid(sb) && index.valid(sc), "other snapshots stay untouched");
+    const auto tail_c = index.snapshot(sc).tail_device;
+    require(index.reclaim_slot_tail(), "unbacked idle tail yields next");
+    require(!index.valid(sc) && !backend.live.contains(tail_c),
+            "unbacked snapshot removed with its tail");
+    require(!index.reclaim_slot_tail() && index.reclaimable_slot_tails() == 0,
+            "never reclaim the pinned snapshot");
+    index.unpin_snapshot(sb);
+    require(index.reclaimable_slot_tails() == 1, "unpin allows last idle tail");
+    index.pin_snapshot(sb);
+    require(index.begin_snapshot_host_fill(sb), "start host copy");
+    index.unpin_snapshot(sb);
+    require(index.reclaimable_slot_tails() == 0 && !index.reclaim_slot_tail(),
+            "in-flight Host copy is protected");
+    index.complete_snapshot_host_fill(sb);
+    require(index.reclaimable_slot_tails() == 1 && index.reclaim_slot_tail(),
+            "completed Host copy allows demotion");
+    require(index.valid(sb) && index.snapshot(sb).host == CopyState::Resident,
+            "second backed snapshot retained");
+    index.check_invariants();
+}
+
 void test_write_through_claim() {
     RecordingBackend backend;
     // 4 slabs: one tail-less image.
@@ -1816,6 +1869,7 @@ int main() {
         test_restore_plan();
         test_image_only_host_tier();
         test_slot_snapshot_keeps_tail();
+        test_reclaim_slot_tails_for_admission();
         test_write_through_claim();
         test_image_write_keeps_superseded_tap();
         test_random_stress();

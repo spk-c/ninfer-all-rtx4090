@@ -2229,3 +2229,56 @@ Original failure retained in combined-vision-fixed196k/.
 No cache policy fix yet. Release remains blocked on this
 functional qualification; production auto-capacity profile
 unchanged. No push/merge/release.
+
+
+## Thirty-fourth handoff: idle slot-tail admission reclamation
+
+Both original RC2 and combined development build failed exact
+196608-capacity vision return with HTTP429/no placement.
+All preceding text/image requests completed. Reduced native
+4096-capacity fixture also failed after all three media requests.
+Trace before fix: returning 3840 prompt + 256 output needs
+64 pages at root, free1+ordinary evictable60=61 after transfer
+drain. A reusable frontier3200 (50 full pages, 12 Host-only)
+requires26 new pages; free1+60-38=23 available. Three slot-owned
+snapshot tails excluded from page LRU account for the shortfall.
+Evidence combined-vision-fixed196k-v2/ and
+full-pool-vision-return.log, full-pool-vision-trace.log.
+
+Add explicit last-resort admission-only reclamation of idle
+snapshot-slot tails. PrefixCacheIndex::reclaimable_slot_tails
+counts unpinned resident tails of owned slots, excludes selected
+resume ref and filling Host copies. reclaim_slot_tail prefers
+complete Host-backed owners (release Device image and tail,
+preserve Host image/tail), then superseded otherwise unbacked,
+then other idle owners by priority. In image-only Host mode
+a tail without Host backing cannot preserve a usable snapshot;
+remove whole snapshot only when necessary. Never evict pinned
+owners. Existing ordinary LRU and checkpoint capture policy
+unchanged. Correct fits subtraction: a selected slot-owned
+tail was never counted by ordinary LRU and must not be
+subtracted from it. Check ordinary capacity first, then extra
+reclaimable slots. Staging pins selected path and snapshot
+before eviction, drains transfers before emergency reclamation.
+The new path may sacrifice idle unbacked checkpoints under
+real admission pressure; not a global new eviction policy.
+Optional NINFER_HYBRID_ADMISSION_TRACE=1 emits fit counts.
+
+Index unit fixture verifies normal LRU excludes slot-owned
+tails, selected/pinned exclusion, backed snapshot preservation,
+unbacked removal, in-flight Host protection, post-fill demotion
+and index invariants. Native build 36/36 complete,
+ninfer_prefix_cache_index_test PASS. Reduced real-model
+full-pool-vision-return now PASS: final quote frontier3200,
+restored12, free1, evictable60, on_path38, need26, slot_tails3.
+3200 reused and all256 generated tokens exactly equal first
+request. Native follow-up full-pool and restore-exact-dflash2
+and one candidate-first 196K vision pair launched serially
+in job_e076438267f7. Pending slot-tail-full-pool.log,
+slot-tail-restore-exact.log, slot-tail-vision196k.log and
+slot-tail-vision196k/{pairs.json,summary.json,per-arm results}.
+The combined pair is expected to remain a failed comparison
+if RC2 still fails; evaluate candidate's individual correctness,
+cold/return exact hashes, cache reuse, board reserve and
+terminal journal independently. No claim of 196K fix until
+that evidence. No installed launcher changes, push or release.
