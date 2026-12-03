@@ -2174,3 +2174,58 @@ Serving target rebuild and native two-pair job started.
 Pending build-combined-vision.log and
 combined-vision-fixed196k/{config.json,pairs.json,
 summary.json,per-arm results}. No merge/push/install.
+
+
+## Thirty-third handoff: exact-capacity vision admission failure
+
+Initial combined fixed196k vision screen stopped on the frozen
+RC2 control, before candidate startup. This is a functional
+failure, not a timing regression. Explicit physical/logical
+196608 tokens, 3072 pages, 8 GiB host cache, default 960 MiB
+graph allowance, 3 cached device states plus active lane.
+Startup free 2.15 GiB. First request 195584+1024 completed in
+87.563 s (85.100 s prefill), SHA256
+939ed8966d268ee0f7f37afdde8b08fac1b38c97b525a93d12755e9d48827c7b.
+All three images correct (RED/GREEN/BLUE; 285/2069/8189 prompt
+tokens). The 4K overlay used one exclusive window,
+603979776 evicted weight bytes and 295719424 staged bytes.
+Request 5 failed immediately, HTTP 429; terminal journal
+error "context cache exhausted: an idle Engine found no placement".
+At the preceding throughput snapshot host used 6173294592
+bytes of 8589803520, 2940 device blocks and 167 evicted
+blocks, 1 active device KV lease page. This snapshot was
+taken during image prefill, not exactly at failed admission.
+No inference of insufficient physical VRAM from 429 alone.
+
+Prior auto-capacity mixed vision screens had extra physical
+KV pages and passed. Exact-capacity derived-output full-pool
+native fixture is not equivalent to this explicit-output,
+media-interleaved workload. Keep fixed-capacity failure
+visible; do not silently increase capacity, reduce output,
+retry at another seed, or revert cache publication safety.
+
+Improve graph_budget_vision.run: persist first text result
+immediately, capture HTTPError status and response body
+(max 16 KiB), preserve partial evidence, terminate child
+processes, retain monitor and fatal diagnostics. Combined
+driver preserves HTTP failure as failed arm rather than
+skipping comparator, supports candidate-first order.
+New unit case confirms failure cannot qualify; selected
+suite 123/123 passed.
+
+Add targeted native scenario full-pool-vision-return:
+4096 physical/logical, 3840 raw input + 256 explicit output,
+DFlash2 K7/N24/min12, 1 GiB host, 3 device snapshots,
+three different image sizes 256/512/1024, then repeat raw
+input and compare exact generated token IDs. This is a
+reduced candidate reproducer, not a proven equivalent
+of the 196K failure. Excluded from all until qualified.
+Native rebuild and reduced scenario followed by one
+candidate-first exact196K pair launched serially; reduced
+test exit status reported even if it fails. Evidence
+build-full-pool-vision-return.log, full-pool-vision-return.log,
+combined-vision-fixed196k-v2.log and per-arm results.
+Original failure retained in combined-vision-fixed196k/.
+No cache policy fix yet. Release remains blocked on this
+functional qualification; production auto-capacity profile
+unchanged. No push/merge/release.

@@ -17,6 +17,12 @@ FLOOR=768
 
 
 def qualify(a,b):
+    if any("http_error" in r for r in (a,b)):
+        return {"functional_pass":False, "matched_text":False,
+                "matched_vision":False, "same_capacity":all(
+                    r["startup"]["kv_capacity"]==PROMPT+OUTPUT for r in (a,b)),
+                "http_errors":{name:r["http_error"] for name,r in
+                               (("control",a),("candidate",b)) if "http_error" in r}}
     if any(len(r["text"])!=2 or len(r["images"])!=3 for r in (a,b)):
         raise ValueError("incomplete text/vision coverage")
     matched_text=all(all(x[k]==y[k] for k in ("output_sha256","prompt_tokens","output_tokens"))
@@ -40,6 +46,7 @@ def main():
     p.add_argument("--candidate",type=Path,required=True)
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--pairs",type=int,choices=(1,2),default=2)
+    p.add_argument("--candidate-first",action="store_true")
     p.add_argument("--port",type=int,default=18189)
     a=p.parse_args()
     if sys.platform!="win32" or not 1024<=a.port<=65535:
@@ -69,13 +76,14 @@ def main():
         "launcher_sha256":hashlib.sha256(a.launcher.read_bytes()).hexdigest(),
         "prompt_sha256":hashlib.sha256(json.dumps(tokens).encode()).hexdigest(),
         "physical_kv":PROMPT+OUTPUT,"host_mib":HOST_MIB,"pairs":a.pairs,
-        "board_floor_mib":FLOOR},indent=2))
+        "board_floor_mib":FLOOR,"candidate_first":a.candidate_first},indent=2))
     rows=[]
     for rep in range(a.pairs):
         row={"rep":rep,"arms":{}}
         rows.append(row)
         try:
-            for name in (("control","candidate") if rep%2==0 else ("candidate","control")):
+            for name in (("candidate","control") if bool(rep%2)^a.candidate_first
+                         else ("control","candidate")):
                 require_host_headroom(available_host_mib(),HOST_MIB)
                 if binary_manifest(binaries[name])!=manifests[name]:
                     raise RuntimeError("binary changed during screen")

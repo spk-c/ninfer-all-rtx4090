@@ -1195,6 +1195,58 @@ std::vector<std::uint8_t> gradient_ppm(int size, int phase) {
 // Vision identity: the same image and text resume at the generation opener, while identical text
 // tokens with a different image cannot reuse anything from the image onwards (its blocks carry the
 // image's content key) and never resume inside the image's span.
+// Targeted reduction of the serving failure after a full-context raw request,
+// unrelated media, and a return to the original raw prompt. Keep out of the
+// default suite until the reduced reproducer has been qualified.
+int exercise_full_pool_vision_return(const char* artifact) {
+    auto options = hybrid_options(artifact, ninfer::SpeculativeBackend::DFlash2,
+                                  4096, 1ULL << 30, 3);
+    options.enable_vision = true;
+    options.speculative.draft_tokens = 7;
+    options.speculative.ngram_draft_tokens = 24;
+    options.speculative.ngram_min_match = 12;
+    ninfer::Engine engine(std::move(options));
+    const auto base = synthetic_tokens(256, 71);
+    std::vector<ninfer::TokenId> tokens(3840);
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        tokens[i] = base[i % base.size()];
+    }
+    const auto first = engine.generate(engine.prepare_tokens(tokens), greedy(256));
+    if (first.generated_token_ids.size() != 256) {
+        std::cerr << "full-pool-vision-return: initial text did not finish\n";
+        return 1;
+    }
+    std::cout << "full-pool-vision-return: first text complete" << std::endl;
+    for (int size : {256, 512, 1024}) {
+        ninfer::ChatMessage user;
+        user.role = ninfer::ChatRole::User;
+        ninfer::MessagePart media;
+        media.kind = ninfer::MessagePartKind::Media;
+        media.media.kind = ninfer::MediaKind::Image;
+        media.media.bytes = gradient_ppm(size, size / 16);
+        media.media.media_type = "image/x-portable-pixmap";
+        media.media.source_name = "fixture.ppm";
+        user.parts.push_back(std::move(media));
+        user.parts.push_back(ninfer::MessagePart{
+            .kind = ninfer::MessagePartKind::Text, .text = "Describe the image.", .media = {}});
+        const auto image = engine.generate(engine.prepare(conversation({std::move(user)})), greedy(4));
+        if (image.generated_token_ids.size() != 4) {
+            std::cerr << "full-pool-vision-return: image did not finish\n";
+            return 1;
+        }
+        std::cout << "full-pool-vision-return: image " << size
+                  << " prompt=" << image.prompt.prompt_tokens << std::endl;
+    }
+    const auto second = engine.generate(engine.prepare_tokens(tokens), greedy(256));
+    std::cout << "full-pool-vision-return: reused=" << second.reused_prompt_tokens
+              << " generated=" << second.generated_token_ids.size() << std::endl;
+    if (first.generated_token_ids != second.generated_token_ids) {
+        std::cerr << "full-pool-vision-return: returned text differs\n";
+        return 1;
+    }
+    return 0;
+}
+
 int exercise_vision(const char* artifact) {
     ninfer::EngineOptions options =
         hybrid_options(artifact, ninfer::SpeculativeBackend::None, 8192, 1ULL << 30, 0);
@@ -1317,7 +1369,7 @@ int main() {
     }
     const char* selected            = std::getenv("NINFER_HYBRID_REAL_SCENARIO");
     const std::string_view scenario = selected != nullptr && *selected != '\0' ? selected : "all";
-    constexpr std::array<std::string_view, 21> kScenarios{"all",
+    constexpr std::array<std::string_view, 22> kScenarios{"all",
                                                           "stop-string",
                                                           "stop-string-mtp",
                                                           "restore-exact",
@@ -1337,6 +1389,7 @@ int main() {
                                                           "coalesce",
                                                           "interleaved",
                                                           "full-pool",
+                                                          "full-pool-vision-return",
                                                           "lease-park"};
     if (std::find(kScenarios.begin(), kScenarios.end(), scenario) == kScenarios.end()) {
         std::cerr << "unknown NINFER_HYBRID_REAL_SCENARIO " << scenario << '\n';
@@ -1386,6 +1439,9 @@ int main() {
         }
         if (all || scenario == "interleaved") { failures += exercise_interleaved(artifact); }
         if (all || scenario == "full-pool") { failures += exercise_full_pool(artifact); }
+        if (scenario == "full-pool-vision-return") {
+            failures += exercise_full_pool_vision_return(artifact);
+        }
         if (all || scenario == "lease-park") { failures += exercise_lease_park(artifact); }
         if (all || scenario == "coalesce") {
             failures += exercise_coalesce(artifact, 6 * kPrefillChunk, true);

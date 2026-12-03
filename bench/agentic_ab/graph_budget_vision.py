@@ -9,6 +9,7 @@ import struct
 import subprocess as sp
 import sys
 import time
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from adaptive_replay import arg_value, require_window, summarize_gpu
@@ -95,6 +96,7 @@ def run(cfg, directory, args, corpus, allowance, seed, *, fixed_capacity=False, 
                                     capacity=PROMPT+OUTPUT,host_mib=args.host_mib)
             print(directory.name,"fill near-limit cache",flush=True)
             row["text"].append(near_limit(args.port,model,corpus,seed))
+            (directory/"progress.json").write_text(json.dumps(row,indent=2))
             for i,(size,color,rgb) in enumerate((((512,512),"RED",(255,0,0)),
                                                 ((1920,1080),"GREEN",(0,255,0)),
                                                 ((3840,2160),"BLUE",(0,0,255)))):
@@ -125,6 +127,13 @@ def run(cfg, directory, args, corpus, allowance, seed, *, fixed_capacity=False, 
             row["pass"]=all(i["correct"] and i["finish"]=="stop" for i in row["images"])
             row["pass"] &= row["text"][0]["output_sha256"]==row["text"][1]["output_sha256"]
             row["pass"] &= proc.poll() is None
+        except HTTPError as exc:
+            # Preserve the failed arm and the response body. An idle admission
+            # failure is a real test result, not a reason to skip its comparator.
+            row["http_error"]={"status":exc.code,
+                               "body":exc.read(16384).decode("utf-8",errors="replace")}
+            row["pass"]=False
+            (directory/"progress.json").write_text(json.dumps(row,indent=2))
         finally:
             for process in (proc,monitor):
                 if process is not None and process.poll() is None:

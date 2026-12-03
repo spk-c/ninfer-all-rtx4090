@@ -39,3 +39,14 @@ def test_incomplete():
     b["images"].pop()
     with pytest.raises(ValueError,match="coverage"):
         qualify(a,b)
+
+
+def test_http_error_is_preserved_as_failed_arm():
+    a,b=arm(),arm()
+    a["text"].pop()
+    a["http_error"]={"status":429,"body":"context cache exhausted"}
+    a["pass"]=False
+    result=qualify(a,b)
+    assert not result["functional_pass"]
+    assert result["http_errors"]=={"control":a["http_error"]}
+    assert result["same_capacity"]
