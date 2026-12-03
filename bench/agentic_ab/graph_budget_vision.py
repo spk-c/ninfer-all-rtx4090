@@ -54,18 +54,23 @@ def vision(port, model, size, color, rgb, seed):
             "usage":r["usage"],"wall_s":time.monotonic()-begin}
 
 
-def run(cfg, directory, args, corpus, allowance, seed):
+def run(cfg, directory, args, corpus, allowance, seed, *, fixed_capacity=False, server_env=None):
     directory.mkdir()
     journal = directory/"journal.jsonl"
-    launch = launch_arguments(cfg["Arguments"], port=args.port, journal=journal,
-                              allowance=allowance, host_mib=args.host_mib,
-                              candidate_headroom=args.candidate_headroom)
+    if fixed_capacity:
+        launch = arguments(cfg["Arguments"], port=args.port, journal=journal,
+                           allowance=allowance, automatic=False, host_mib=args.host_mib,
+                           capacity=PROMPT+OUTPUT)
+    else:
+        launch = launch_arguments(cfg["Arguments"], port=args.port, journal=journal,
+                                  allowance=allowance, host_mib=args.host_mib,
+                                  candidate_headroom=args.candidate_headroom)
     exe = Path(cfg["Executable"]).resolve(strict=True)
     model = arg_value(launch,"--model-id")
     require_window(args.port)
     (directory/"launch.json").write_text(json.dumps([str(exe),*launch],indent=2))
     row = {"allowance":allowance,"images":[],"text":[],
-           "configured_headroom_mib":int(arg_value(launch,"--kv-headroom-mib"))}
+           "configured_headroom_mib":None if fixed_capacity else int(arg_value(launch,"--kv-headroom-mib"))}
     with (directory/"server.log").open("xb") as log, (directory/"gpu.csv").open("xb") as gpu:
         monitor = sp.Popen(["nvidia-smi","--query-gpu=timestamp,temperature.gpu,clocks.current.sm,"
                             "clocks.current.memory,power.limit,power.draw,memory.used,memory.free,utilization.gpu",
@@ -74,7 +79,7 @@ def run(cfg, directory, args, corpus, allowance, seed):
         proc = None
         try:
             proc = sp.Popen([str(exe),*launch],cwd=exe.parent,stdout=log,stderr=sp.STDOUT,
-                            creationflags=sp.CREATE_NO_WINDOW)
+                            env=server_env,creationflags=sp.CREATE_NO_WINDOW)
             deadline = time.monotonic()+90
             while time.monotonic()<deadline and proc.poll() is None:
                 try:
@@ -86,7 +91,7 @@ def run(cfg, directory, args, corpus, allowance, seed):
                 time.sleep(.25)
             else:
                 raise RuntimeError("server not ready")
-            row["startup"]=validate(read_jsonl(journal)[0],allowance=allowance,automatic=True,
+            row["startup"]=validate(read_jsonl(journal)[0],allowance=allowance,automatic=not fixed_capacity,
                                     capacity=PROMPT+OUTPUT,host_mib=args.host_mib)
             print(directory.name,"fill near-limit cache",flush=True)
             row["text"].append(near_limit(args.port,model,corpus,seed))

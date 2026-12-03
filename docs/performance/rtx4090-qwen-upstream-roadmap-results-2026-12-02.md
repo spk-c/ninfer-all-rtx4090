@@ -2091,3 +2091,86 @@ registers together with viable shared-memory footprint,
 or a different CTA/warp scheduling strategy; no speedup
 claim. Full evidence prompt-ncu-v2/{results.json,*.ncu-repz,
 *-details.csv,*.command.json,*.log}.
+
+
+## Thirty-second handoff: packed prompt register live-range screen
+
+Generate three SM89 diagnostic copies of the live fast
+prompt kernel, retaining eight warps, two stages, existing
+tile order, FP32 output accumulators and represented
+FP16 scaling. Variant 1 reverses QK group/score-tile
+nesting: accumulate four score values at a time, loading
+Q fragments inside each score tile; preserves each
+score's G64 accumulation order. Variant 2 decodes the
+two packed PV fragments on demand for each output tile
+instead of producing both four-element fragment arrays
+before MMA. Variant 3 combines these changes. Neither
+change reduces the persistent 128 FP32 output values
+per lane; this tests transient live ranges, not a new
+accumulator decomposition or an occupancy breakthrough.
+
+Reuse the qualified direct-kernel probe and resource
+reporting: D256/H24/KV4 RK8V4, nonaligned and overflow
+scale cases, W4096 with visible 4096/32768/131072/196608,
+three warmups and fifteen alternating event-time pairs
+per variant/context, two process runs. Candidate and
+control use identical dynamic shared memory (84992 B).
+Native build succeeded. First process preliminary
+results: all three variants remain at 255 registers,
+one resident block per SM; variants 1 and 3 introduce
+40 B local memory per thread, versus zero for control
+and variant 2. First-run 128K event medians control/
+candidate 63.1009/68.5005 ms (1), 61.6755/62.0544 ms (2),
+63.2136/68.0888 ms (3). No demonstrated speedup or
+register-pressure reduction. Full two-run parity and
+timing decision pending. Evidence prompt-live-range/
+{build.log,run1.csv,run2.csv,generated source}.
+Two new source-generation tests; selected suite 113/113
+passed. No runtime edits or production changes.
+
+
+### Completed live-range screen and combined vision qualification
+
+Both independent runs completed all 21 cases each, 42/42
+finite bit-exact BF16 comparisons. All variants retain
+255 registers/thread, 84992 B shared, one resident block.
+PTXAS variants 1 and 3: 40 B stack, 44 B spill stores,
+56 B spill loads; variant 2 and control have no local
+storage or spills. At 128K, control/candidate median
+event ms:
+| Variant | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| 1 QK | 63.1009/68.5005 | 60.6247/65.6312 |
+| 2 PV | 61.6755/62.0544 | 60.7088/60.0730 |
+| 3 both | 63.2136/68.0888 | 60.2839/64.7595 |
+At 196608 visible, variant 2 90.6424/90.3004 and
+91.2241/91.0100 ms; no >=5% reproducible gain.
+Reject all three. No actual reduction in persistent
+accumulator footprint and no runtime promotion.
+Stop this sequence of small prompt-kernel changes;
+larger algorithmic decomposition remains open.
+
+R22 mixed text/vision combined build qualification:
+extend graph_budget_vision.run with optional explicit
+physical capacity and server environment, preserving
+its original automatic capacity default. New
+combined_vision_replay.py compares frozen RC2 with
+reconstructed isolated current serving binary at
+identical physical/logical 196608 tokens, fixed 8 GiB
+host, original graph allowance, RK8V4, FP16, K7/N24,
+P4096, C1, experimental flags removed. Two AB/BA pairs,
+each arm 195584+1024 greedy text, 512/FHD/4K color
+images, same text again. Require exact token hashes
+and client/server token counts, matching image content
+and usage, executed overlay windows, no fatal errors,
+matched fixed KV capacity and sampled board-free
+>=768 MiB for both. Startup/host guard cache+4 GiB;
+not continuous RAM monitoring. Explicit-capacity graph
+measurement can be absent, so don't use auto graph
+allowance observation as a functional gate. Functional
+screen only, not a speedup or auto-KV release claim.
+Nine new tests, selected suite 122/122 passed.
+Serving target rebuild and native two-pair job started.
+Pending build-combined-vision.log and
+combined-vision-fixed196k/{config.json,pairs.json,
+summary.json,per-arm results}. No merge/push/install.
