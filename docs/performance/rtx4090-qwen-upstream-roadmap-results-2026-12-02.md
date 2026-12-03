@@ -2441,3 +2441,69 @@ execution. Exact pre-fix binary comparison still not
 performed. No change to production FP16 profile, no
 equality-gate relaxation. Evidence coalesce-diagnostic-
 status.log and coalesce-diag-fp16-*-eager-*.log.
+
+
+## Thirty-eighth handoff: matched frontier and effective chunk diagnosis
+
+Force a raw end anchor at shared_tokens+1 in the opt-in
+coalesce fixture, so the subsequent sequential follower
+must reuse exactly3072 tokens rather than the previous
+2560 frontier. RK8V4 FP16 graph-auto run reproduced the
+concurrent follower's exact 16 IDs and printed logprobs,
+diverging from fresh at output7. Thus concurrent execution
+is not necessary to reproduce the discrepancy. No emergency
+tail reclamation, free208 need1, no Host restore. Evidence
+coalesce-aligned-fp16.log; native build7/7.
+
+Restrict existing synchronous cache trace to a selected
+frontier with NINFER_CACHE_TRACE_FRONTIER=3072, log observed
+chunk boundaries when this option is set. New comparator
+collects ordered full GDN/state/KV occurrences, checks
+coverage, hashes raw payload and metadata; reports hidden
+separately because nonfinal chunks need not refresh it.
+Unforced eager trace: two resume3072 occurrences, 97/97
+state fields (48 conv +48 recurrent +1 hidden) and 64/64
+logical KV fields identical. No fresh chunk3072 occurred.
+Evidence coalesce-state-trace/{comparison.json,index.jsonl,
+kv.jsonl} and coalesce-state-trace.log, native build10/10.
+
+The fixture asks for512, but startup effective_prefill_chunk
+uses causal_softmax_attention_prompt_aligned_chunk unless
+NINFER_PREFILL_ALIGN=0. Actual RK8V4 step width640 on this
+RTX4090. The strict equality test's original comment assumes
+equal chunk boundaries, which is not true for 3072/640.
+Using the existing diagnostic split hook
+NINFER_DIAGNOSTIC_SPLITS=3072, the trace shows
+640,1280,1920,2560,3072,3112. Native coalesce passes;
+fresh, same-prompt, sequential, forced-anchor and concurrent
+follower all match16/16 IDs and printed logprobs. Across
+8 complete frontier occurrences, all28 pairwise comparisons
+have zero differences in96 GDN and64 logical KV fields.
+Some continuation hidden copies differ; the nonfinal hidden
+is not necessarily refreshed and is not the text suffix's
+live recurrent input. The forced split changes the fresh
+baseline itself (first token198 rather than14), not a
+recovery of the original unsplit arithmetic. Evidence
+coalesce-split-trace/{comparison.json,index.jsonl,kv.jsonl}
+and log; build10/10. Identical matched-partition recurrent
+and KV bytes and outputs rule out a snapshot-copy defect
+for this fixture, not every possible cache bug.
+
+Independent control with NINFER_PREFILL_ALIGN=0 (requested
+512 effective512), no forced split, FP16 graph-auto:
+native pass. Fresh, repeat, sequential, anchored and
+concurrent follower identical16 IDs; first four printed
+logprobs identical, concurrent logprobs differ slightly.
+This confirms the intended equal-chunk token gate with
+real chunk alignment controlled. Does not establish
+bit-identical concurrent arithmetic at arbitrary shapes.
+Evidence coalesce-no-align-fp16.log, job_b58a71044d8c.
+No runtime alignment default changed. Do not silently
+replace the original auto-aligned 11/12 result with a pass,
+or disable alignment for production. Next qualification:
+explicit matched-partition fixture and separate auto-aligned
+coverage, preserve both outcomes. Actual pre-fix binary
+comparison remains outstanding. The larger goal of
+shape-independent FP16 numerical equivalence remains open.
+Two new Python tests, selected suite134/134 passed.
+No production source arithmetic edits, install/push/release.

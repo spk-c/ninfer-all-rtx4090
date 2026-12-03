@@ -462,6 +462,22 @@ int exercise_coalesce(const char* artifact, std::uint32_t shared_tokens, bool co
         const auto cached = sequential.generate(sequential.prepare_tokens(second), read);
         report("sequential-follower", cached);
     }
+    if (trace) {
+        // Raw end anchors are one token short of the warm-up prompt. Force
+        // exactly the same aligned frontier used by the concurrent follower.
+        ninfer::Engine anchored(options);
+        auto warm = shared;
+        warm.push_back(first_suffix.front());
+        const auto lead = anchored.generate(anchored.prepare_tokens(std::move(warm), true, true),
+                                            greedy(1));
+        report("anchored-leader", lead);
+        const auto cached = anchored.generate(anchored.prepare_tokens(second), read);
+        report("anchored-follower", cached);
+        if (cached.reused_prompt_tokens != expected) {
+            std::cerr << "coalesce-diagnostic: aligned anchor not selected\n";
+            return 1;
+        }
+    }
     ninfer::Engine engine(options);
     ninfer::GenerationHandle leader    = engine.submit(engine.prepare_tokens(first), greedy(1));
     ninfer::GenerationHandle follower  = engine.submit(engine.prepare_tokens(second), read);

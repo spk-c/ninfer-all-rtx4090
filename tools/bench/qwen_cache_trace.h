@@ -4,6 +4,7 @@
 #include "models/qwen3_5/state/state_image.h"
 #include "models/qwen3_5/state/decoder_state.h"
 #include <algorithm>
+#include <cstdio>
 #include <sstream>
 
 namespace ninfer::diagnostic {
@@ -22,6 +23,11 @@ inline void cache_state_trace(const std::string& kind,
                               const models::qwen3_5::PagedKVCacheView& cache,
                               unsigned attention_layers, unsigned frontier, cudaStream_t stream) {
     if (!std::getenv("NINFER_TARGET_TRACE")) return;
+    if (const char* selected = std::getenv("NINFER_CACHE_TRACE_FRONTIER"); selected && *selected) {
+        std::fprintf(stderr, "[cache-frontier] %s tokens=%u slot=%d\n",
+                     kind.c_str(), frontier, slot);
+        if (frontier != std::stoul(selected)) return;
+    }
     if (pool.shard_count() != 1) throw std::runtime_error("cache diagnostic requires single rank");
     auto& linear = pool.linear();
     for (unsigned layer = 0; layer < linear.layer_count(); ++layer) {
