@@ -2765,3 +2765,49 @@ No live CLI run yet; GPU reserved for pair2. Native CTest inventory
 440 tests, not executed in this handoff. Full suite and actual
 CLI qualification remain open. No runtime binary, production
 launcher, model, push or release changes.
+
+
+## Forty-fourth handoff: broaden Python coverage and prepare full native regression
+
+Pair2 RC2 arm completed215 correct tasks within900s,
+216/216 including the overrun; minimum board-free1647MiB.
+Candidate arm running. No paired performance result yet.
+The frozen serving binaries and timed driver remain unchanged.
+
+Expanded GPU-free top-level Python suite from the selected
+211 tests to all40 test_*.py modules except the live
+structured-output script, which requires an explicit server
+and artifact. 318/318 passed in1.41s, no skips. OMP/MKL
+threads limited to1; these short CPU test runs occurred
+during the timed comparison, so perfect CPU isolation is not
+claimed. After adding seven native qualification tooling
+tests, all41 offline top-level modules passed325/325 in1.34s.
+Evidence python-top-level.xml and python-top-level-v2.xml.
+The separate CI artifact/converter/reference/pods suites
+and native live structured-output test remain to be run.
+The initial Windows wildcard invocation collected zero
+tests because cmd.exe does not expand globs; corrected by
+explicit Python pathlib enumeration, no test outcome hidden.
+
+R22.3: CTest inventory shows440 tests, 31 missing standalone
+executables in the targeted development build. Existing
+ninfer_tests bundle alone cannot qualify all440 tests.
+New native_release_regression.py plans35 native targets
+(including bundled tests, runtime DLL staging and two
+schema probes), builds after the exclusive GPU guard,
+re-inventories and verifies commands and test executable
+arguments, records executable/DLL hashes, runs CTest serially
+with timeout and JUnit report. Explicitly separates passes,
+skips, failures and missing/unclassified results; skipped
+tests are never counted as passes. Does not globally inject
+the Huihui artifact into unrelated model fixtures. Requires
+MSVC developer environment and12GiB available host RAM
+before build/test; not continuous resource monitoring.
+Seven offline tests cover missing standalone/script
+dependencies, inventory changes and JUnit accounting.
+Native inventory and target planning validated on actual
+build directory; full target compilation and live CTest
+execution not yet performed. Run after the third timed pair
+and the actual CLI comparison, without interfering with GPU.
+No production source arithmetic edits, installed profile
+changes, push or release.
