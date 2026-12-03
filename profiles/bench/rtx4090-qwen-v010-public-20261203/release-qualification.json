@@ -1,0 +1,140 @@
+{
+  "native": {
+    "expected": 440,
+    "recorded": 440,
+    "passed": 384,
+    "skipped": 56,
+    "failed": 0,
+    "missing": [],
+    "new_skips": [],
+    "functional_pass": true,
+    "release_approved": false,
+    "batch_count": 5,
+    "completed_batches": 5
+  },
+  "batches": [
+    {
+      "complete": true,
+      "ctest_status": 0,
+      "expected": 267,
+      "recorded": 267,
+      "passed": 214,
+      "skipped": 53,
+      "failed": 0,
+      "missing": [],
+      "functional_pass": true
+    },
+    {
+      "complete": true,
+      "ctest_status": 0,
+      "expected": 10,
+      "recorded": 10,
+      "passed": 10,
+      "skipped": 0,
+      "failed": 0,
+      "missing": [],
+      "functional_pass": true
+    },
+    {
+      "complete": true,
+      "ctest_status": 0,
+      "expected": 67,
+      "recorded": 67,
+      "passed": 65,
+      "skipped": 2,
+      "failed": 0,
+      "missing": [],
+      "functional_pass": true
+    },
+    {
+      "complete": true,
+      "ctest_status": 0,
+      "expected": 40,
+      "recorded": 40,
+      "passed": 39,
+      "skipped": 1,
+      "failed": 0,
+      "missing": [],
+      "functional_pass": true
+    },
+    {
+      "complete": true,
+      "ctest_status": 0,
+      "expected": 56,
+      "recorded": 56,
+      "passed": 56,
+      "skipped": 0,
+      "failed": 0,
+      "missing": [],
+      "functional_pass": true
+    }
+  ],
+  "source": "a50caa5c0ebe78a762b666b175f252d39984a77c",
+  "native_test_source": "2a5fe67729967f7eec02c7a87c0b96878b52ac3b",
+  "archive": {
+    "archive_integrity_pass": true,
+    "launcher_identity_pass": true,
+    "inner_manifest_sha256": "b05a7d491505d7ba8d11f89999a3e460c3a6795c032643dd378ced3a9ec0c7bc",
+    "metadata": {
+      "commands": [
+        "ninfer",
+        "ninfer-serve",
+        "ninfer_bench",
+        "ninfer-calibrate",
+        "ninfer-perplexity",
+        "ninfer-ngram-profile"
+      ],
+      "architectures": [
+        "89"
+      ],
+      "cuda_compiler": "nvcc: NVIDIA (R) Cuda compiler driver\nCopyright (c) 2005-2026 NVIDIA Corporation\nBuilt on Sun_Sep_01_02:23:07_Pacific_Standard_Time_2026\nCuda compilation tools, release 13.4, V13.4.92\nBuild cuda_13.4.r13.4/compiler.38855100_0",
+      "platform": "windows-x64",
+      "source_revision": "a50caa5c0ebe78a762b666b175f252d39984a77c",
+      "modified_sources": false,
+      "cuda": "13.4",
+      "kernel_dll": true,
+      "version": "rtx4090-v0.1.10",
+      "build_id": "rtx4090-v0.1.9-89-ga50caa5c0",
+      "cuda_archive_ptx_pruned": false,
+      "layout": "shared-runtime-v1",
+      "validation": "Device images present; all launchers passed --help without Toolkit on PATH. GPU inference was not tested."
+    },
+    "launchers": {
+      "ninfer": "ninfer rtx4090-v0.1.10+rtx4090-v0.1.9-89-ga50caa5c0",
+      "ninfer-serve": "ninfer-serve rtx4090-v0.1.10+rtx4090-v0.1.9-89-ga50caa5c0",
+      "ninfer_bench": "ninfer_bench rtx4090-v0.1.10+rtx4090-v0.1.9-89-ga50caa5c0",
+      "ninfer-calibrate": "ninfer-calibrate rtx4090-v0.1.10+rtx4090-v0.1.9-89-ga50caa5c0",
+      "ninfer-perplexity": "ninfer-perplexity rtx4090-v0.1.10+rtx4090-v0.1.9-89-ga50caa5c0",
+      "ninfer-ngram-profile": "ninfer-ngram-profile rtx4090-v0.1.10+rtx4090-v0.1.9-89-ga50caa5c0"
+    },
+    "published_archive_sha256": "654644c4f120f030af07a039b9f8c5b560eae662c75647b34885a6a18ea90612"
+  },
+  "gpu_gate": {
+    "source": "a50caa5c0ebe78a762b666b175f252d39984a77c",
+    "native_coverage": 440,
+    "archive_integrity_pass": true,
+    "extracted_vision_smoke_pass": true,
+    "serving": {
+      "ninfer-serve.exe": "020a9214054fa6ed535a6b8e295fd627749803899e3dd214422380e332d76df0",
+      "ninfer-runtime.dll": "8ffdc97a88f3669924fa26c8b18688a45d6fa14f16c3b65c01cc178c9d0d50f1",
+      "ninfer_kernels.dll": "a1c8a0dfef681cf5d68bd68cdb81bef31c175ed6302161751c3a2d480b47090a"
+    },
+    "smoke_summary": {
+      "expected_pairs": 1,
+      "functional_pairs": 1,
+      "candidate_only": true,
+      "candidate_passes": 1
+    },
+    "release_approved": false,
+    "note": "Local qualification only; review release scope and disclosures before publication."
+  },
+  "cpu_python": {
+    "passed": 983,
+    "skipped": 1,
+    "failed": 0
+  },
+  "windows_targeted": {
+    "passed": 51
+  },
+  "note": "Local test gates never approve publication. The separately published Windows archive has the same source and digest; Linux and CUDA 12.9 are not GPU-qualified."
+}

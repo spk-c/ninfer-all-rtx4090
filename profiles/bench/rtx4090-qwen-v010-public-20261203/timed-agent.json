@@ -1,0 +1,483 @@
+{
+  "summary": {
+    "expected_pairs": 3,
+    "provided_pairs": 3,
+    "functional_pairs": 3,
+    "matched_observable_work_pairs": 3,
+    "failed_pairs": 0,
+    "pending_or_missing_pairs": 0,
+    "functional_gate": true,
+    "no_common_work_regression_gate": true,
+    "median_tasks_change_pct": 0.46511627906977715,
+    "median_common_request_wall_change_pct": -0.203279091789077,
+    "five_percent_throughput_target_met": false,
+    "token_identity_proven": false,
+    "release_approved": false,
+    "pairs": [
+      {
+        "rep": 0,
+        "order": [
+          "control",
+          "candidate"
+        ],
+        "status": "functional_pass",
+        "control_tasks": 217,
+        "candidate_tasks": 220,
+        "tasks_change_pct": 1.382488479262678,
+        "observable_common_work_match": true,
+        "common_request_wall_change_pct": -1.3908525137452443,
+        "common_requests": 1087,
+        "minimum_board_free_mib": {
+          "control": 1482.0,
+          "candidate": 1937.0
+        },
+        "phase_totals": {
+          "all": {
+            "requests": 1087,
+            "phases": {
+              "prepare": {
+                "control_s": 1.5520702,
+                "candidate_s": 1.5652662,
+                "change_pct": 0.8502192748755855
+              },
+              "prefill": {
+                "control_s": 91.9400153,
+                "candidate_s": 91.6169585,
+                "change_pct": -0.3513777966491216
+              },
+              "decode": {
+                "control_s": 794.9240723,
+                "candidate_s": 777.0927317000001,
+                "change_pct": -2.2431501600407633
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 890.0427274,
+                "candidate_s": 871.8416712,
+                "change_pct": -2.0449643190916356
+              },
+              "ttft": {
+                "control_s": 94.5928735,
+                "candidate_s": 94.24220150000001,
+                "change_pct": -0.3707171449865987
+              }
+            }
+          },
+          "first_cycle": {
+            "requests": 16,
+            "phases": {
+              "prepare": {
+                "control_s": 0.0605741,
+                "candidate_s": 0.0522558,
+                "change_pct": -13.732436800546765
+              },
+              "prefill": {
+                "control_s": 54.1278531,
+                "candidate_s": 54.9064142,
+                "change_pct": 1.4383742480264639
+              },
+              "decode": {
+                "control_s": 14.536100500000002,
+                "candidate_s": 14.71818920000001,
+                "change_pct": 1.2526653898685458
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 68.7665668,
+                "candidate_s": 69.7193309,
+                "change_pct": 1.3855048235445588
+              },
+              "ttft": {
+                "control_s": 54.1981765,
+                "candidate_s": 54.968827000000005,
+                "change_pct": 1.4219122298330555
+              }
+            }
+          },
+          "repeated_cycles": {
+            "requests": 1071,
+            "phases": {
+              "prepare": {
+                "control_s": 1.4914961,
+                "candidate_s": 1.5130104,
+                "change_pct": 1.442464381904851
+              },
+              "prefill": {
+                "control_s": 37.8121622,
+                "candidate_s": 36.7105443,
+                "change_pct": -2.9133956798693794
+              },
+              "decode": {
+                "control_s": 780.3879718000001,
+                "candidate_s": 762.3745425000001,
+                "change_pct": -2.30826588196269
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 821.2761606,
+                "candidate_s": 802.1223403,
+                "change_pct": -2.332202153050056
+              },
+              "ttft": {
+                "control_s": 40.394697,
+                "candidate_s": 39.2733745,
+                "change_pct": -2.7759151157885853
+              }
+            }
+          }
+        }
+      },
+      {
+        "rep": 1,
+        "order": [
+          "candidate",
+          "control"
+        ],
+        "status": "functional_pass",
+        "control_tasks": 215,
+        "candidate_tasks": 215,
+        "tasks_change_pct": 0.0,
+        "observable_common_work_match": true,
+        "common_request_wall_change_pct": 0.44108368003388243,
+        "common_requests": 1081,
+        "minimum_board_free_mib": {
+          "control": 1685.0,
+          "candidate": 1852.0
+        },
+        "phase_totals": {
+          "all": {
+            "requests": 1081,
+            "phases": {
+              "prepare": {
+                "control_s": 1.5584688,
+                "candidate_s": 1.5444,
+                "change_pct": -0.9027322202407873
+              },
+              "prefill": {
+                "control_s": 92.7524895,
+                "candidate_s": 94.41583039999999,
+                "change_pct": 1.7933113267002865
+              },
+              "decode": {
+                "control_s": 797.2959194,
+                "candidate_s": 799.0560174999999,
+                "change_pct": 0.22075844829665403
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 893.2273202,
+                "candidate_s": 896.6106679,
+                "change_pct": 0.3787779016031889
+              },
+              "ttft": {
+                "control_s": 95.4076608,
+                "candidate_s": 97.0352046,
+                "change_pct": 1.7058837690316686
+              }
+            }
+          },
+          "first_cycle": {
+            "requests": 16,
+            "phases": {
+              "prepare": {
+                "control_s": 0.0524172,
+                "candidate_s": 0.051038,
+                "change_pct": -2.6311973932220623
+              },
+              "prefill": {
+                "control_s": 55.140305299999994,
+                "candidate_s": 56.64640419999999,
+                "change_pct": 2.731393835790019
+              },
+              "decode": {
+                "control_s": 14.825406300000001,
+                "candidate_s": 15.379950399999998,
+                "change_pct": 3.740498498176059
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 70.0617659,
+                "candidate_s": 72.120367,
+                "change_pct": 2.9382660764478485
+              },
+              "ttft": {
+                "control_s": 55.2031078,
+                "candidate_s": 56.707335900000004,
+                "change_pct": 2.7248974920937474
+              }
+            }
+          },
+          "repeated_cycles": {
+            "requests": 1065,
+            "phases": {
+              "prepare": {
+                "control_s": 1.5060516,
+                "candidate_s": 1.493362,
+                "change_pct": -0.8425740525756176
+              },
+              "prefill": {
+                "control_s": 37.6121842,
+                "candidate_s": 37.7694262,
+                "change_pct": 0.41806133662398715
+              },
+              "decode": {
+                "control_s": 782.4705131000001,
+                "candidate_s": 783.6760671,
+                "change_pct": 0.15407021476421257
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 823.1655542999999,
+                "candidate_s": 824.4903009,
+                "change_pct": 0.16093319175953802
+              },
+              "ttft": {
+                "control_s": 40.204553,
+                "candidate_s": 40.3278687,
+                "change_pct": 0.3067207338432798
+              }
+            }
+          }
+        }
+      },
+      {
+        "rep": 2,
+        "order": [
+          "control",
+          "candidate"
+        ],
+        "status": "functional_pass",
+        "control_tasks": 215,
+        "candidate_tasks": 216,
+        "tasks_change_pct": 0.46511627906977715,
+        "observable_common_work_match": true,
+        "common_request_wall_change_pct": -0.203279091789077,
+        "common_requests": 1081,
+        "minimum_board_free_mib": {
+          "control": 1647.0,
+          "candidate": 1581.0
+        },
+        "phase_totals": {
+          "all": {
+            "requests": 1081,
+            "phases": {
+              "prepare": {
+                "control_s": 1.5500071,
+                "candidate_s": 1.5405079,
+                "change_pct": -0.6128488056603154
+              },
+              "prefill": {
+                "control_s": 94.2656076,
+                "candidate_s": 94.2131538,
+                "change_pct": -0.05564468456255023
+              },
+              "decode": {
+                "control_s": 792.1301381,
+                "candidate_s": 790.3436029000001,
+                "change_pct": -0.225535567209334
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 889.5449427,
+                "candidate_s": 887.6917158,
+                "change_pct": -0.2083342629519036
+              },
+              "ttft": {
+                "control_s": 96.8913807,
+                "candidate_s": 96.8317812,
+                "change_pct": -0.061511663441493614
+              }
+            }
+          },
+          "first_cycle": {
+            "requests": 16,
+            "phases": {
+              "prepare": {
+                "control_s": 0.0506137,
+                "candidate_s": 0.051546400000000006,
+                "change_pct": 1.8427816974455613
+              },
+              "prefill": {
+                "control_s": 56.9099028,
+                "candidate_s": 57.0037085,
+                "change_pct": 0.16483194555729774
+              },
+              "decode": {
+                "control_s": 15.425543799999993,
+                "candidate_s": 15.437318600000005,
+                "change_pct": 0.07633312739361298
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 72.4301174,
+                "candidate_s": 72.53525619999999,
+                "change_pct": 0.14515895289710645
+              },
+              "ttft": {
+                "control_s": 56.9707334,
+                "candidate_s": 57.0651072,
+                "change_pct": 0.16565312462697435
+              }
+            }
+          },
+          "repeated_cycles": {
+            "requests": 1065,
+            "phases": {
+              "prepare": {
+                "control_s": 1.4993934,
+                "candidate_s": 1.4889615,
+                "change_pct": -0.6957413578050908
+              },
+              "prefill": {
+                "control_s": 37.3557048,
+                "candidate_s": 37.2094453,
+                "change_pct": -0.3915318979606064
+              },
+              "decode": {
+                "control_s": 776.7045942999999,
+                "candidate_s": 774.9062843,
+                "change_pct": -0.23153075354480634
+              },
+              "vision": {
+                "control_s": 0.0,
+                "candidate_s": 0.0,
+                "change_pct": null
+              },
+              "total": {
+                "control_s": 817.1148253,
+                "candidate_s": 815.1564596,
+                "change_pct": -0.2396683598637539
+              },
+              "ttft": {
+                "control_s": 39.9206473,
+                "candidate_s": 39.766674,
+                "change_pct": -0.3856984052460377
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "configurations": [
+    {
+      "sha256": {
+        "control": {
+          "ninfer-serve.exe": "e3a7525b6f3a161d35d27772561eff399cf6bbd6ddcf549e665fbe49ccfeebfc",
+          "ninfer-runtime.dll": "33263e76ed520ded923410dd48a86dda1dfd8bf41a917209c36e74554b7ef9eb",
+          "ninfer_kernels.dll": "b81f146a70a7975b5febd95e12bafc2798012fa52ee11b7fdd316422f073962b"
+        },
+        "candidate": {
+          "ninfer-serve.exe": "2574a44f3b3b0434bf03541758c75356e62a58fcf85b5160b55163827e881c1d",
+          "ninfer-runtime.dll": "1cb83e7bafe7a1e87a8c0d632dd883a12592be2ae1a1ab627420b7fcd7bc1b18",
+          "ninfer_kernels.dll": "a1c8a0dfef681cf5d68bd68cdb81bef31c175ed6302161751c3a2d480b47090a"
+        }
+      },
+      "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+      "reference_sha256": "7a20efe2643934ca647daa370513629576f631bf0c0514217f60e48ef8b97242",
+      "host_mib": 8192,
+      "physical_kv": 196608,
+      "board_floor_mib": 768,
+      "experimental_flags": "off",
+      "duration_seconds": 900,
+      "rep": 0,
+      "seed": 10042,
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "prefill_align": true,
+      "repeated_fixture": true
+    },
+    {
+      "sha256": {
+        "control": {
+          "ninfer-serve.exe": "e3a7525b6f3a161d35d27772561eff399cf6bbd6ddcf549e665fbe49ccfeebfc",
+          "ninfer-runtime.dll": "33263e76ed520ded923410dd48a86dda1dfd8bf41a917209c36e74554b7ef9eb",
+          "ninfer_kernels.dll": "b81f146a70a7975b5febd95e12bafc2798012fa52ee11b7fdd316422f073962b"
+        },
+        "candidate": {
+          "ninfer-serve.exe": "2574a44f3b3b0434bf03541758c75356e62a58fcf85b5160b55163827e881c1d",
+          "ninfer-runtime.dll": "1cb83e7bafe7a1e87a8c0d632dd883a12592be2ae1a1ab627420b7fcd7bc1b18",
+          "ninfer_kernels.dll": "a1c8a0dfef681cf5d68bd68cdb81bef31c175ed6302161751c3a2d480b47090a"
+        }
+      },
+      "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+      "reference_sha256": "7a20efe2643934ca647daa370513629576f631bf0c0514217f60e48ef8b97242",
+      "host_mib": 8192,
+      "physical_kv": 196608,
+      "board_floor_mib": 768,
+      "experimental_flags": "off",
+      "duration_seconds": 900,
+      "rep": 1,
+      "seed": 20042,
+      "order": [
+        "candidate",
+        "control"
+      ],
+      "prefill_align": true,
+      "repeated_fixture": true
+    },
+    {
+      "sha256": {
+        "control": {
+          "ninfer-serve.exe": "e3a7525b6f3a161d35d27772561eff399cf6bbd6ddcf549e665fbe49ccfeebfc",
+          "ninfer-runtime.dll": "33263e76ed520ded923410dd48a86dda1dfd8bf41a917209c36e74554b7ef9eb",
+          "ninfer_kernels.dll": "b81f146a70a7975b5febd95e12bafc2798012fa52ee11b7fdd316422f073962b"
+        },
+        "candidate": {
+          "ninfer-serve.exe": "2574a44f3b3b0434bf03541758c75356e62a58fcf85b5160b55163827e881c1d",
+          "ninfer-runtime.dll": "1cb83e7bafe7a1e87a8c0d632dd883a12592be2ae1a1ab627420b7fcd7bc1b18",
+          "ninfer_kernels.dll": "a1c8a0dfef681cf5d68bd68cdb81bef31c175ed6302161751c3a2d480b47090a"
+        }
+      },
+      "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+      "reference_sha256": "7a20efe2643934ca647daa370513629576f631bf0c0514217f60e48ef8b97242",
+      "host_mib": 8192,
+      "physical_kv": 196608,
+      "board_floor_mib": 768,
+      "experimental_flags": "off",
+      "duration_seconds": 900,
+      "rep": 2,
+      "seed": 30042,
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "prefill_align": true,
+      "repeated_fixture": true
+    }
+  ]
+}

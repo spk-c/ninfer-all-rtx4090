@@ -1,0 +1,95 @@
+{
+  "configuration": {
+    "sha256": {
+      "control": {
+        "ninfer-serve.exe": "e3a7525b6f3a161d35d27772561eff399cf6bbd6ddcf549e665fbe49ccfeebfc",
+        "ninfer-runtime.dll": "33263e76ed520ded923410dd48a86dda1dfd8bf41a917209c36e74554b7ef9eb",
+        "ninfer_kernels.dll": "b81f146a70a7975b5febd95e12bafc2798012fa52ee11b7fdd316422f073962b"
+      },
+      "candidate": {
+        "ninfer-serve.exe": "020a9214054fa6ed535a6b8e295fd627749803899e3dd214422380e332d76df0",
+        "ninfer-runtime.dll": "8ffdc97a88f3669924fa26c8b18688a45d6fa14f16c3b65c01cc178c9d0d50f1",
+        "ninfer_kernels.dll": "a1c8a0dfef681cf5d68bd68cdb81bef31c175ed6302161751c3a2d480b47090a"
+      }
+    },
+    "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+    "host_mib": 8192,
+    "physical_kv": 196608,
+    "pairs": 1,
+    "board_floor_mib": 768,
+    "prompt_sha256": "3821fd49458a017d19739d15cef0da439b0fa7b78d0c16806c7a10e066e5d69e",
+    "expected_output_sha256": "939ed8966d268ee0f7f37afdde8b08fac1b38c97b525a93d12755e9d48827c7b",
+    "candidate_only": true,
+    "candidate_first": false
+  },
+  "result": {
+    "pass": true,
+    "minimum_board_free_mib": 1588.0,
+    "allowance": 0,
+    "configured_headroom_mib": null,
+    "images": [
+      {
+        "size": [
+          512,
+          512
+        ],
+        "correct": true,
+        "wall_s": 0.4220000000004802
+      },
+      {
+        "size": [
+          1920,
+          1080
+        ],
+        "correct": true,
+        "wall_s": 0.9369999999998981
+      },
+      {
+        "size": [
+          3840,
+          2160
+        ],
+        "correct": true,
+        "wall_s": 4.343000000000757
+      }
+    ],
+    "text": [
+      {
+        "wall_s": 84.57799999999952,
+        "output_sha256": "939ed8966d268ee0f7f37afdde8b08fac1b38c97b525a93d12755e9d48827c7b",
+        "prompt_tokens": 195584,
+        "output_tokens": 1024,
+        "cached_tokens": 0,
+        "timings": {
+          "cache_n": 0,
+          "draft_n": 1012,
+          "draft_n_accepted": 980,
+          "predicted_ms": 2330.1321000000003,
+          "predicted_n": 1024,
+          "predicted_per_second": 439.03090301189354,
+          "prompt_ms": 82163.1982,
+          "prompt_n": 195584,
+          "prompt_per_second": 2380.433141415861
+        }
+      },
+      {
+        "wall_s": 6.796999999998661,
+        "output_sha256": "939ed8966d268ee0f7f37afdde8b08fac1b38c97b525a93d12755e9d48827c7b",
+        "prompt_tokens": 195584,
+        "output_tokens": 1024,
+        "cached_tokens": 188416,
+        "timings": {
+          "cache_n": 188416,
+          "draft_n": 1012,
+          "draft_n_accepted": 980,
+          "predicted_ms": 2420.1086,
+          "predicted_n": 1024,
+          "predicted_per_second": 422.708303255482,
+          "prompt_ms": 4332.1597,
+          "prompt_n": 7168,
+          "prompt_per_second": 1654.6019760074864
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,692 @@
+[
+  {
+    "functional_pass": true,
+    "arms": {
+      "control": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 50.53100000001723,
+        "minimum_board_free_mib": 1839.0,
+        "pass": true,
+        "max_prompt_tokens": 38271,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 29.46899999998277,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 17.45300000003772,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 3.6089999999967404,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      },
+      "candidate": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 51.82799999997951,
+        "minimum_board_free_mib": 1845.0,
+        "pass": true,
+        "max_prompt_tokens": 38214,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 28.34399999998277,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 20.01600000000326,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 3.4679999999934807,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      }
+    },
+    "rep": 0,
+    "configuration": {
+      "cli_version": "0.25.3",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "cli_package_sha256": "1f2051a318ae5254114ca8e9f7bc46360834e751e2086f336b661d0ee2ef3c48",
+      "node_version": "v26.12.1",
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "rep": 0,
+      "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+      "host_mib": 8192,
+      "physical_kv": 196608
+    }
+  },
+  {
+    "functional_pass": true,
+    "arms": {
+      "candidate": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 53.64100000000326,
+        "minimum_board_free_mib": 1578.0,
+        "pass": true,
+        "max_prompt_tokens": 38286,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 30.375,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 18.93800000002375,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 4.327999999979511,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      },
+      "control": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 54.0,
+        "minimum_board_free_mib": 1727.0,
+        "pass": true,
+        "max_prompt_tokens": 38249,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 31.42199999996228,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 18.84299999999348,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 3.735000000044238,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      }
+    },
+    "rep": 1,
+    "configuration": {
+      "cli_version": "0.25.3",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "cli_package_sha256": "1f2051a318ae5254114ca8e9f7bc46360834e751e2086f336b661d0ee2ef3c48",
+      "node_version": "v26.12.1",
+      "order": [
+        "candidate",
+        "control"
+      ],
+      "rep": 1,
+      "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+      "host_mib": 8192,
+      "physical_kv": 196608
+    }
+  },
+  {
+    "functional_pass": true,
+    "arms": {
+      "control": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 53.06299999996554,
+        "minimum_board_free_mib": 1610.0,
+        "pass": true,
+        "max_prompt_tokens": 38313,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 30.32799999997951,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 18.875,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 3.85999999998603,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      },
+      "candidate": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 55.07800000003772,
+        "minimum_board_free_mib": 1758.0,
+        "pass": true,
+        "max_prompt_tokens": 38222,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 31.45300000003772,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 19.875,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 3.75,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      }
+    },
+    "rep": 2,
+    "configuration": {
+      "cli_version": "0.25.3",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "cli_package_sha256": "1f2051a318ae5254114ca8e9f7bc46360834e751e2086f336b661d0ee2ef3c48",
+      "node_version": "v26.12.1",
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "rep": 2,
+      "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+      "host_mib": 8192,
+      "physical_kv": 196608
+    }
+  },
+  {
+    "functional_pass": true,
+    "arms": {
+      "candidate": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 81.95400000002701,
+        "minimum_board_free_mib": 1749.0,
+        "pass": true,
+        "max_prompt_tokens": 38192,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 30.54700000002049,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 46.82799999997951,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 4.579000000027008,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      },
+      "control": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 56.0,
+        "minimum_board_free_mib": 1774.0,
+        "pass": true,
+        "max_prompt_tokens": 38253,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 31.64100000000326,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 20.375,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 3.9839999999967404,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      }
+    },
+    "rep": 3,
+    "configuration": {
+      "cli_version": "0.25.3",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "cli_package_sha256": "1f2051a318ae5254114ca8e9f7bc46360834e751e2086f336b661d0ee2ef3c48",
+      "node_version": "v26.12.1",
+      "order": [
+        "candidate",
+        "control"
+      ],
+      "rep": 3,
+      "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+      "host_mib": 8192,
+      "physical_kv": 196608
+    }
+  },
+  {
+    "functional_pass": true,
+    "arms": {
+      "control": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 58.59299999999348,
+        "minimum_board_free_mib": 1778.0,
+        "pass": true,
+        "max_prompt_tokens": 38243,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 32.18700000003446,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 22.56299999996554,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 3.8429999999934807,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      },
+      "candidate": {
+        "correct_tasks": 3,
+        "requests": 6,
+        "wall_s": 83.01600000000326,
+        "minimum_board_free_mib": 1952.0,
+        "pass": true,
+        "max_prompt_tokens": 38321,
+        "engine_comparison": {
+          "max_context": 196608,
+          "kv_capacity": 196608,
+          "kv_cache": "rotated-k8g64-v4g32",
+          "prefill_chunk": 4096,
+          "max_concurrency": 1,
+          "speculative_backend": "dflash2",
+          "speculative_draft_window": 7,
+          "ngram_draft_window": 24,
+          "ngram_min_match": 12,
+          "gdn_state_fp16": true,
+          "cuda_graph": true
+        },
+        "scores": [
+          {
+            "tag": "read",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 1,
+            "terminal_success": true,
+            "wall_s": 31.42200000002049,
+            "exit_status": 0,
+            "requests": 3,
+            "server_pass": true
+          },
+          {
+            "tag": "generate",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 46.75,
+            "exit_status": 0,
+            "requests": 2,
+            "server_pass": true
+          },
+          {
+            "tag": "repeat",
+            "correct": true,
+            "answer_correct": true,
+            "tools_correct": true,
+            "tool_calls": 0,
+            "terminal_success": true,
+            "wall_s": 4.8439999999827705,
+            "exit_status": 0,
+            "requests": 1,
+            "server_pass": true
+          }
+        ]
+      }
+    },
+    "rep": 4,
+    "configuration": {
+      "cli_version": "0.25.3",
+      "cli_sha256": "3c53a220bdf124e8ef9fd28cd3465c761a2a466deb6dc6a97272d0a6d1121f59",
+      "cli_package_sha256": "1f2051a318ae5254114ca8e9f7bc46360834e751e2086f336b661d0ee2ef3c48",
+      "node_version": "v26.12.1",
+      "order": [
+        "control",
+        "candidate"
+      ],
+      "rep": 4,
+      "launcher_sha256": "b57c4b1ab6865bc1a79ea7d917c17633c811bf0bfcf1f6fa17fcae45bf819c53",
+      "host_mib": 8192,
+      "physical_kv": 196608
+    }
+  }
+]
