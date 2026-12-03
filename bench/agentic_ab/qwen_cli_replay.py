@@ -21,6 +21,7 @@ from adaptive_replay import arm_arguments, arg_value, require_window, engine_ide
 from graph_budget_replay import available_host_mib, require_host_headroom
 from roadmap_build_replay import binary_manifest, board_min, HOST_MIB, KV_CAPACITY, BOARD_FLOOR
 from fused_copy_replay import digest, FATAL
+from cli_request_capture import start_capture
 
 PROMPTS=(
     ("read","Use the read_file tool to read records.py, then report the exact arithmetic expression in record_0017. Do not execute code or use any other tool. Give only the expression."),
@@ -170,7 +171,9 @@ def stop(proc):
             proc.wait(timeout=10)
 
 
-def run(cfg,exe,cli,d,port,rep):
+def run(cfg,exe,cli,d,port,rep,capture_port=None):
+    if capture_port is not None:
+        require_window(capture_port)
     require_window(port)
     require_host_headroom(available_host_mib(),HOST_MIB)
     d.mkdir()
@@ -186,7 +189,8 @@ def run(cfg,exe,cli,d,port,rep):
     launch=arm_arguments(cfg["Arguments"],adaptive=False,host_mib=HOST_MIB,
                          kv_capacity=KV_CAPACITY,port=port,journal=journal)
     model=arg_value(launch,"--model-id")
-    settings=make_settings(model,port)
+    client_port=port if capture_port is None else capture_port
+    settings=make_settings(model,client_port)
     (home/"settings.json").write_text(json.dumps(settings,indent=2),encoding="utf-8")
     # Also isolate the ordinary OS home/settings lookup for older CLI builds.
     user_home=d/"user-home"
@@ -206,7 +210,7 @@ def run(cfg,exe,cli,d,port,rep):
         QWEN_HOME=str(home),QWEN_RUNTIME_DIR=str(runtime),
         QWEN_CODE_SYSTEM_SETTINGS_PATH=str(syssettings),QWEN_CODE_SYSTEM_DEFAULTS_PATH=str(syssettings),
         ROADMAP_LOCAL_API_KEY="local-benchmark-only",OPENAI_API_KEY="local-benchmark-only",
-        OPENAI_BASE_URL=f"http://127.0.0.1:{port}/v1",NO_PROXY="127.0.0.1,localhost",
+        OPENAI_BASE_URL=f"http://127.0.0.1:{client_port}/v1",NO_PROXY="127.0.0.1,localhost",
         QWEN_CODE_MODELS_DEV="0",QWEN_CODE_MODELS_DEV_REFRESH="0",CI="true")
     node=shutil.which("node")
     if not node:
@@ -226,7 +230,7 @@ def run(cfg,exe,cli,d,port,rep):
     (d/"meta.json").write_text(json.dumps(manifest,indent=2))
     gpu="timestamp,temperature.gpu,clocks.current.sm,clocks.current.memory,power.limit,power.draw,memory.used,memory.free,utilization.gpu"
     scores=[]
-    proc=monitor=None
+    proc=monitor=capture=None
     with (d/"server.log").open("xb") as log,(d/"gpu.csv").open("xb") as gpu_log:
         try:
             monitor=sp.Popen(["nvidia-smi","--query-gpu="+gpu,"--format=csv","-lms","250"],
@@ -245,6 +249,8 @@ def run(cfg,exe,cli,d,port,rep):
             identity=engine_identity(start,adaptive=False,host_mib=HOST_MIB,kv_capacity=KV_CAPACITY)
             if start["memory"]["available_after_startup_bytes"]<BOARD_FLOOR*2**20:
                 raise RuntimeError("startup board reserve below floor")
+            if capture_port is not None:
+                capture=start_capture(capture_port,port,d/"captured-requests")
             sid=str(uuid.uuid4())
             common=[node,str(cli),"--model",model,"--approval-mode","plan",
                     "--core-tools","read_file","--max-session-turns","8","--max-wall-time","100",
@@ -271,18 +277,24 @@ def run(cfg,exe,cli,d,port,rep):
                 print(tag,score["correct"],wall,flush=True)
                 if not score["correct"]:break
         finally:
+            if capture is not None:
+                capture.shutdown()
+                capture.server_close()
             stop(proc)
             stop(monitor)
     fatal=[x for x in FATAL if x in (d/"server.log").read_text(encoding="utf-8",errors="replace").lower()]
     reserve=board_min(d/"gpu.csv")
     terminal=[x for x in rows(journal) if x["event"] in ("request_done","request_error","request_rejected")]
-    result={"scores":scores,"correct_tasks":sum(x["correct"] for x in scores),
+    captured_count=None if capture is None else capture.sequence
+    result={"captured_requests":captured_count,
+            "scores":scores,"correct_tasks":sum(x["correct"] for x in scores),
             "wall_s":sum(x["wall_s"] for x in scores),"engine_comparison":identity,
             "minimum_board_free_mib":reserve,"fatal_diagnostics":fatal,"requests":len(terminal),
             "max_prompt_tokens":max((x.get("result",{}).get("prompt_tokens",0) for x in terminal),default=0),
             "pass":len(scores)==3 and all(x["correct"] for x in scores) and not fatal and
                    reserve>=BOARD_FLOOR and digest(source)==manifest["fixture_sha256"] and
-                   len(terminal)==sum(x["requests"] for x in scores)}
+                   len(terminal)==sum(x["requests"] for x in scores) and
+                   (captured_count is None or captured_count==len(terminal))}
     (d/"result.json").write_text(json.dumps(result,indent=2))
     return result
 
@@ -295,8 +307,11 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--rep",type=int,choices=range(5),default=0)
     p.add_argument("--port",type=int,default=18589)
+    p.add_argument("--capture-port",type=int,help="opt-in capture of synthetic CLI request bodies on a separate loopback port")
     a=p.parse_args()
     if os.name!="nt" or not 1024<=a.port<=65535:p.error("native Windows required")
+    if a.capture_port is not None and (not 1024<=a.capture_port<=65535 or a.capture_port==a.port):
+        p.error("capture requires a different unprivileged loopback port")
     cfg=json.loads(a.launcher.read_text(encoding="utf-8-sig"))
     binaries={"control":Path(cfg["Executable"]).resolve(strict=True),
               "candidate":a.candidate.resolve(strict=True)}
@@ -322,7 +337,8 @@ def main():
         "cli_sha256":cli_hash,"cli_package_sha256":package_hash,
         "cli_bundle":bundle,"node_version":node_version,
         "binaries":manifests,"order":order,"rep":a.rep,
-        "launcher_sha256":digest(a.launcher),"host_mib":HOST_MIB,"physical_kv":KV_CAPACITY},indent=2))
+        "launcher_sha256":digest(a.launcher),"host_mib":HOST_MIB,"physical_kv":KV_CAPACITY,
+        "capture_port":a.capture_port},indent=2))
     result={"arms":{}}
     try:
         for name in order:
@@ -331,7 +347,7 @@ def main():
                     binary_manifest(binaries[name])!=manifests[name]):
                 raise RuntimeError("binary or CLI changed during replay")
             print(name,flush=True)
-            result["arms"][name]=run(cfg,binaries[name],cli,out/name,a.port,a.rep)
+            result["arms"][name]=run(cfg,binaries[name],cli,out/name,a.port,a.rep,a.capture_port)
             (out/"result.json").write_text(json.dumps(result,indent=2))
             if cli_manifest(cli)!=bundle or binary_manifest(binaries[name])!=manifests[name]:
                 raise RuntimeError("binary or CLI changed during arm")

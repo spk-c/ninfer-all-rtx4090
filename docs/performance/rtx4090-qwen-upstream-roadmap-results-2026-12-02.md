@@ -3120,3 +3120,46 @@ tests. Full five-pair result pending. Existing three timed pairs
 passed functional gates but not the5% performance target. Real
 Huihui targeted regression and final packaging gates remain open.
 No runtime edits, deployment, push or release.
+
+
+## Fifty-third handoff: five real CLI pairs and long-thinking diagnosis
+
+All five short Qwen Code0.25.3 pairs passed, 30/30 scored tasks
+and60/60 terminal server requests, fixed effective engine settings,
+same frozen binary/CLI manifests. RC2/candidate wall seconds:
+50.531/51.828,54.000/53.641,53.063/55.078,56.000/81.954,
+58.593/83.016. Paired median+3.79737%; total272.187/325.517s.
+This fails the intended short-run practical speed screen; do not
+promote as a faster agent-coding build. All answers correct, but
+work differs; not a matched-token kernel benchmark.
+Minimum board-free control1610MiB/candidate1578MiB.
+Two candidate outliers in reps3/4 request4 reached the full16384
+thinking budget, with17825/17905 completion tokens. RC2 corresponding
+thinking209/806. Candidate rep3 request4: prefill8.666s,
+decode34.027s, ngram accepted15437 of16087 drafted, total42.716s;
+RC2 prefill8.759s,decode7.062s,total15.832s. Ngram acceptance alone
+does not prove a numerical or proposer defect. Reasoning-loop guard
+is opt-in and off in these runs; reported loop_detected=false is
+not evidence that a loop was absent. Request4 has eight messages,
+20000 requested output tokens, and request5 drops to four messages;
+consistent with internal context compaction, not yet proved from
+raw payload. The isolated fixture deliberately uses autoCompactThreshold
+0.1, so do not equate its frequency with the user's production settings.
+No original raw request bodies retained; no exact replay of historical
+outliers possible. Do not silently lower thinking budgets or change
+production profile.
+
+Add opt-in cli_request_capture.py and --capture-port to isolated CLI
+benchmark. Loopback-only synthetic request relay, exact JSON body
+bytes and SHA256, draft-session correlation, no authorization header
+capture/forwarding, incremental SSE relay, allowlisted paths,
+16MiB request bound. Not a production proxy or OS sandbox.
+New local transport tests verify body/header/stream preservation and
+rejected paths; selected suite36/36 passed. Capture request count must
+match terminal server records for a qualified arm. New diagnostic
+capture pair job_66a904fe97eb uses existing launcher, frozen binaries,
+backend18589/proxy18590, same synthetic fixture, no runtime arithmetic
+changes. Output cli-capture-pair0{.log,/config.json,/per-arm
+captured-requests}. Proxy overhead makes timing a separate diagnostic.
+Exact same-body replay and opt-in conclude guard experiment still
+pending; guard not enabled in production. No push/release.
