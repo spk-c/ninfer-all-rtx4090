@@ -2561,3 +2561,70 @@ passed, separate scorer+timed suite24/24 (16 overlapping,
 Pending fresh server rebuild and first 900s A/B pair, two
 further counterordered pairs and actual CLI qualification.
 No production launch changes, merge, push or release.
+
+
+## Fortieth handoff: first 900s pair completed and common-work analysis
+
+Native serving build10/10 successful at c06fea3e5.
+Timed agent pair0 completed both windows, frozen RC2 first,
+candidate second. Same physical/logical196608, fixed8GiB,
+RK8V4, FP16, K7/N24, original prefill alignment; experiments
+off. Functional, settings and safety gates all passed.
+| Metric | RC2 | Candidate |
+| --- | ---: | ---: |
+| Correct tasks within900s | 217 | 220 |
+| Correct/all started incl overrun | 218/218 | 221/221 |
+| Joined completed requests | 1087/1087 | 1102/1102 |
+| Elapsed including final task s | 901.522 | 900.427 |
+| Minimum sampled board-free MiB | 1482 | 1937 |
+| Client TTFT P50 ms | 44.973 | 49.398 |
+| Client TTFT P95 ms | 66.591 | 68.315 |
+| Output gap P95 ms | 241.294 | 233.412 |
+| Queue wait P95 ms | 5.582 | 5.297 |
+| Completion tokens (all work) | 168046 | 170364 |
+
++1.3825% completed tasks/window. One pair, warm repeated
+fixtures, no >=5% confirmed improvement. Board minimum is
+sampled and board-wide, not a measured reduction in process
+allocation. Both servers no fatal diagnostics.
+
+Original exact_common_tasks=0/217 is a strict raw JSON
+hash result. Investigate before interpreting it as different
+model outputs: src/serve/openai_chat_response.cpp creates
+new_openai_chat_tool_call_id() for generated tool calls,
+src/serve/openai_common.cpp uses random_device-seeded
+mt19937_64 to produce call_ IDs. ArmClient.assistant_message
+includes these IDs, and later request history includes the
+correlated tool_call_id. Thus even identical tool behavior
+can create different raw hashes. Original raw hashes and
+verdict remain unchanged. No token identity assertion from
+this observation; original payloads were not retained.
+
+New offline analyze_timed_common_work.py compares all
+common started tasks (including the completed overrun),
+deterministic seeds/stages, exact tool events (arguments
+and tool result SHA256), expressions, test scores, usage and
+all observed work counters. Refuses incomplete/duplicate
+request evidence, reports action/schedule mismatches
+separately, and keeps raw hash matches separate.
+Pair0: 218/218 common task scores and tools identical,
+1087/1087 common requests identical in all14 measured work
+fields. Same completion168046, thinking92838, computed
+prefill205697, cached31489314, drafted257940, accepted132605,
+host restore128707463168 bytes, decode rounds35368.
+Raw input hashes290/1087, raw output362/1087.
+Common request wall sum900.364825 vs887.842078 s
+(-1.39085%); this is matched observable work, not isolated
+kernel timing or exact token identity. Same full set of
+common requests, no filtering on raw hash matches.
+Evidence timed-agent-900s-pair0/{config.json,result.json,
+common-work.json,per-arm metrics/journals/scores}.
+12 new analysis tests; selected suite170/170 passed,
+including original scorer and metric tests. No changes
+to running benchmark code or runtime in this handoff.
+Counterordered pair1 (candidate then RC2, seed20042) launched
+using unchanged driver and binaries, job_ e026a778832a
+(remove space in job ID), timeout3000s. Pending
+timed-agent-900s-pair1.log and result.json.
+Final third pair, Wavecut long replay, actual CLI and full
+relevant native suite still open. Production unchanged.
