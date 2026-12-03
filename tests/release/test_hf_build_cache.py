@@ -404,6 +404,27 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(len(self.prune(dry_run=True)), 2)
         self.assertEqual(self.bucket.files, before)
 
+    def test_all_supported_toolkits_survive_newer_master_writes(self):
+        families = []
+        for cuda in ('12.9.2', '13.4.3'):
+            families.append(f'rtx4090-linux-debian13-cuda{cuda}-sm89-v1')
+            base = f'rtx4090-windows-cuda{cuda}-sm89-v1'
+            families.extend([f'{base}-shard-{i}' for i in range(4)] + [f'{base}-package', f'{base}-vcpkg'])
+        for family in families:
+            self.save(family, CACHE.MASTER)
+        backups = []
+        for platform in ('linux', 'windows'):
+            for cuda in ('12.9', '13.4'):
+                backup = f"{CACHE.AREAS['native-artifacts']}/{CACHE.ref_key(CACHE.MASTER)}/ninfer-{platform}-x64-cuda{cuda}-sm89/7/COMPLETE.json"
+                self.bucket.write(backup, b'{}')
+                backups.append(backup)
+        self.advance(10)
+        self.save(families[-1], CACHE.MASTER)
+        self.bucket.write(backups[-1], b'{}')
+        self.prune()
+        self.assertTrue(all(self.kept(family, CACHE.MASTER) for family in families))
+        self.assertTrue(all(backup in self.bucket.files for backup in backups))
+
     def test_artifact_backup_root_belongs_to_retention(self):
         spec = importlib.util.spec_from_file_location(
             'artifact_backup', Path(__file__).resolve().parents[2] / '.github/scripts/archive-linux-artifact.py')
@@ -412,7 +433,7 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(backup.ROOT, CACHE.AREAS['native-artifacts'])
 
     def test_only_master_retention_workflow_deletes_in_actions(self):
-        workflow = 'iamwavecut/ninfer-all/.github/workflows/build-cache-retention.yml'
+        workflow = 'spk-c/ninfer-all-rtx4090/.github/workflows/build-cache-retention.yml'
         with patch.dict(os.environ, GITHUB_ACTIONS='true', GITHUB_WORKFLOW_REF=workflow + '@refs/heads/master'):
             CACHE.require_retention_job()
         for ref in (workflow + '@refs/heads/other',
