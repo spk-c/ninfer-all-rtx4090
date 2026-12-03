@@ -3533,3 +3533,41 @@ the usable Huihui artifact and a zero-byte Inkling Rank1
 experimental placeholder; the latter cannot qualify real-model
 compatibility. Other model locations not exhaustively searched.
 Do not download or reconvert a model merely to fill a skip.
+
+
+## Sixty-third handoff: first native batch and package provenance
+
+Native batch0 v2 completed267/267,214 pass/53 historical skips,
+zero failures/new skips, exit0, complete JUnit and frozen hash
+verification. Aggregate267/440. Started batch1 (10 attention
+tests) job_d322fbad9b56, cap3300s remote/3000s batch.
+No additional long agent-coding sessions.
+
+R17.4: confirmed flat open-addressed BPE merge table already
+present in current src/models/qwen3_5/frontend/tokenizer.h;
+sergiuszm b158afe29 is in history. Do not duplicate the port.
+
+R19.4/R22.3: Windows packager previously read current Git HEAD
+for BUILD-INFO while a test-only build could restamp the generated
+header and leave old portable launchers intact. Observed real
+server --version 2026-11-27.2+rtx4090-v0.1.9-72-g783159b3f;
+test header rtx4090-qwen-roadmap+rtx4090-v0.1.9-77-g2a5fe6772;
+current HEAD11599e1a7. Add windows-release-identity.ps1,
+invoked before package output replacement: resolve stamped
+Git identity to exact source revision, reject unknown/stale or
+dirty-as-clean identity, compare all six actual launcher version
+strings with stamped version/build ID under clean PATH. Preserve
+existing backend identity/help, PE, device image and archive checks.
+BUILD-INFO includes build_id. Non-Git custom restamps no longer
+qualify for source-labeled Windows packages. Dirty packages still
+cannot prove exact uncommitted source identity. Selected release
+tests10/10 pass, including revision/describe, stale version,
+preflight order, DLL closure and universal assembly. Real
+build-tree guard correctly rejects both stale revision and stale
+launcher, release-identity-preflight.log. No package written.
+Full six-command rebuild and extracted package verification pending.
+
+Added current major-package status index
+rtx4090-upstream-roadmap-status-2026-12-03.md. This is not a
+claim that all subitems are finished. No runtime source edits,
+frozen native artifacts unchanged, no push/deployment/release.

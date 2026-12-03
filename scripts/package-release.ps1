@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $RepoRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'windows-release-identity.ps1')
 $BuildRoot = if ($env:NINFER_BUILD_ROOT) { $env:NINFER_BUILD_ROOT } else { Join-Path $RepoRoot 'build-ninja' }
 $BuildRoot = (Resolve-Path -LiteralPath $BuildRoot).Path
 $Cache = Get-Content -LiteralPath (Join-Path $BuildRoot 'CMakeCache.txt')
@@ -28,6 +29,8 @@ $CudaMajor = $CudaVersion.Split('.')[0]
 $Stamp = Get-Content -LiteralPath (Join-Path $BuildRoot 'generated\ninfer_build_id.h') -Raw
 if ($Stamp -notmatch '#define NINFER_VERSION "([^"]*)"') { throw 'The build id header records no version' }
 $Version = $Matches[1]
+if ($Stamp -notmatch '#define NINFER_BUILD_ID "([^"]*)"') { throw 'The build id header records no identity' }
+$BuildId = $Matches[1]
 if ($env:NINFER_VERSION -and $Version -ne $env:NINFER_VERSION) {
     throw "The build reports $Version, not the release tag $env:NINFER_VERSION"
 }
@@ -36,6 +39,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Cannot resolve the source revision' }
 $SourceState = @(& git -C $RepoRoot status --porcelain --untracked-files=no)
 if ($LASTEXITCODE -ne 0) { throw 'Cannot inspect source changes' }
 if ($env:GITHUB_ACTIONS -eq 'true' -and $SourceState.Count -ne 0) { throw 'CI source tree is modified' }
+Assert-WindowsReleaseBuildRevision -RepoRoot $RepoRoot -BuildId $BuildId -Revision $Revision -ModifiedSources ([bool]$SourceState.Count)
 $Suffix = if ($SourceState.Count) { '-dirty' } else { '' }
 $ProductName = "ninfer-windows-x64-cuda$CudaVersion-sm$($Archs -join '-')-$($Revision.Substring(0,12))$Suffix"
 $DistRoot = Join-Path $RepoRoot 'dist'
@@ -52,6 +56,7 @@ $BackendRoot = Join-Path $ProductRoot "backends\cuda$CudaMajor"
 foreach ($product in $Products) {
     if (-not (Test-Path -LiteralPath (Join-Path $BuildRoot $product))) { throw "Missing product: $product" }
 }
+Assert-WindowsReleaseLaunchers -BuildRoot $BuildRoot -Products $Products -Version $Version -BuildId $BuildId
 $Eula = Join-Path $CudaRoot 'EULA.txt'
 if (-not (Test-Path -LiteralPath $Eula)) { throw "Missing CUDA redistributable licence: $Eula" }
 New-Item -ItemType Directory -Force -Path $DistRoot | Out-Null
@@ -166,7 +171,7 @@ foreach ($product in $Products) {
         Write-Host "Startup check passed: $exe"
     } finally { $env:PATH = $savedPath }
 }
-@{ source_revision = $Revision; modified_sources = [bool]$SourceState.Count; version = $Version;
+@{ source_revision = $Revision; modified_sources = [bool]$SourceState.Count; version = $Version; build_id = $BuildId;
    cuda = $CudaVersion; cuda_compiler = $CudaVersionText; architectures = $Archs; platform = 'windows-x64';
    cuda_archive_ptx_pruned = ((Read-Cache 'NINFER_CUDA_PRUNE_PTX') -eq 'ON');
    kernel_dll = $KernelDll; layout = 'shared-runtime-v1'; commands = $Commands;
