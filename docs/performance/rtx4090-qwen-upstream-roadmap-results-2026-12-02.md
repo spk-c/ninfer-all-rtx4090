@@ -3046,3 +3046,38 @@ be reconstructed honestly; eventual combined coverage should
 explicitly label399 original console records and continuation
 JUnit evidence, retaining the original timeout as historical.
 No runtime edits, deployment, push or release.
+
+
+## Fifty-first handoff: softmax recheck passed, combined native evidence
+
+Frozen-artifact continuation has completed the original case268
+ninfer_softmax_attention_test successfully in445.19s, using
+the full original test command and1500s default timeout.
+No numerical tolerance or test scope changed. Earlier300.25s
+timeout retained as historical evidence. At the combined
+progress snapshot:399 original console records,7 continuation
+console records,349 passed,56 skipped,35 missing,0 currently
+failed/timeouts. This is405 distinct cases, not final coverage.
+Later continuation log reached10/42 completed, all passed.
+Post-run artifact hash verification and continuation XML still
+pending. The 445s runtime is longer than older audit results;
+those are not matched current baselines.
+
+New summarize_native_continuation.py validates strict CTest
+console ordinal, inventory index, test name and status; checks
+continuation selection and original inventory/artifact-manifest
+hashes, preserves each original/retry history. Final verdict
+requires complete continuation JUnit matching its console and
+summary and successful completion without post-run hash errors.
+Original interrupted run remains console-only evidence; no
+fabricated full JUnit. The first parser test exposed CTest's
+lack of whitespace before ***Skipped/***Timeout; corrected
+optional spacing, then all25 selected driver/accounting tests
+passed (nine new). Ran actual evidence into
+native-coverage-progress.json. No complete coverage claimed.
+Repointed the isolated CPU CI handoff to the continuation
+summary (original summary never generated); launched finite
+job_d94b12102ff1 with1800s wait and600s pytest cap. It requires
+an exclusive window and preserves both earlier controller
+failures. Results pending. No runtime source, production
+installation, push or release changes.
