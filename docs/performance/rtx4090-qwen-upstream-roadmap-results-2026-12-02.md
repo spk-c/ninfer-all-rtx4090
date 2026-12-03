@@ -1994,3 +1994,100 @@ pipeline/tiling, or split scheduling rather than more small
 nibble instruction substitutions. No runtime edits in this
 handoff. All prior Python regression results remain valid;
 no new Python suite result claimed here.
+
+
+## Thirty-first handoff: prompt pipeline resource screen and hardware counters
+
+Generate SM89-only four- and eight-warp single-stage
+copies of the current packed RK8V4 fast prompt kernel.
+No production source edit. Original two-stage eight-warp
+kernel is control. All kernel arithmetic and operation
+order per row retained; generated candidate changes only
+name and shape alias. Reuse randomized packed cache,
+nonaligned boundary/overflow-scale fixtures and event
+timing from nibble screen. Record cudaFuncGetAttributes
+and cudaOccupancyMaxActiveBlocksPerMultiprocessor, 3 warmups,
+15 alternating event samples; two separate processes.
+Both processes completed all 14 parity cases (28 total),
+all output elements finite and bit-identical.
+| Shape | Registers/thread | Dynamic shared B | Max active blocks/SM | Local B/thread |
+| --- | ---: | ---: | ---: | ---: |
+| 8 warp, two-stage | 255 | 84992 | 1 | 0 |
+| 4 warp, one-stage | 255 | 42496 | 2 | 0 |
+| 8 warp, one-stage | 255 | 58880 | 1 | 0 |
+
+Two four-warp resident blocks yield the same theoretical
+eight resident warps as one eight-warp block, not doubled
+warp occupancy. This is a CUDA occupancy API estimate,
+not achieved occupancy. Timing medians ms, separate
+matched control for each candidate:
+| Visible keys | 4w control/candidate run 1 | run 2 | 8w control/candidate run 1 | run 2 |
+| --- | ---: | ---: | ---: | ---: |
+| 4096 | 1.01478/1.01581 | 0.953344/0.971392 | 1.37523/1.08726 | 0.954368/1.02179 |
+| 32768 | 15.4102/15.4614 | 15.5483/15.9875 | 14.9678/16.1901 | 15.3098/16.7363 |
+| 131072 | 65.8852/68.9664 | 65.1489/67.8103 | 64.8878/71.0859 | 64.0317/69.0780 |
+| 196608 | 91.3162/96.7955 | 91.2425/96.8049 | 90.6721/98.7402 | 98.1463/106.435 |
+
+Single-stage four-warp narrows the prior four-warp
+disadvantage, but remains about 4-6% slower at long
+contexts. Eight-warp single-stage slower at long context;
+short-context run1 improvement not replicated. No register
+reduction. Retain original two-stage schedule, no
+integration. Do not compare absolute timings across
+different test runs as a controlled speedup. Evidence
+prompt-pipeline/{build.log,run1.csv,run2.csv,generated source}.
+Generator validates original source anchors; four new
+tests check exact reconstruction, launch shape and source
+drift rejection. Selected suite 111/111 passed.
+
+Next diagnostic profile_prompt_kernel.py launches
+Nsight Compute 2026.3.1 against the existing public
+attention probe. Fixed D256/H24/KV4 RK8V4 B1 W4096,
+visible 4096 and 131072, physical capacity196608,
+fragmented cache, eager cold append, fast prompt,
+unsplit, verified eight-warp trace. Capture only
+one matching kernel after warmup and cudaProfilerStart.
+Collect LaunchStats, Occupancy, SpeedOfLight,
+SchedulerStats, WarpStateStats, MemoryWorkloadAnalysis.
+No clock locking or power change; kernel replay with
+cache-control all. Replay duration not a throughput
+measurement. Export full NCU reports and metric CSV;
+job launched, results pending in prompt-ncu/ and
+prompt-ncu.log. No runtime edits, production install,
+merge, push or release.
+
+NCU short-context capture succeeded (16 replay passes,
+verified 8w/1 split). The first driver stopped during export
+discovery because this NCU version writes compressed
+.ncu-repz instead of .ncu-rep. Accept exactly one of either
+extension, preserving the initial report. Restart the
+two-context counter screen in fresh prompt-ncu-v2/ and
+prompt-ncu-v2.log. Native metrics evaluation is still
+pending; no performance conclusions from that capture.
+
+Corrected NCU run completed both captures and CSV imports
+(61 and 60 rows). Actual 8w/unsplit dispatch verified.
+| Counter | 4096 visible | 131072 visible |
+| --- | ---: | ---: |
+| Achieved occupancy | 16.49% | 16.66% |
+| Active warps per SM | 7.91 | 8.00 |
+| SM throughput | 54.24% | 59.40% |
+| DRAM throughput | 9.66% | 5.13% |
+| L2 hit rate | 92.43% | 94.87% |
+| No eligible warp | 46.85% | 38.67% |
+| Eligible warps/scheduler | 0.74 | 0.87 |
+| Local/shared spills | 0/0 | 0/0 |
+| Block limit registers/shared | 1/1 | 1/1 |
+This indicates limited warp-level latency hiding rather
+than saturation of external DRAM. Register and shared
+limits both bind; reducing only shared memory did not
+increase resident warps. NCU SM throughput is not tensor
+pipe utilization specifically. Detailed per-reason stall
+breakdown was not present in the exported details rows.
+SM/DRAM frequencies differed (2.51/11.49 vs 2.13/9.27 GHz);
+do not compare NCU durations as throughput. Next candidate
+needs an actual reduction in live accumulator/fragment
+registers together with viable shared-memory footprint,
+or a different CTA/warp scheduling strategy; no speedup
+claim. Full evidence prompt-ncu-v2/{results.json,*.ncu-repz,
+*-details.csv,*.command.json,*.log}.
