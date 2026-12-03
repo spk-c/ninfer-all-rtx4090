@@ -2911,3 +2911,39 @@ All34 unique planned targets verified against actual Ninja help;
 Retain original failed build log and summary; no native test
 result from this failed attempt. Retry isolated full native
 build/CTest with corrected driver. No product runtime change.
+
+
+## Forty-seventh handoff: full native build completed and CPU CI environment
+
+Corrected native-release-full-v2 build completed70/70 compile/link
+and staging steps with34 verified targets. CTest inventory and
+executable argument checks succeeded, serial execution started.
+At first inspection180/440 tests had completed; later log reached
+196/440, no failures observed in that prefix, normal artifact-
+dependent skips retained. Full CTest result is pending, not a pass.
+Job_e69adafe0f71; evidence native-release-full-v2/{build.log,
+inventory-before.json,inventory-after.json,test-artifact-hashes.json,
+ctest.log,ctest.xml,cases.json,summary.json} as files become available.
+
+Create ignored ci-python-venv with system-site-packages to reuse
+existing CPU test dependencies; install missing tokenizers0.23.3,
+transformers5.25.1 and pip-resolved dependencies into that venv,
+not the user's main Python. Dependency install succeeded, log
+ci-python-dependencies.log. No package updates in the production
+environment. The isolated venv deliberately shares existing
+system packages, not a hermetic dependency lock.
+
+Finite local controller job_f40bf78d2727 waits for the current
+native summary and free GPU/CPU test window (bounded1800s,
+available host RAM>=12GiB, no ctest process); then executes
+the full CI artifact/convert/reference/pods and offline
+top-level Python suites using the isolated venv. CUDA hidden,
+CPU threads2, Hugging Face model downloads offline, installed
+package versions captured. No overlapping native inference.
+Explicit live structured-output script excluded; separately
+requires actual model/server. Results pending
+python-ci-full/{config.json,packages.txt,preflight.txt,pytest.log,
+pytest.xml,status.json} and post-native-python-ci-controller.log.
+The driver is an ignored local evidence script, no production
+runtime source or launcher change. Native failures/skips and
+real-artifact follow-ups still need assessment before release.
