@@ -2979,3 +2979,33 @@ The current full native job continues; do not launch the retry
 concurrently with native or queued Python CI. Host job duration
 ceiling and CI handoff timeout may require a separate continuation.
 No product runtime, launcher, model, push or release changes.
+
+
+## Forty-ninth handoff: native progress and bounded follow-up controller
+
+Full native job still active. At log snapshot349/440 recorded:
+292 passed,56 skipped,1 timeout (softmax_attention_test).
+Inkling2 kernels passed204.49s; DFlash2 attention passed93.84s;
+quantized-depth attention passed289.56s. No additional failed
+or exception record at this snapshot. These are provisional
+log counts, not a complete CTest verdict. Original Python CI
+handoff job_f40bf78d2727 exhausted its1800s wait before native
+completion; it did not run pytest. Retain the failed controller
+log. No inference correctness failure is inferred from this
+orchestration timeout.
+
+Started bounded local run-native-final-followup.py controller,
+job_0c733b833715, after verifying the original controller ended.
+Wait up to1200s for native summary and exclusive window;
+run isolated CPU CI (600s pytest cap); require complete
+native cases.json, confirm softmax failed with Timeout reason,
+then invoke frozen-artifact recheck with1500s test default,
+1650s CTest wall cap. Controller time limits fit3600s remote
+ceiling; if native summary never appears, stop rather than
+accept partial evidence. Preserve both original and retry XML,
+all artifact hashes and inventory checks. This is running host
+work, not completed evidence. No concurrent GPU tests.
+The wide attention test has its own7200s CMake timeout;
+if the original overall job cannot finish, a separately
+bounded continuation may be required. No runtime edits,
+product installation changes, push or release.
