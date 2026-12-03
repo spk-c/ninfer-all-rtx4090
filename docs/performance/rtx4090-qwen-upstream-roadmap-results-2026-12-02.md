@@ -2681,3 +2681,40 @@ do not launch concurrent GPU jobs, rebuild the serving
 artifact, or edit the active timed replay driver. Pair2 and
 subsequent real CLI A/B remain to be executed once exclusive
 GPU window available. No production changes, push or release.
+
+
+## Forty-second handoff: profile proposals and timed pair aggregation
+
+Pair1 candidate completed 215 correct tasks within900s,
+216/216 including overrun, minimum sampled board free1852MiB.
+RC2 comparator remains active. No final paired delta yet.
+Do not start pair2 or rebuild the serving binary concurrently.
+
+R22.4 qualification drafts recorded in
+rtx4090-qwen-profile-proposals-2026-12-03.md. Balanced: exact
+196608 physical/logical, 8GiB Host, C1, current K7/N24/P4096
+policy. Low-latency C2 explicitly withheld pending native
+auto-aligned arithmetic and concurrent-serving gates.
+Long-context: exploratory auto capacity with512MiB graph
+allowance and1664MiB headroom, 8GiB Host, same logical196608.
+Previous 2/2 mixed vision screen passed under that policy,
+but 24GiB coding screen did not meet performance gate;
+combined build/8GiB requalification is still needed. Do not
+confuse higher physical capacity with extended model context.
+No launch scripts installed or changed. Rollback preparation
+and authorization requirements documented.
+
+R23.3: summarize_timed_pairs.py validates frozen config and
+binary manifests, distinct rep indices, deterministic seeds,
+AB/BA order and 900s windows. Recomputes common-work analysis
+from stored metrics. Reports partial/pending/failed pairs
+without promoting them. Keeps functional safety gate,
+observable common-work regression screen and 5% median
+throughput target separate. No token identity or release
+approval assertion. 15 additional unit tests; selected
+suite208/208 passed. Ran against existing pair0 and incomplete
+pair1. Evidence timed-agent-progress-summary.json:
+functional1/3, matched observable work1/3, missing/pending2,
+median task delta+1.3825%, common wall-1.39085%, final gates
+false. The third pair has not been started. No GPU work
+launched or executable modified during this handoff.
