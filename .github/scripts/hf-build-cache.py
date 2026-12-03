@@ -14,7 +14,7 @@ import threading
 
 import hf_client
 
-BUCKET = 'WaveCut/ninfer-cache'
+BUCKET = 'SPK1337/ninfer-rtx4090-cache'
 ROOT = 'github-actions/v2/iamwavecut/ninfer-all'
 # Retention owns both areas; archive-linux-artifact.py writes the second one.
 AREAS = {'github-actions': ROOT, 'native-artifacts': 'native-artifacts/v2/iamwavecut/ninfer-all'}
@@ -376,6 +376,15 @@ def require_cache_writer(family, ref):
     for the branch it builds: master, a ci/ branch, or a pull request's head branch. A pull request
     from a fork receives no bucket credential."""
     workflow = os.environ.get('GITHUB_WORKFLOW_REF', '').split('@')[0]
+    if workflow == 'spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-linux-release.yml':
+        if (ref != 'refs/heads/master' or ref != os.environ.get('GITHUB_REF') or
+                os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch' or
+                os.environ.get('GITHUB_JOB') != 'build' or
+                family not in ('rtx4090-linux-debian13-cuda13.4.3-sm89-v1',
+                               'rtx4090-linux-debian13-cuda12.9.2-sm89-v1') or
+                not os.environ.get('GITHUB_RUN_ID', '').isdecimal()):
+            raise ValueError('Invalid RTX 4090 cache writer')
+        return
     if workflow == 'iamwavecut/ninfer-all/.github/workflows/ci.yml':
         if (ref != ci_target_ref() or os.environ.get('GITHUB_JOB') != 'cuda' or
                 not family.startswith('ci-linux-cuda-') or

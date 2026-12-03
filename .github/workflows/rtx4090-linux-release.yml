@@ -20,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: rtx4090-linux-release-${{ inputs.tag }}-${{ inputs.cuda }}
+  group: rtx4090-linux-release-cache-sm89-${{ inputs.cuda }}
   cancel-in-progress: false
 
 jobs:
@@ -39,7 +39,9 @@ jobs:
       ARCHS: '89'
       NINFER_VERSION: ${{ inputs.tag }}
       CCACHE_DIR: ${{ github.workspace }}/.cache/objects
-      CCACHE_MAXSIZE: 4Gi
+      CCACHE_MAXSIZE: 8Gi
+      HF_CACHE_FAMILY: rtx4090-linux-debian13-cuda${{ inputs.cuda }}-sm89-v1
+      HF_HUB_DISABLE_TELEMETRY: '1'
       CCACHE_COMPILERCHECK: content
       CCACHE_DEPEND: 'true'
       DEBIAN_FRONTEND: noninteractive
@@ -80,15 +82,42 @@ jobs:
           path: .cache/objects
           key: linux-debian13-cuda${{ inputs.cuda }}-sm89-${{ steps.source.outputs.revision }}
           restore-keys: linux-debian13-cuda${{ inputs.cuda }}-sm89-
+      - name: Load trusted cache tooling from workflow revision
+        env:
+          WORKFLOW_REVISION: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/ninfer-cache-tools
+          git archive "$WORKFLOW_REVISION" .github/scripts | tar -x -C /tmp/ninfer-cache-tools
+          python3.11 -m pip install --disable-pip-version-check huggingface_hub==1.17.0
+      - name: Restore persistent HF compiler cache
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: |
+          if [[ -z "$HF_TOKEN" ]]; then
+            echo "::warning::HF cache secret not configured; using Actions cache only."
+            exit 0
+          fi
+          python3.11 /tmp/ninfer-cache-tools/.github/scripts/hf-build-cache.py restore --optional --directory "$CCACHE_DIR" --family "$HF_CACHE_FAMILY"
       - name: Configure single-architecture release
         run: .github/scripts/configure-linux-build.sh OFF
       - name: Choose build parallelism
         id: capacity
         run: python3.11 .github/scripts/check-build-capacity.py --jobs 4
       - name: Compile six portable commands
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
         run: |
           set -euo pipefail
-          cmake --build build-release -j "${{ steps.capacity.outputs.jobs }}" --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
+          python3.11 /tmp/ninfer-cache-tools/.github/scripts/run-cached-build.py --log /tmp/ninfer-build.log --timeout-seconds 18000 --checkpoint-interval 600 -- cmake --build build-release -j "${{ steps.capacity.outputs.jobs }}" --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
+      - name: Save completed compiler objects
+        if: always()
+        timeout-minutes: 20
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: |
+          if [[ -z "$HF_TOKEN" || ! -d "$CCACHE_DIR" || ! -f /tmp/ninfer-cache-tools/.github/scripts/hf-build-cache.py ]]; then exit 0; fi
+          python3.11 /tmp/ninfer-cache-tools/.github/scripts/hf-build-cache.py save --directory "$CCACHE_DIR" --family "$HF_CACHE_FAMILY"
       - name: Package Linux archive
         env:
           NINFER_BUILD_ROOT: ${{ github.workspace }}/build-release
@@ -109,6 +138,13 @@ jobs:
           PY
           cd dist
           sha256sum -c "SHA256SUMS-$name.txt"
+      - name: Back up verified Linux release in HF
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+          SOURCE_REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          if [[ -z "$HF_TOKEN" ]]; then exit 0; fi
+          python3.11 /tmp/ninfer-cache-tools/.github/scripts/archive-linux-artifact.py
       - uses: actions/upload-artifact@v7
         with:
           name: rtx4090-linux-sm89-${{ inputs.cuda }}
