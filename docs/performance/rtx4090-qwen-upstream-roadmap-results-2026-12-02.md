@@ -1920,3 +1920,77 @@ general production split planner. Three new parser
 tests; selected suite 107/107 passed. Native rebuild
 and screen pending. No production profile or install
 changes, no release.
+
+
+## Thirtieth handoff: unsplit CTA screen and packed-value nibble candidate
+
+The SM89 prompt-warp screen finished all three counterordered
+rounds (45 measurements across 0/4/8 arms, five contexts).
+All 15 context/round triplets produced identical output hashes.
+Auto selected 8 warps in every observed launch. Four-warp
+median paired changes versus auto: +29.066%, +21.047%,
++21.723%, +21.104%, +21.796% at 4096/32768/65536/131072/
+196608 visible keys. Forced eight-warp changes -0.630%,
++0.218%, +0.107%, +1.052%, +3.192% despite the same shape,
+demonstrating measurement variance. Keep original planner.
+These are unsplit RK8V4 B1 W4096 public-op cold graph
+measurements, not a split-policy or model throughput claim.
+Evidence prompt-warp-screen/{summary.json,results.json,
+*.csv,*.log}. Native build 3/3 passed.
+
+Screen a separate packed INT4 PV fragment conversion
+candidate. Existing signed nibble expansion biases each
+nibble with XOR 8 and extracts four separate low-mantissa
+pairs. For the upper nibble in each byte pair, use its
+unshifted mantissa: (1024+16*b)/16-72 = b-8, exactly
+representable in FP16. Keep the final represented-scale
+multiply separate and do not alter QK, softmax, FP16 PV
+accumulation, tile rescaling, page order or kernel shape.
+Generate only a renamed copy of the live kernel with
+its two packed PV decode calls replaced; original source
+remains unchanged. Standalone SM89 CUDA probe compares
+all 16 signed nibble values and all 63488 finite FP16
+scale bit patterns (1015808 inputs, paired positive/
+negative scales, four output fragments). Then compare
+every BF16 output element, reject nonfinite results, with
+actual eight-warp unsplit D256/H24/KV4 fast prompt kernels
+and identical randomized packed cache bytes and BF16 Q.
+Include non-page-aligned width/context and large V scale
+fixtures exercising overflow protection. Time W4096 at
+prior contexts 0,28672,126976,192512 using 3 warmups,
+15 alternating event-time pairs in each of two processes.
+The direct-kernel probe does not include append or serving.
+No independent model oracle implied by matched hashes.
+Build and both runs launched; results pending under
+prompt-nibble/{build.log,run1.csv,run2.csv}. No runtime
+integration or speed claim until the screen is evaluated.
+No production installation, push or release.
+
+
+### Completed nibble screen decision
+
+CUDA SM89 build and both independent process runs passed.
+Each run compared 1015808 finite-scale/nibble inputs with
+four packed half2 fragments and zero mismatches; 103827456
+BF16 output elements per run across seven real-kernel shapes
+matched exactly and were finite, including nonaligned and
+overflow-rescaling fixtures. Both compiled kernels use 255
+registers, one barrier resource, zero stack/spill bytes.
+Direct-kernel median event milliseconds (old/candidate):
+| Visible keys | Run 1 | Run 2 |
+| --- | ---: | ---: |
+| 4096 | 1.01581/1.01376 | 0.954368/0.941056 |
+| 32768 | 13.8168/13.4810 | 13.5117/13.6448 |
+| 131072 | 58.7581/58.6596 | 58.4448/58.2019 |
+| 196608 | 87.9729/87.5090 | 90.7356/90.3299 |
+
+The candidate is approximately 0.17-0.42% faster at 128K
+and 0.45-0.53% faster at 192K; the 32K sign changes between
+runs. No reproducible >=5% operator speedup and no register
+pressure reduction. Reject production integration; keep the
+reproducible generator and probe as evidence. Next long
+prefill screen should investigate register live ranges,
+pipeline/tiling, or split scheduling rather than more small
+nibble instruction substitutions. No runtime edits in this
+handoff. All prior Python regression results remain valid;
+no new Python suite result claimed here.
