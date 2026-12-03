@@ -3603,3 +3603,30 @@ contain synthetic files, not actual inference binaries; full
 six-command package and extracted real-model smoke still
 pending. Current runtime remains frozen. No production config,
 long agent tests, push or release.
+
+
+## Sixty-fifth handoff: remaining native batches and local archive pipeline
+
+Native batch2 completed67/67,65 pass/2 historical skips,
+zero failures/new skips, exit0, CTest951.65s. The skipped tests
+are NVFP4 INT8 real and NVFP4 TMA staging race, unchanged
+from the baseline. Aggregate344/440,289 pass/55 skip,
+3/5 complete. Started batch3 job_ebed08da52df (40 tests).
+Finite final-batch controller job_2d78100ebb66 waits for
+successful batch3 and aggregate384/440, exclusive window and
+12GiB host reserve, verifies frozen artifacts, then runs the
+last56 cases. No simultaneous GPU tests.
+
+Prepared ignored run-final-portable-package.py for local
+qualification only. Require complete440-case native result,
+no new skips/failures, unchanged committed revision and compiled
+source relative to native preparation. Current diff over compiled
+roots from2a5fe6772 is empty. Preserve verified native binaries
+and DLL manifest (about1.86GB) before restamping. All six
+portable targets exist; dry-run shows20 incremental build steps.
+Use existing CUDA13.4.92 SM89 shared runtime, scoped7-Zip PATH,
+local version rtx4090-qwen-roadmap. Build all six commands,
+check unchanged kernel DLL, package, extract and verify archive
+and server hashes. Native evidence predates restamp; real GPU
+smoke of extracted package remains required. No publication,
+tag or production switch. No additional long agent-coding tests.
