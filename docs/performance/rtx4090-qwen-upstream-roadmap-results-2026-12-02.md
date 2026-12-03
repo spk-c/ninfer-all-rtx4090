@@ -2851,3 +2851,32 @@ combined-qwen-cli-pair0{.log,/config.json,/result.json}.
 The controller is a running host test job, not completed
 CLI evidence. Full native compile/CTest remains separate
 and has not been started. No install, push or release.
+
+
+### Final timed comparison completed
+
+Pair2 passed: RC2 215 correct tasks within900s, candidate216;
+216/216 and217/217 including overrun. Sampled minimum board
+reserve1647/1581MiB. All1081 common requests matched observed
+work counters, common request wall delta -0.20328%.
+First task cycle server total +0.14516%. Unlike the earlier
+pairs, candidate board reserve is slightly lower; no general
+VRAM improvement claimed.
+
+All three counterordered pairs at fixed196608/8GiB completed
+functional and matched observable-work gates, with frozen
+binary/configuration manifests. Across the 45min measured
+windows per build: RC2 647, candidate651 correct tasks.
+Median paired throughput delta +0.46512%; median common
+request wall delta -0.20328%. Common request wall deltas
+-1.39085%, +0.44108%, -0.20328%; all <=2% regression screen.
+Cold first-cycle server total deltas +1.38550%, +2.93827%,
++0.14516%; no repeated >2% regression on this fixture,
+but no cold speed advantage. Raw JSON identity not proved;
+the work equivalence is based on actual per-request counters,
+tool events and task scores. The 5% performance target is
+NOT met. Functional stability fix remains independently
+justified, not marketed as a throughput optimization.
+Evidence timed-agent-final-summary.json (all3 pairs);
+no automatic release approval. Local controller has started
+actual Qwen Code 0.25.3 RC2 arm; no CLI outcome yet.

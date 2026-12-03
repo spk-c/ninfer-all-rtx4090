@@ -68,7 +68,11 @@ observable work counters, not exact token IDs. Pair1 candidate:
 215 correct tasks/window, 216/216 total, 1852 MiB minimum;
 RC2 also 215 correct tasks/window, 216/216 total, 1685 MiB minimum.
 Common request wall +0.441% candidate, 1081/1081 matching observed
-work counters. Third pair running. host-cache-matched: three short matched
+work counters. Third pair passed: 216 vs215 correct tasks/window,
+1581/1647MiB minimum board free candidate/RC2.
+Final timed summary: three functional and matched observable-work
+pairs, median +0.465% throughput, -0.203% common request wall.
+5% improvement target not met. host-cache-matched: three short matched
 rounds comparing 8/12/24GiB, no material wall advantage of larger cache
 on those fixtures. Neither this nor repeated warm fixture throughput
 proves an advantage in multi-hour diverse project use.
