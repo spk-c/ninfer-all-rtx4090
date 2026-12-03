@@ -2335,3 +2335,48 @@ Previously proved fix does not imply all alternate codecs or
 device-only mode pass yet. Remaining release gates include
 matched live coding, concurrency and broader native regression.
 No production install, push or release.
+
+
+## Thirty-sixth handoff: repeatability and cache concurrency matrix
+
+Both independent candidate-only 196K repeats passed every
+functional gate with the frozen RC2 cold output hash.
+| Run | Cold text s | Return text s | Reused tokens | Minimum board-free MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Initial fixed build | 81.859 | 6.609 | 188416 | 1692 |
+| Repeat 0 | 85.985 | 6.766 | 188416 | 1507 |
+| Repeat 1 | 82.141 | 6.921 | 188416 | 1560 |
+All 15 candidate requests complete, all nine image answers
+correct, six 1024-token output hashes identical to frozen
+reference. 96.3351% prompt reuse on all returns, no fatal
+diagnostics and reserve above768 MiB. Evidence
+slot-tail-vision196k-repeat/{pairs.json,summary.json,per-arm
+results and journals}. The full-capacity admission fix is
+repeatable for this workload; no general speedup claim.
+
+Reduced 4096-token DFlash2 media-return matrix passed all
+four native cases: RK8V4/RK4V4 with 1 GiB Host each reused
+3200 tokens; device-only variants reused zero and completed
+a full rebuild. All 256 generated IDs per return exactly
+matched initial output. Native job_f6be40c5cbae stdout
+records exit0 for all four (cmd echo redirection swallowed
+the intended per-case exit-code file; individual logs and
+job output are authoritative). Expanded index test passed.
+No production source changes in this handoff.
+
+Add cache_concurrency_regression.py to run real-artifact
+interleaved, lease-park, coalesce, restore-exact-dflash2,
+turns-device-only and persist-dflash2 for both rotated
+codecs, 12 separate native processes in serial order.
+These exercise concurrent prefill, growing lease parking,
+coalesced prefix service, exact DFlash2 restore, device-only
+turns and persistent cache; not a new concurrent 196K
+serving benchmark. Record binary SHA256, source commit,
+per-case exit status and explicit native success marker,
+wall time, host available and log, persist after every
+case. Continue ordinary failed tests, stop on resource
+guard or timeout. Six GiB host guard and exclusive test
+window. Job_997640befd7e launched, pending
+slot-tail-concurrency/{results.json,summary.json,*.log}
+and slot-tail-concurrency.log. Broader release and live
+coding qualification still open. No install/push/release.
