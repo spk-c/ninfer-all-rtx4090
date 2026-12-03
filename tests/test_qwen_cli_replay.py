@@ -69,3 +69,56 @@ def test_local_read_only_settings():
     assert settings["tools"]["core"]==["read_file"]
     assert settings["modelProviders"]["openai"][0]["baseUrl"]=="http://127.0.0.1:18589/v1"
     assert settings["telemetry"]["enabled"] is False
+
+
+def test_cli_bundle_changes_detected(tmp_path):
+    from qwen_cli_replay import cli_manifest
+    entry=tmp_path/"cli-entry.js"
+    entry.write_text("entry")
+    (tmp_path/"cli.js").write_text("implementation")
+    (tmp_path/"package.json").write_text("{}")
+    with pytest.raises(ValueError,match="incomplete"):
+        cli_manifest(entry)
+    chunks=tmp_path/"chunks"
+    chunks.mkdir()
+    chunk=chunks/"chunk-a.js"
+    chunk.write_text("old")
+    original=cli_manifest(entry)
+    assert len(original["files"])==4
+    assert original==cli_manifest(entry)
+    chunk.write_text("new")
+    assert original!=cli_manifest(entry)
+
+
+def test_cli_help_preflight():
+    from qwen_cli_replay import check_cli_help,REQUIRED_CLI_FLAGS
+    text=" ".join(REQUIRED_CLI_FLAGS)+" [stream-json]"
+    check_cli_help(text)
+    with pytest.raises(ValueError,match="required options"):
+        check_cli_help(text.replace("--resume",""))
+    with pytest.raises(ValueError,match="required options"):
+        check_cli_help(text.replace("stream-json",""))
+
+
+def test_cli_timeout_targets_only_owned_process(monkeypatch,tmp_path):
+    import qwen_cli_replay as replay
+    calls=[]
+    class Process:
+        pid=12345
+        returncode=None
+        def poll(self):
+            return self.returncode
+        def wait(self,timeout):
+            if self.returncode is None:
+                raise replay.sp.TimeoutExpired("node",timeout)
+            return self.returncode
+    proc=Process()
+    monkeypatch.setattr(replay.sp,"Popen",lambda *a,**k:proc)
+    monkeypatch.setattr(replay.sp,"CREATE_NO_WINDOW",0,raising=False)
+    def kill(cmd,**kwargs):
+        calls.append(cmd)
+        proc.returncode=1
+    monkeypatch.setattr(replay.sp,"run",kill)
+    with pytest.raises(replay.sp.TimeoutExpired):
+        replay.run_cli(["node"],cwd=tmp_path,env={},stdout=None,stderr=None,timeout=1)
+    assert calls==[["taskkill","/PID","12345","/T","/F"]]

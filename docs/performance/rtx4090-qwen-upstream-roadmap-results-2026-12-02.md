@@ -2718,3 +2718,50 @@ functional1/3, matched observable work1/3, missing/pending2,
 median task delta+1.3825%, common wall-1.39085%, final gates
 false. The third pair has not been started. No GPU work
 launched or executable modified during this handoff.
+
+
+## Forty-third handoff: second timed pair and CLI preflight
+
+Pair1 (candidate first, RC2 second) completed both 900s windows.
+Both completed215 correct tasks within900s and216/216 including
+overrun. Both 1081/1081 requests joined. Minimum sampled board-free
+1685/1852MiB RC2/candidate. Same effective settings, safety passed.
+All216 common task scores and tool events match, all1081 requests
+match all14 observed work fields. Raw input hashes288/1081,
+output360/1081; token identity remains unproven.
+| Common work phase | RC2 s | Candidate s | Change |
+| --- | ---: | ---: | ---: |
+| Request wall | 901.912762 | 905.890952 | +0.441% |
+| Prefill | 92.752490 | 94.415830 | +1.793% |
+| Decode | 797.295919 | 799.056017 | +0.221% |
+| Server total | 893.227320 | 896.610668 | +0.379% |
+First task cycle total70.061766/72.120367 (+2.938%);
+repeated cycles total823.165554/824.490301 (+0.161%).
+The first pair's warm decode improvement did not repeat in BA order.
+No robust speedup established. Two-pair median task throughput
++0.69124%, common request wall -0.47488%, both within ordinary
+variation. Cold first-cycle total was slower in both pairs, one
+above2%; keep separate and investigate if reproduced.
+Evidence timed-agent-900s-pair1/common-work-v2.json and
+timed-agent-two-pair-summary.json. Updated profile proposal evidence.
+Pair2 started using identical frozen serving artifact, launcher,
+reference and environment, AB order, seed30042, job_a65f3318eb5d.
+Full three-pair verdict pending. No concurrent GPU jobs.
+
+R22 actual CLI preflight: current package 0.25.3's
+TOP_LEVEL_HELP_OPTIONS definitions contain all intended CLI flags,
+including max-wall-time, max-session-turns, advisor off, read-only
+core-tools and session resume. Do not equate static flag inspection
+with a successful invocation. Harden qwen_cli_replay.py to record
+hashes of bin entry, cli.js, package.json and bundled chunks/*.js,
+verify before and after each arm. Not a complete dependency/OS
+attestation. Run isolated --help preflight before each server startup.
+On CLI timeout request taskkill /PID <owned child> /T /F and clean
+the wrapper; never kill unrelated node.exe instances. This is
+best-effort process-tree cleanup, unit tested, not a proven sandbox.
+Three new unit tests cover bundle mutation, missing help options
+and targeted timeout cleanup. Selected suite211/211 passed.
+No live CLI run yet; GPU reserved for pair2. Native CTest inventory
+440 tests, not executed in this handoff. Full suite and actual
+CLI qualification remain open. No runtime binary, production
+launcher, model, push or release changes.

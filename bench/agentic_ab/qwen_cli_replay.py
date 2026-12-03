@@ -6,7 +6,9 @@ launcher JSON. This is a short read-only CLI test, not a 15-minute replay.
 """
 import argparse
 import ast
+import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import shutil
@@ -114,6 +116,51 @@ def make_settings(model,port):
                  "lspEnabled":False},"mcpServers":{}}
 
 
+REQUIRED_CLI_FLAGS=(
+    "--model","--approval-mode","--core-tools","--max-session-turns",
+    "--max-wall-time","--output-format","--telemetry","--advisor",
+    "--session-id","--resume",
+)
+
+
+def cli_manifest(entry):
+    """Fingerprint the bundled JS implementation, not just its bin wrapper.
+
+    Does not claim to pin every external dependency or OS binary.
+    """
+    base=entry.parent
+    files=[entry,base/"cli.js",base/"package.json",*sorted((base/"chunks").rglob("*.js"))]
+    if len(files)<4 or any(not p.is_file() for p in files):
+        raise ValueError("incomplete Qwen Code bundle")
+    hashes={p.relative_to(base).as_posix():digest(p) for p in files}
+    payload=json.dumps(hashes,sort_keys=True,separators=(",",":")).encode()
+    return {"files":hashes,"bundle_sha256":hashlib.sha256(payload).hexdigest()}
+
+
+def check_cli_help(help_text):
+    flags=set(re.findall(r"--[a-z][a-z0-9-]*",help_text))
+    missing=sorted(set(REQUIRED_CLI_FLAGS)-flags)
+    if missing or "stream-json" not in help_text:
+        raise ValueError("CLI help does not advertise required options: "+", ".join(missing))
+
+
+def run_cli(cmd, *, cwd, env, stdout, stderr, timeout):
+    # The Windows bin wrapper may spawn a child Node.js process. Kill only
+    # this invocation's process tree on timeout, not unrelated Node agents.
+    proc=sp.Popen(cmd,cwd=cwd,env=env,stdin=sp.DEVNULL,stdout=stdout,stderr=stderr,
+                  creationflags=sp.CREATE_NO_WINDOW)
+    try:
+        return proc.wait(timeout=timeout)
+    except sp.TimeoutExpired:
+        if proc.poll() is None:
+            try:
+                sp.run(["taskkill","/PID",str(proc.pid),"/T","/F"],
+                       stdout=sp.DEVNULL,stderr=sp.DEVNULL,timeout=10,check=True)
+            finally:
+                stop(proc)
+        raise
+
+
 def stop(proc):
     if proc is not None and proc.poll() is None:
         proc.terminate()
@@ -161,6 +208,15 @@ def run(cfg,exe,cli,d,port,rep):
         ROADMAP_LOCAL_API_KEY="local-benchmark-only",OPENAI_API_KEY="local-benchmark-only",
         OPENAI_BASE_URL=f"http://127.0.0.1:{port}/v1",NO_PROXY="127.0.0.1,localhost",
         QWEN_CODE_MODELS_DEV="0",QWEN_CODE_MODELS_DEV_REFRESH="0",CI="true")
+    node=shutil.which("node")
+    if not node:
+        raise RuntimeError("Node.js is required")
+    with (d/"cli-help.txt").open("xb") as stdout,(d/"cli-help.stderr.log").open("xb") as stderr:
+        status=run_cli([node,str(cli),"--help"],cwd=project,env=env,
+                       stdout=stdout,stderr=stderr,timeout=30)
+    if status!=0:
+        raise RuntimeError("CLI help preflight failed")
+    check_cli_help((d/"cli-help.txt").read_text(encoding="utf-8-sig"))
     server_env={k:v for k,v in os.environ.items() if not k.startswith(
         ("NINFER_EXPERIMENTAL_","NINFER_SHARED_PREFILL_","NINFER_HYBRID_","NINFER_DIAGNOSTIC_",
          "NINFER_CACHE_TRACE_","NINFER_TARGET_TRACE","NINFER_PROMPT_"))}
@@ -190,7 +246,7 @@ def run(cfg,exe,cli,d,port,rep):
             if start["memory"]["available_after_startup_bytes"]<BOARD_FLOOR*2**20:
                 raise RuntimeError("startup board reserve below floor")
             sid=str(uuid.uuid4())
-            common=[shutil.which("node"),str(cli),"--model",model,"--approval-mode","plan",
+            common=[node,str(cli),"--model",model,"--approval-mode","plan",
                     "--core-tools","read_file","--max-session-turns","8","--max-wall-time","100",
                     "--output-format","stream-json","--telemetry=false","--advisor","off"]
             count=0
@@ -199,8 +255,7 @@ def run(cfg,exe,cli,d,port,rep):
                 cmd=common+(["--session-id",sid] if index==0 else ["--resume",sid])+["-p",prompt]
                 began=time.monotonic()
                 with path.open("xb") as stdout,(d/f"{tag}.stderr.log").open("xb") as stderr:
-                    status=sp.run(cmd,cwd=project,env=env,stdin=sp.DEVNULL,stdout=stdout,
-                                  stderr=stderr,timeout=110).returncode
+                    status=run_cli(cmd,cwd=project,env=env,stdout=stdout,stderr=stderr,timeout=110)
                 wall=time.monotonic()-began
                 score=score_stream(rows(path),tag,project)
                 terminal=[x for x in rows(journal) if x["event"] in
@@ -251,6 +306,7 @@ def main():
     cli=a.cli.resolve(strict=True)
     version=json.loads((cli.parent/"package.json").read_text())["version"]
     package_hash=digest(cli.parent/"package.json")
+    bundle=cli_manifest(cli)
     node=shutil.which("node")
     if not node:p.error("Node.js is required")
     node_version=sp.check_output([node,"--version"],text=True,timeout=10).strip()
@@ -263,22 +319,26 @@ def main():
     cli_hash=digest(cli)
     order=("control","candidate") if a.rep%2==0 else ("candidate","control")
     (out/"config.json").write_text(json.dumps({"cli":str(cli),"cli_version":version,
-        "cli_sha256":cli_hash,"cli_package_sha256":package_hash,"node_version":node_version,
+        "cli_sha256":cli_hash,"cli_package_sha256":package_hash,
+        "cli_bundle":bundle,"node_version":node_version,
         "binaries":manifests,"order":order,"rep":a.rep,
         "launcher_sha256":digest(a.launcher),"host_mib":HOST_MIB,"physical_kv":KV_CAPACITY},indent=2))
     result={"arms":{}}
     try:
         for name in order:
             if (digest(cli)!=cli_hash or digest(cli.parent/"package.json")!=package_hash
-                    or binary_manifest(binaries[name])!=manifests[name]):
+                    or cli_manifest(cli)!=bundle or
+                    binary_manifest(binaries[name])!=manifests[name]):
                 raise RuntimeError("binary or CLI changed during replay")
             print(name,flush=True)
             result["arms"][name]=run(cfg,binaries[name],cli,out/name,a.port,a.rep)
             (out/"result.json").write_text(json.dumps(result,indent=2))
+            if cli_manifest(cli)!=bundle or binary_manifest(binaries[name])!=manifests[name]:
+                raise RuntimeError("binary or CLI changed during arm")
         x,y=(result["arms"][k] for k in ("control","candidate"))
         result["functional_pass"]=bool(x["pass"] and y["pass"] and
                                        x["engine_comparison"]==y["engine_comparison"])
-    except (RuntimeError,ValueError,OSError,sp.TimeoutExpired) as exc:
+    except (RuntimeError,ValueError,OSError,sp.SubprocessError) as exc:
         result["error"]=str(exc)
         print("aborted:",str(exc),flush=True)
     finally:
