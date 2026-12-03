@@ -3505,3 +3505,31 @@ evidence adaptive-native-prepared and adaptive-native-batches.
 Subsequent batches must run separately after exclusive GPU
 window is available. Full new-runtime native verdict pending.
 No production installation, push, or release.
+
+
+## Sixty-second handoff: native batch path fix
+
+Preparation completed26/26 build/link/staging steps, exit0,
+440-case inventory and fresh executable/DLL hashes saved under
+adaptive-native-prepared. Original batch0 attempt exited8 before
+running any tests: CTest resolves --tests-from-file relative to
+--test-dir, but the new batch driver passed a repository-relative
+selection path. No JUnit existed. Preserve its directory as
+batch-0-path-preflight-failed and original adaptive-native-batch0.log.
+No numerical or runtime regression inferred.
+
+Resolve output, build, selection and JUnit paths before CTest;
+persist error in batch summary for failed/missing/malformed result
+reports. Added a regression test for absolute command paths
+from a relative caller directory. Selected batch and native
+driver/accounting tests30/30 PASS. Retry job_62627a16088b runs
+batch0 against the same prepared artifact manifest, using
+adaptive-native-batch0-v2.log and adaptive-native-batches/batch-0.
+Actual CTest started and first2/267 passed at first observation.
+Remaining four batches still pending. No new runtime source
+changes, no rebuild of frozen serving binaries, no additional
+long agent tests. Local C:/ninfer-all/models inventory includes
+the usable Huihui artifact and a zero-byte Inkling Rank1
+experimental placeholder; the latter cannot qualify real-model
+compatibility. Other model locations not exhaustively searched.
+Do not download or reconvert a model merely to fill a skip.

@@ -34,3 +34,15 @@ def test_full_coverage_and_skips():
 def test_duplicate_batch_result_rejected():
     with pytest.raises(ValueError):
         summarize(TESTS,PREVIOUS,[[{"test":"a","status":"passed"}]]*2)
+
+
+def test_ctest_paths_are_absolute_even_for_relative_output(tmp_path,monkeypatch):
+    from native_release_batches import ctest_command
+    monkeypatch.chdir(tmp_path)
+    cmd=ctest_command(Path("build"),Path("results/selection.txt"),Path("results/ctest.xml"))
+    for flag,relative in (("--test-dir","build"),
+                          ("--tests-from-file","results/selection.txt"),
+                          ("--output-junit","results/ctest.xml")):
+        path=Path(cmd[cmd.index(flag)+1])
+        assert path.is_absolute()
+        assert path==tmp_path/relative

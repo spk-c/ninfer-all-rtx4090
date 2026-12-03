@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess as sp
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 from adaptive_replay import require_window
 from graph_budget_replay import available_host_mib
@@ -71,12 +72,21 @@ def summarize(tests, previous, batches):
             "release_approved":False}
 
 
+def ctest_command(build, selection, junit):
+    return ["ctest","--test-dir",str(build.resolve()),"-j","1",
+            "--tests-from-file",str(selection.resolve()),"--output-on-failure",
+            "--timeout","1500","--output-junit",str(junit.resolve())]
+
+
 def run_batch(build, base, out, group, deps, expected):
     require_window(18189)
     active=sp.check_output(["tasklist","/FO","CSV","/NH"],text=True,errors="replace").lower()
     if '"ctest.exe"' in active or available_host_mib()<12288:
         raise RuntimeError("another CTest run active or host RAM below12GiB")
     verify_artifacts(build,expected)
+    # CTest changes its working directory to --test-dir before reading
+    # selection and JUnit paths. Resolve both before constructing the command.
+    out=out.resolve()
     out.mkdir(exist_ok=False)
     selection=out/"selection.txt"
     selection.write_text("\n".join(group["tests"])+"\n",encoding="utf-8")
@@ -91,9 +101,8 @@ def run_batch(build, base, out, group, deps, expected):
     status={"complete":False}
     try:
         with (out/"ctest.log").open("xb") as log:
-            proc=sp.Popen(["ctest","--test-dir",str(build),"-j","1",
-                "--tests-from-file",str(selection),"--output-on-failure",
-                "--timeout","1500","--output-junit",str(junit)],env=env,stdout=log,stderr=sp.STDOUT)
+            proc=sp.Popen(ctest_command(build,selection,junit),env=env,
+                          stdout=log,stderr=sp.STDOUT)
             try:
                 status["ctest_status"]=proc.wait(timeout=3000)
             except sp.TimeoutExpired:
@@ -107,6 +116,10 @@ def run_batch(build, base, out, group, deps, expected):
         status.update({k:v for k,v in result.items() if k!="tests"})
         status["complete"]=not result["missing"]
         status["functional_pass"]=bool(status["complete"] and status["ctest_status"]==0 and not result["failed"])
+    except (OSError,ValueError,RuntimeError,sp.SubprocessError,ET.ParseError) as exc:
+        status["error"]=str(exc)
+        status["functional_pass"]=False
+        print("batch aborted:",str(exc),flush=True)
     finally:
         (out/"summary.json").write_text(json.dumps(status,indent=2))
     return status
@@ -138,6 +151,7 @@ def main():
     verify_artifacts(build,expected)
     previous=json.loads(a.previous.read_text())
     groups=plan_batches(tests,previous)
+    a.out=a.out.resolve()
     a.out.mkdir(parents=True,exist_ok=True)
     plan={"groups":groups,"source":json.loads((base/"config.json").read_text())["source"],
           "inventory_sha256":digest(base/"inventory-after.json"),
