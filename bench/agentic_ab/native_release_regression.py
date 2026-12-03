@@ -37,8 +37,12 @@ def build_targets(tests,build):
     for test in tests:
         cmd=test.get("command")
         if not cmd:
-            # Missing CTest executable: standalone target uses test name.
-            name=test["name"]
+            # CTest omits command for missing executables. Most standalone
+            # tests use their target name; the upload stress test deliberately
+            # reuses the artifact materialization executable with extra args.
+            aliases={"ninfer_artifact_selected_upload_stress_test":
+                     "ninfer_artifact_materialization_test"}
+            name=aliases.get(test["name"],test["name"])
         else:
             exe=Path(cmd[0])
             if exe.parent.resolve()!=directory or exe.suffix.lower()!=".exe":
@@ -48,6 +52,14 @@ def build_targets(tests,build):
             raise ValueError(f"unexpected native target: {name}")
         targets.add(name)
     return sorted(targets)
+
+
+def validate_targets(targets,help_text):
+    available={line.split(":",1)[0].strip() for line in help_text.splitlines()
+               if ":" in line}
+    missing=sorted(set(targets)-available)
+    if missing:
+        raise ValueError("unresolved native build targets: "+", ".join(missing))
 
 
 def validate_inventory(tests,before,build):
@@ -144,6 +156,10 @@ def main():
     summary={"expected":len(before),"build_pass":False,"functional_pass":False}
     start=time.monotonic()
     try:
+        help_text=sp.check_output(["cmake","--build",str(build),"--target","help"],
+                                  env=env,text=True,errors="replace",timeout=60)
+        (out/"build-targets.txt").write_text(help_text,encoding="utf-8")
+        validate_targets(targets,help_text)
         summary["build_status"]=run_logged(["cmake","--build",str(build),"-j",str(a.jobs),
             "--target",*targets],out/"build.log",env,1800)
         if summary["build_status"]!=0:

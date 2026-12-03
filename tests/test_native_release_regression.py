@@ -71,3 +71,19 @@ def test_bad_result_rejected(tmp_path,body):
     p.write_text("<testsuite>"+body+"</testsuite>")
     with pytest.raises(ValueError):
         parse_junit(p,{"a"})
+
+
+def test_missing_stress_alias_resolves_shared_executable(tmp_path):
+    cases=[{"name":"ninfer_artifact_selected_upload_stress_test"},
+           {"name":"ninfer_artifact_materialization_test"}]
+    targets=build_targets(cases,tmp_path)
+    assert "ninfer_artifact_materialization_test" in targets
+    assert "ninfer_artifact_selected_upload_stress_test" not in targets
+
+
+def test_unknown_ninja_targets_rejected():
+    from native_release_regression import validate_targets
+    help_text="ninfer_tests: phony\nninfer_artifact_materialization_test: phony\n"
+    validate_targets(["ninfer_tests"],help_text)
+    with pytest.raises(ValueError,match="unresolved native build targets"):
+        validate_targets(["ninfer_tests","ninfer_missing"],help_text)

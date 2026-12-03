@@ -2880,3 +2880,34 @@ justified, not marketed as a throughput optimization.
 Evidence timed-agent-final-summary.json (all3 pairs);
 no automatic release approval. Local controller has started
 actual Qwen Code 0.25.3 RC2 arm; no CLI outcome yet.
+
+
+## Forty-sixth handoff: real Qwen CLI pair passed, native target correction
+
+Actual installed Qwen Code0.25.3 read-only A/B pair0 completed
+3/3 correct tasks per arm, 6/6 server terminal records per arm,
+same effective engine settings, no fatal diagnostics. CLI bundle
+hashes checked before/after each arm, profile isolation, read tool
+and resumed session gates passed. RC2/candidate seconds:
+read29.469/28.344, generate17.453/20.016, repeat3.609/3.468,
+total50.531/51.828 (+2.5677%). Board minimum1839/1845MiB;
+max prompt38271/38214. Work differs: completion4438/4873,
+thinking916/1411, computed prefill97609/97833, cache hits56508/56695,
+drafted6523/7341, accepted3721/4054, rounds716/818. Semantic
+quality passes, exact matched-work performance not established.
+Real CLI counterordered repeat, edit/test and long-session
+coverage remain open. No claim of a regression or speedup from
+this single nonmatched pair. Evidence combined-qwen-cli-pair0
+/{config.json,result.json,per-arm scores,streams,journals}.
+
+First native-release-full job aborted before compilation:
+CTest hides command for missing executables; the selected-upload
+stress test shares ninfer_artifact_materialization_test instead
+of owning a standalone target. Correct explicit alias based on
+tests/artifact/tests.cmake and generated CTest file. Add target
+help inventory validation so unknown targets fail before build.
+All34 unique planned targets verified against actual Ninja help;
+9/9 native qualification tool tests passed (two additional).
+Retain original failed build log and summary; no native test
+result from this failed attempt. Retry isolated full native
+build/CTest with corrected driver. No product runtime change.
