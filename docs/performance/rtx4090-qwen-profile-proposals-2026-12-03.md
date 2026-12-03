@@ -152,3 +152,26 @@ The automatic policy and larger host cache must not be conflated.
 Evidence root: local profiles/bench/rtx4090-qwen-roadmap-20261202/.
 Full chronological evidence and limitations are in
 rtx4090-qwen-upstream-roadmap-results-2026-12-02.md.
+
+
+## Update: combined-build fixed8 automatic-capacity screen
+
+graph-budget-final-8g completed2/2 functional pairs using the frozen
+pre-adaptive-commit serving build. Both policies used8GiB fixed host
+cache, logical196608, fixed K7/N24, FP16/RK8V4, unchanged thinking.
+Default960MiB graph /1024MiB headroom yielded227008 physical tokens;
+512MiB graph /1664MiB headroom yielded219328 (-7680, -3.38%).
+Sampled board reserve improved757->988 and818->1132MiB. Both
+candidate arms exceeded768MiB floor; control failed once.
+All six paired near-limit output hashes matched; all coding aggregate
+work counters matched within each pair. A-return restored extra
+200540160 bytes (191.25MiB) in both candidate arms despite same
+195583 cached tokens, so near-limit restore work was not identical.
+Coding wall changes -8.8573%,+1.7805%, median-3.5384%;
+near-limit changes pair0 -0.4869/-6.9531/-6.5900% and pair1
++0.8601/+0.2321/+7.3379%. Only1/2 original performance gates passed.
+Retain automatic512/1664 as a higher-reserve exploratory option,
+not a promoted speed default. Balanced explicit capacity remains
+leading proposal. Final combined-build automatic mixed-vision
+qualification remains outstanding. The new committed-feedback
+runtime needs separate qualification; this evidence predates it.

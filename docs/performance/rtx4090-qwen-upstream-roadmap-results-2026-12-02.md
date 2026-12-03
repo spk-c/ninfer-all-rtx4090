@@ -3260,3 +3260,54 @@ qualification must not be attributed to the new source.
 Do not start a build over frozen artifacts while the auto-KV
 benchmark is active. No production config, thinking policy,
 deployment, push or release changes.
+
+
+## Fifty-sixth handoff: final 8GiB auto-KV results and adaptive runtime build
+
+R13/R14 fixed8GiB auto-capacity screen graph-budget-final-8g
+finished2/2 functional pairs,1/2 performance-screen passes.
+Same frozen combined serving binary, logical196608, RK8V4,
+FP16 GDN, fixed DFlash2 K7/N24, unchanged thinking.
+Default960/1024 physical227008 vs512/1664 physical219328
+(-7680 tokens/-3.38%); board minima757/988 and818/1132MiB.
+Candidate reserve improves231/314MiB, candidate both >=768,
+control one below. Available host checkpoints all >19GiB.
+All6 paired near-limit output digests match. Coding counters
+identical across arms: completion4321, thinking3077, computed
+prefill259504, prefix hits531558, drafted6865, accepted3410,
+host restore120399872, rounds910. Near-limit A-return restores
+2725750784 vs2926290944 bytes (extra191.25MiB candidate);
+both cached195583. Not equal near-limit work.
+Coding114.2408->104.1222s (-8.8573%),103.1270->104.9632s
+(+1.7805%), paired median-3.5384%. Near-limit wall changes
+pair0 -0.4869/-6.9531/-6.5900%, pair1 +0.8601/+0.2321/+7.3379%.
+Higher reserve supported; no repeated speed improvement claim.
+Update profile proposals, retain balanced explicit196608/8GiB
+as leading draft; automatic512/1664 remains exploratory.
+New combined-build automatic mixed vision still pending.
+
+R09: archived complete prior portable serving tree and32
+native manifest files under pre-adaptive-commit-frozen; verified
+original test hashes and serving EXE/runtime/kernel hashes
+before and after copy. This preserves the previously qualified
+artifacts, not a fully independent CTest build directory.
+Built committed-feedback source783159b3f in existing SM89
+Release tree after GPU became free. All38/38 compile/link/staging
+steps succeeded. Native ninfer_qwen3_5_mtp_adaptive_test CTest
+1/1 pass0.10s, JUnit available. Evidence adaptive-commit-build.
+New runtime SHA256 ae4ab428c50d668e4149ce61a991e56650448677d3068a091fc995f1ff3302e9;
+new serve0d9748fc7b459d4234c1459c9d8ce478007f85328bb45b8e931811a837e261f0.
+Kernel DLL unchanged. Previous384 native/964 Python pass
+counts apply to previous source; only controller test rerun
+against new runtime build at this handoff.
+
+Started finite local adaptive-commit-ab job_c4f3a031c7e6:
+one old/new pair fixed policy, one reverse-order old/new pair
+adaptive policy, same scored tasks/seed42019, explicit196608,
+host8GiB, unchanged launcher reasoning, diagnostics sanitized.
+Each arm validates effective engine, joins all requests,
+checks binary manifests and sampled board floor768MiB.
+Separate functional verdict and observed-work equality. It is
+a semantic regression screen, not proof of speedup or targeted
+cancel/rollback integration. Currently running fixed-old.
+No production configuration, push or release changes.
