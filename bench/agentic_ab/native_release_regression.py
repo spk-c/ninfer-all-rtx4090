@@ -130,7 +130,11 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--dependency-bin",type=Path,required=True)
     p.add_argument("--jobs",type=int,choices=range(1,9),default=8)
+    p.add_argument("--test-timeout",type=int,default=1500,
+                   help="default CTest timeout; explicit per-test TIMEOUT still applies")
     a=p.parse_args()
+    if not 300<=a.test_timeout<=3000:
+        p.error("--test-timeout must be in 300..3000 seconds")
     if os.name!="nt":p.error("native Windows required")
     root=Path(__file__).resolve().parents[2]
     build=a.build.resolve(strict=True)
@@ -150,6 +154,7 @@ def main():
     source=sp.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip()
     (out/"config.json").write_text(json.dumps({"source":source,"tests":len(before),
         "targets":targets,"jobs":a.jobs,"test_parallelism":1,
+        "default_test_timeout_s":a.test_timeout,
         "cmake_cache_sha256":digest(build/"CMakeCache.txt"),
         "inherited_ninfer_flags":"removed","artifact_override":False},indent=2))
     (out/"inventory-before.json").write_text(json.dumps(before,indent=2))
@@ -177,7 +182,7 @@ def main():
             raise RuntimeError("available host RAM below12GiB before CTest")
         junit=out/"ctest.xml"
         summary["ctest_status"]=run_logged(["ctest","--test-dir",str(build),"-j","1",
-            "--output-on-failure","--timeout","300","--output-junit",str(junit)],
+            "--output-on-failure","--timeout",str(a.test_timeout),"--output-junit",str(junit)],
             out/"ctest.log",env,3600)
         result=parse_junit(junit,{t["name"] for t in after})
         (out/"cases.json").write_text(json.dumps(result,indent=2))

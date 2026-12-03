@@ -2947,3 +2947,35 @@ pytest.xml,status.json} and post-native-python-ci-controller.log.
 The driver is an ignored local evidence script, no production
 runtime source or launcher change. Native failures/skips and
 real-artifact follow-ups still need assessment before release.
+
+
+## Forty-eighth handoff: native timeout budget and frozen-artifact rechecks
+
+The live full native run reached277/440 completed test records.
+One timeout: ninfer_softmax_attention_test, 300.25s. No numerical
+assertion failure observed in that log prefix. Other long attention
+tests continued, including quantized-depth (289.56s PASS).
+Historical same-named test on this host took365.426/367.605/368.470s
+in the October31 audit XMLs; these are older builds, not a matched
+current performance baseline. The qualification driver's default
+300s timeout was too restrictive. Current test outcome remains a
+timeout; do not mark it passed until an actual recheck completes.
+
+Change default CTest timeout to1500s, configurable300..3000s,
+preserving explicit per-test CMake TIMEOUT values. Active run still
+uses its original settings. New native_release_recheck.py uses
+the original inventory-after and artifact SHA256 manifest, validates
+unchanged CTest commands/properties and executable/DLL hashes,
+checks exclusive test window, and runs an explicit named selection
+via --tests-from-file. Separate JUnit evidence; no rebuild, no
+replacement of the original report. Reject unknown or duplicate
+names, missing or changed artifacts, and selections whose declared
+timeout budget cannot fit the bounded host job. Wide attention has
+explicit7200s timeout and therefore cannot be scheduled by this
+bounded recheck driver; it may need a separate longer local test
+strategy if the original run does not finish it. Six new offline
+tests and nine existing regression-driver tests passed15/15.
+The current full native job continues; do not launch the retry
+concurrently with native or queued Python CI. Host job duration
+ceiling and CI handoff timeout may require a separate continuation.
+No product runtime, launcher, model, push or release changes.
