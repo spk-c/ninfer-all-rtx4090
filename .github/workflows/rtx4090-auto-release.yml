@@ -24,7 +24,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: rtx4090-hosted-${{ github.ref }}
+  group: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && 'rtx4090-windows-sm89-cache-13.4.3' || format('rtx4090-windows-dry-{0}', github.ref) }}
   cancel-in-progress: false
 jobs:
   source:
@@ -96,19 +96,51 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_DEPEND: 'true'
       CCACHE_COMPRESSLEVEL: '5'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_CACHE_TARGET_REF: refs/heads/master
+      HF_CACHE_FAMILY: rtx4090-windows-cuda13.4.3-sm89-v1-shard-${{ matrix.shard }}
+      HF_WINDOWS_CUDA: '13.4.3'
+      HF_WINDOWS_SHARD: '${{ matrix.shard }}'
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.source.outputs.sha }}
-      - uses: ./.github/actions/windows-sm89
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
+      - uses: ./.release-workflow/.github/actions/windows-sm89
+        with:
+          cuda: '13.4.3'
+          testing: 'ON'
+          hf-cache-token: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+      - name: Restore persistent Windows compiler cache
+        env:
+          HF_TOKEN: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+        run: |
+          if (-not $env:HF_TOKEN) { exit 0 }
+          python .release-workflow/.github/scripts/hf-build-cache.py restore --optional --directory "$env:CCACHE_DIR" --family "$env:HF_CACHE_FAMILY" --source-ref refs/heads/master
+          if ($LASTEXITCODE -ne 0) { throw 'Cache restore failed' }
       - name: Compile deterministic CUDA object subset
         timeout-minutes: 275
         env:
           SHARD: ${{ matrix.shard }}
+          HF_TOKEN: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
         run: |
-          python .github/scripts/build-object-shard.py --build build-release --shard $env:SHARD --count 4 --jobs 2
+          python .release-workflow/.github/scripts/run-cached-build.py --log build-shard/compile.log --timeout-seconds 15900 --checkpoint-interval 600 -- python .github/scripts/build-object-shard.py --build build-release --shard $env:SHARD --count 4 --jobs 2
           if ($LASTEXITCODE -ne 0) { throw 'Object shard compilation failed' }
           ccache --cleanup
+      - name: Save completed compiler objects to HF
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          HF_TOKEN: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+        run: |
+          if (-not $env:HF_TOKEN -or -not (Test-Path "$env:CCACHE_DIR") -or -not (Test-Path '.release-workflow/.github/scripts/hf-build-cache.py')) { exit 0 }
+          python .release-workflow/.github/scripts/hf-build-cache.py save --directory "$env:CCACHE_DIR" --family "$env:HF_CACHE_FAMILY"
+          if ($LASTEXITCODE -ne 0) { throw 'HF checkpoint failed' }
       - name: Create verified shard archive
         env:
           SHARD: ${{ matrix.shard }}
@@ -137,11 +169,41 @@ jobs:
       CCACHE_COMPILERCHECK: content
       CCACHE_DEPEND: 'true'
       CCACHE_COMPRESSLEVEL: '5'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      HF_CACHE_TARGET_REF: refs/heads/master
+      HF_CACHE_FAMILY: rtx4090-windows-cuda13.4.3-sm89-v1-package
+      HF_WINDOWS_CUDA: '13.4.3'
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.source.outputs.sha }}
-      - uses: ./.github/actions/windows-sm89
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
+      - uses: ./.release-workflow/.github/actions/windows-sm89
+        with:
+          cuda: '13.4.3'
+          testing: 'ON'
+          hf-cache-token: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+      - name: Save pinned vcpkg binary packages to HF
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          HF_TOKEN: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+        run: |
+          $dir=Join-Path $env:LOCALAPPDATA 'vcpkg/archives'
+          if (-not $env:HF_TOKEN -or -not (Test-Path $dir)) { exit 0 }
+          python .release-workflow/.github/scripts/hf-build-cache.py save --directory $dir --family "rtx4090-windows-cuda$env:HF_WINDOWS_CUDA-sm89-v1-vcpkg"
+          if ($LASTEXITCODE -ne 0) { throw 'HF vcpkg checkpoint failed' }
+      - name: Restore persistent Windows compiler cache
+        env:
+          HF_TOKEN: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+        run: |
+          if (-not $env:HF_TOKEN) { exit 0 }
+          python .release-workflow/.github/scripts/hf-build-cache.py restore --optional --directory "$env:CCACHE_DIR" --family "$env:HF_CACHE_FAMILY" --source-ref refs/heads/master
+          if ($LASTEXITCODE -ne 0) { throw 'Cache restore failed' }
       - uses: actions/download-artifact@v8
         with:
           pattern: rtx4090-objects-*
@@ -155,9 +217,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Shard restore failed' }
       - name: Link six portable programs and enforce compiler-cache hits
         timeout-minutes: 260
+        env:
+          HF_TOKEN: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
         run: |
           ccache --zero-stats
-          cmake --build build-release --parallel 2 --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
+          python .release-workflow/.github/scripts/run-cached-build.py --log build-release/hf-link.log --timeout-seconds 15000 --checkpoint-interval 600 -- cmake --build build-release --parallel 2 --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
           if ($LASTEXITCODE -ne 0) { throw 'CUDA executable link failed' }
           python .github/scripts/rtx4090-shard-cache.py check-hits --minimum 40
           if ($LASTEXITCODE -ne 0) { throw 'Sharded cache not reused' }
@@ -180,6 +244,16 @@ jobs:
           }
           ctest --test-dir build-release --parallel 2 --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw 'Native CTest failed' }
+      - name: Save completed compiler objects to HF
+        if: always()
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          HF_TOKEN: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+        run: |
+          if (-not $env:HF_TOKEN -or -not (Test-Path "$env:CCACHE_DIR") -or -not (Test-Path '.release-workflow/.github/scripts/hf-build-cache.py')) { exit 0 }
+          python .release-workflow/.github/scripts/hf-build-cache.py save --directory "$env:CCACHE_DIR" --family "$env:HF_CACHE_FAMILY"
+          if ($LASTEXITCODE -ne 0) { throw 'HF checkpoint failed' }
       - name: Package and verify Windows CUDA 13.4 SM89 release
         timeout-minutes: 45
         env:
@@ -214,6 +288,16 @@ jobs:
           & 7z t $parts[0].FullName | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Archive integrity failed' }
           Write-Host 'Cloud binary is GPU-unverified; only prerelease allowed.'
+      - name: Back up verified Windows release in HF
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          HF_TOKEN: ${{ (startsWith(github.ref, 'refs/tags/rtx4090-v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.test_ref == '')) && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+          SOURCE_REVISION: ${{ needs.source.outputs.sha }}
+        run: |
+          if (-not $env:HF_TOKEN) { exit 0 }
+          python .release-workflow/.github/scripts/archive-linux-artifact.py
+          if ($LASTEXITCODE -ne 0) { throw 'HF Windows artifact backup failed' }
       - uses: actions/upload-artifact@v7
         if: ${{ !(startsWith(github.ref, 'refs/heads/ci/rtx4090-shard-test/') || (github.event_name == 'workflow_dispatch' && inputs.test_ref != '' && !inputs.publish)) }}
         with:

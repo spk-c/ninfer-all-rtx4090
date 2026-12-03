@@ -428,6 +428,23 @@ class CacheOwnershipTests(unittest.TestCase):
                         GITHUB_JOB='linux', GITHUB_EVENT_NAME='push',
                         GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/native-release.yml@refs/heads/master')
 
+    def test_rtx4090_windows_writer_isolated_by_toolkit_and_shard(self):
+        env = dict(self.env, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_JOB='objects',
+                   GITHUB_WORKFLOW_REF='spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-windows-compat-release.yml@refs/heads/master',
+                   HF_WINDOWS_CUDA='12.9.2', HF_WINDOWS_SHARD='2')
+        base = 'rtx4090-windows-cuda12.9.2-sm89-v1'
+        with patch.dict(os.environ, env, clear=True):
+            CACHE.require_cache_writer(base + '-shard-2', 'refs/heads/master')
+            for invalid in (base + '-shard-1', base + '-package', base + '-vcpkg',
+                            'rtx4090-windows-cuda13.4.3-sm89-v1-shard-2'):
+                with self.assertRaises(ValueError):
+                    CACHE.require_cache_writer(invalid, 'refs/heads/master')
+            with patch.dict(os.environ, GITHUB_JOB='package'):
+                CACHE.require_cache_writer(base + '-package', 'refs/heads/master')
+                CACHE.require_cache_writer(base + '-vcpkg', 'refs/heads/master')
+            with patch.dict(os.environ, GITHUB_REF='refs/heads/untrusted'), self.assertRaises(ValueError):
+                CACHE.require_cache_writer(base + '-shard-2', 'refs/heads/master')
+
     def test_only_native_builds_can_write_their_own_families(self):
         with patch.dict(os.environ, self.env, clear=True):
             CACHE.require_cache_writer('native-linux-cuda-13.4.3', 'refs/heads/master')
