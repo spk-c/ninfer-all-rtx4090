@@ -3081,3 +3081,42 @@ job_d94b12102ff1 with1800s wait and600s pytest cap. It requires
 an exclusive window and preserves both earlier controller
 failures. Results pending. No runtime source, production
 installation, push or release changes.
+
+
+## Fifty-second handoff: native and full Python qualification complete
+
+Frozen native continuation finished42/42 PASS, no skips/failures,
+CTest exit0,947.34s CTest /948.5s controller. Post-run artifact
+hash verification succeeded. Combined native coverage verified by
+summarize_native_continuation.py:440 unique cases,384 passed,56 skipped,
+zero unresolved failures/timeouts/missing, one historical timeout.
+Coverage complete and functional pass true; release approved false.
+Original399 console records plus42 continuation JUnit records (one
+repeated case); no original full JUnit. The final evidence is
+native-coverage-final.json, with source hashes and individual histories.
+Do not claim all440 passed, nor that all model-dependent skips were
+qualified.
+
+Full isolated CPU Python CI completed exit0:964 passed,1 skipped
+in29.18s. Skip: quantization/test_groupwise_search.py:237 needs CUDA;
+CPU-only torch2.15.0+cpu, tokenizers0.23.3, transformers5.25.1.
+CUDA intentionally hidden, model downloads offline. Source7feb13c55.
+Evidence python-ci-full/{config.json,packages.txt,preflight.txt,
+pytest.log,pytest.xml,status.json}. No production package installation.
+Live structured output and separate platform/model-specific tests
+remain independent.
+
+Verified actual current serving binary/DLL manifests match original
+CLI pair0 for RC2 and candidate; installed CLI bundle unchanged.
+Started sequential four remaining CLI A/B pairs (reps1..4,
+BA/AB/BA/AB), job_c9c15996c0ad, bounded2700s remote job,
+600s cap per pair. Require exclusive GPU window and check hashes
+before/after every pair; stop at any functional/configuration failure.
+Controller run-cli-remaining-pairs.py (ignored evidence script);
+cli-remaining-pairs-controller.log and combined-qwen-cli-pair1..4
+directories/logs. Same Qwen Code0.25.3, Node, model, launcher, fixed
+196608/8GiB. No claim of matched token work from these semantic
+tests. Full five-pair result pending. Existing three timed pairs
+passed functional gates but not the5% performance target. Real
+Huihui targeted regression and final packaging gates remain open.
+No runtime edits, deployment, push or release.
