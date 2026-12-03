@@ -4,6 +4,7 @@ import json
 import pathlib
 import socket
 import subprocess
+import sys
 import time
 
 import requests
@@ -33,9 +34,20 @@ p.add_argument("--output-dir", type=pathlib.Path, required=True)
 p.add_argument("--port", type=int, default=18081)
 p.add_argument("--concurrency", type=int, choices=range(1, 9), default=2)
 p.add_argument("--draft-tokens", type=int)
+p.add_argument("--profile-launcher", type=pathlib.Path,
+               help="use the frozen Qwen 196K C1 profile in the live test")
 a = p.parse_args()
 W = a.output_dir.resolve()
-W.mkdir(parents=True, exist_ok=True)
+profile = None
+if a.profile_launcher is not None:
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "bench/agentic_ab"))
+    from adaptive_replay import require_window
+    from graph_budget_replay import available_host_mib, require_host_headroom
+    from structured_profile import profile_arguments, read_start
+    from roadmap_build_replay import binary_manifest
+    profile = json.loads(a.profile_launcher.read_text(encoding="utf-8-sig"))
+    frozen = binary_manifest(a.server.resolve(strict=True))
+W.mkdir(parents=True, exist_ok=profile is None)
 SCHEMA = {
     "type": "object",
     "properties": {
@@ -135,8 +147,17 @@ for mode in a.modes:
         cmd += ["--spec", "dflash2", "--draft-tokens", str(a.draft_tokens or 7)]
     if mode.endswith("eager"):
         cmd += ["--no-cuda-graph"]
-    logfile = (W / f"{mode}-server.log").open("w")
-    proc = subprocess.Popen(cmd, stdout=logfile, stderr=subprocess.STDOUT)
+    if profile is not None:
+        require_window(a.port)
+        require_host_headroom(available_host_mib(), 8192)
+        assert binary_manifest(a.server.resolve()) == frozen
+        cmd = [str(a.server.resolve()), *profile_arguments(
+            profile["Arguments"], artifact, port=a.port,
+            journal=W / f"{mode}-requests.jsonl", mode=mode,
+            concurrency=a.concurrency)]
+    logfile = (W / f"{mode}-server.log").open("w", encoding="utf-8")
+    proc = subprocess.Popen(cmd, stdout=logfile, stderr=subprocess.STDOUT,
+                            cwd=a.server.resolve().parent if profile is not None else None)
     try:
         t = time.monotonic()
         while True:
@@ -151,6 +172,10 @@ for mode in a.modes:
             assert time.monotonic() - t < 240, "server readiness timeout"
             time.sleep(0.5)
         print("READY", mode, round(time.monotonic() - t, 2), flush=True)
+        if profile is not None:
+            identity = read_start(W / f"{mode}-requests.jsonl", mode)
+            (W / f"{mode}-profile.json").write_text(json.dumps(identity, indent=2))
+            print("PROFILE VERIFIED", identity, flush=True)
         forced = {
             "type": "json_schema",
             "json_schema": {
@@ -312,14 +337,19 @@ for mode in a.modes:
         assert r.status_code == 200, r.text
         text = ""
         finish = None
+        done_count = 0
         for line in r.iter_lines():
-            if line.startswith(b"data: ") and line != b"data: [DONE]":
+            if line == b"data: [DONE]":
+                done_count += 1
+            elif line.startswith(b"data: "):
+                assert done_count == 0, "data after SSE completion"
                 event = json.loads(line[6:])
                 assert "error" not in event, event
                 for c in event.get("choices", []):
                     text += c.get("delta", {}).get("content", "") or ""
                     finish = c.get("finish_reason") or finish
         assert finish == "stop", (finish, text)
+        assert done_count == 1, ("missing or duplicate SSE completion", done_count)
         jsonschema.validate(json.loads(text), SCHEMA)
         short, _ = request(chat(max_tokens=2))
         assert short["choices"][0]["finish_reason"] == "length", short
@@ -502,4 +532,6 @@ for mode in a.modes:
             proc.wait()
         logfile.close()
         (W / "live-results.json").write_text(json.dumps(results, indent=2))
+        if profile is not None:
+            assert binary_manifest(a.server.resolve()) == frozen, "runtime changed during test"
 print("ALL LIVE TESTS PASS", flush=True)

@@ -189,3 +189,13 @@ earlier exploratory reserve recommendation for mixed vision.
 Do not install automatic512/1664 as the default. Keep explicit
 196608 physical/logical and8GiB host cache as the leading proposal,
 pending its repeated mixed-vision verification on the new runtime.
+
+
+Explicit196608 mixed-vision repeat on committed-feedback runtime:
+2/2 candidate-only passes, exact frozen text digest, all6 images
+correct, return reuse188416/195584, board minima1523/890MiB.
+This supports retaining the balanced explicit-capacity proposal.
+Actual-profile short live structured-output conformance also
+passed graph/eager. No claim of near-limit structured-prompt
+qualification or general performance improvement. Deployment
+and release remain separate decisions.

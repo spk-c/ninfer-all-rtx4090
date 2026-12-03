@@ -3428,3 +3428,49 @@ Same8GiB host,K7/N24,RK8V4,FP16,768MiB board floor; prior RC2
 known failing full-capacity control not rerun. No claim of
 comparative speed. New runtime still requires final release
 qualification, no push/deployment/config changes.
+
+
+## Sixtieth handoff: explicit196K vision and actual-profile protocol regression
+
+Committed-feedback runtime fixed-capacity mixed vision repeat
+completed2/2 candidate-only passes, no comparator speed claim.
+Both arms returned the frozen1024-token output hash before and
+after three images, all six images correct, five requests each.
+Cold86.188/90.203s; return6.641/7.187s, reused188416 of195584
+(96.3351%). Minimum sampled board-free1523/890MiB, both above
+768MiB floor. Evidence adaptive-commit-fixed196k-vision.
+Prefer explicit196608 physical/logical8GiB host over unqualified
+automatic-capacity vision policy. No installation change.
+
+Extend existing live structured-output fixture with optional
+--profile-launcher; reuse frozen launcher arguments without
+changing source launcher. Explicit capacity196608/host8GiB,
+C1, RK8V4, FP16, K7/N24/min12, P4096, hybrid cache, vision
+and structured output required. Preserve xhigh/16384 server
+defaults; original request-level test reasoning settings
+unchanged. Validate effective startup identity and binary
+manifest before/after each mode. New SSE completion assertion
+requires exactly one [DONE] and no later data event.
+25 selected offline tests pass,16 new profile checks.
+Actual-profile live suite passed graph and eager modes;
+24 recorded schema checks (12 each), tool-to-JSON, length,
+stream, disconnect/recovery, invalid request, Responses and
+Anthropic assertions all pass. Each mode19 starts,18 done,
+one expected transport disconnect,3 journaled rejections.
+Evidence structured-profile196k-live and per-mode profile JSON.
+Maximum actual prompt582 tokens; this verifies full allocation
+and configuration with short protocol fixtures, not a
+near-limit structured prompt or mixed-concurrency workload.
+No continuous board telemetry for this protocol fixture.
+
+R19 targeted native rerun on rebuilt test bundle8/8 pass:
+structured output, prefix cache index, request log, Qwen3.5,
+Flint, DeepSeek and Inkling frontends, MTP adaptive controller.
+CTest JUnit adaptive-commit-targeted-native.xml. Full earlier
+440-case native qualification predates committed-feedback
+runtime; do not relabel it as a new complete pass.
+Started complete isolated CPU Python rerun job_e07909e5cd26,
+same CI venv, artifact/convert/reference/pods and offline
+top-level tests, CUDA disabled and offline downloads.
+Evidence adaptive-commit-python-ci.log/.xml. No new runtime
+arithmetic in this turn, no thinking policy, push or release.
