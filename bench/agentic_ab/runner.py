@@ -34,6 +34,7 @@ stops another server; stop it before running.
 """
 import argparse
 import copy
+import hashlib
 import http.client
 import json
 import os
@@ -415,12 +416,15 @@ class ArmClient:
         conn = http.client.HTTPConnection(HOST, PORT, timeout=REQUEST_TIMEOUT_S)
         timer = None
         calls = {}
+        terminal = False
+        cancelled = threading.Event()
         try:
             r.t_send = time.time()
             conn.request("POST", "/v1/chat/completions", body=data,
                          headers={"Content-Type": "application/json"})
             if abort_after:
                 def cut():
+                    cancelled.set()
                     try:
                         conn.sock.shutdown(socket.SHUT_RDWR)
                     except Exception:
@@ -436,9 +440,14 @@ class ArmClient:
                 if not line.startswith("data:"):
                     continue
                 payload = line[5:].strip()
+                if terminal:
+                    raise ValueError("SSE emitted data after [DONE]")
                 if payload == "[DONE]":
-                    break
+                    terminal = True
+                    continue
                 ev = json.loads(payload)
+                if ev.get("error"):
+                    raise ValueError("SSE reported a server error")
                 if ev.get("usage"):
                     r.usage = ev["usage"]
                 for ch in ev.get("choices") or []:
@@ -457,10 +466,30 @@ class ArmClient:
                         e["arguments"] += fn.get("arguments") or ""
                     if ch.get("finish_reason"):
                         r.finish = ch["finish_reason"]
+            if not terminal or not r.finish or r.usage is None:
+                if cancelled.is_set() and not terminal:
+                    r.status = "aborted"
+                    return r
+                raise ValueError("SSE closed without [DONE], finish reason and usage")
             r.tool_calls = [calls[k] for k in sorted(calls)]
+            if r.tool_calls and r.finish != "tool_calls":
+                raise ValueError("SSE ended without completing its tool calls")
+            if r.finish == "tool_calls" and not r.tool_calls:
+                raise ValueError("SSE reported tool calls without a call")
+            for call in r.tool_calls:
+                if not call["id"] or not call["name"]:
+                    raise ValueError("SSE tool call lacks its ID or function name")
+                try:
+                    arguments = json.loads(call["arguments"])
+                except json.JSONDecodeError as error:
+                    raise ValueError("SSE tool arguments contain malformed JSON") from error
+                if not isinstance(arguments, dict):
+                    raise ValueError("SSE tool arguments must be a JSON object")
             r.status = "ok"
         except Exception as e:  # noqa: BLE001 - every failure is recorded, never raised
-            r.status = "aborted" if abort_after else "error"
+            r.status = ("aborted" if cancelled.is_set() and
+                        isinstance(e, (OSError, http.client.HTTPException)) and not terminal
+                        else "error")
             r.error = "%s: %s" % (type(e).__name__, e)
         finally:
             r.t_done = time.time()
@@ -478,6 +507,9 @@ class ArmClient:
                "messages": len(messages), "tool_calls": len(res.tool_calls),
                "content_chars": len(res.content), "reasoning_chars": len(res.reasoning),
                "tool_argument_chars": sum(len(t["arguments"]) for t in res.tool_calls)}
+        if res.status == "ok":
+            message = json.dumps(res.assistant_message(), sort_keys=True, ensure_ascii=False)
+            row["output_sha256"] = hashlib.sha256(message.encode("utf-8")).hexdigest()
         self.record(row)
         wall = (res.t_done - res.t_send) if res.t_send else 0
         if res.status == "ok":
@@ -752,7 +784,9 @@ def run_seed(seed, plan, run_dir, arms, model, flags, control_host, config, ctx)
     with open(os.path.join(run_dir, "config.json"), "w", encoding="utf-8") as f:
         json.dump(config, f, indent=1)
     log("=== seed %d: all arms finished in %.1f min" % (seed, config["total_seconds"] / 60))
-    if "control" in arms and len(arms) > 1:
+    if failures:
+        log("no comparison: one or more replay streams failed validation")
+    elif "control" in arms and len(arms) > 1:
         import analyze
         analyze.main([run_dir])
     else:
@@ -767,6 +801,8 @@ def main():
                     help="any of treatment, alt, control; they run in that order")
     ap.add_argument("--ctx", type=int, help="skip calibration and run every arm at this context")
     ap.add_argument("--scale", type=float, default=1.0, help="stretch the session loop lengths")
+    ap.add_argument("--use-launch-cache", action="store_true",
+                    help="preserve the launch script's cache policy for both builds")
     ap.add_argument("--seeds", default="42",
                     help="comma-separated workload seeds; with more than one, each seed runs "
                          "every arm into <out>/seed-<n> and a combined report is written to <out>")
@@ -777,6 +813,9 @@ def main():
     unknown = set(arms) - {"treatment", "alt", "control"}
     if unknown:
         raise SystemExit("unknown arm(s): %s" % ", ".join(sorted(unknown)))
+    if args.use_launch_cache and "alt" in arms:
+        ap.error("--use-launch-cache cannot be combined with the alternate hybrid arm")
+    force_catalog = not args.use_launch_cache
     seeds = [int(s) for s in args.seeds.split(",") if s.strip()]
     if not seeds or len(set(seeds)) != len(seeds):
         raise SystemExit("--seeds needs distinct integers")
@@ -794,7 +833,7 @@ def main():
     base = without(bat_flags, {"--request-log-jsonl"})
     base = set_flag(set_flag(base, "--host", HOST), "--port", str(PORT))
     treat_flags = list(base)
-    if ORIGINAL_CACHE_FLAG not in dict(treat_flags):
+    if force_catalog and ORIGINAL_CACHE_FLAG not in dict(treat_flags):
         treat_flags.append((ORIGINAL_CACHE_FLAG, None))
     for extra in TREATMENT_EXTRA_FLAGS:
         if extra not in dict(treat_flags):
@@ -808,7 +847,7 @@ def main():
     ctrl_flags = [f for f in base if f[0] in ctrl_supported]
     # A control build that knows the flag may default to the hybrid cache; an older one runs the
     # catalog without it.
-    if ORIGINAL_CACHE_FLAG in ctrl_supported and ORIGINAL_CACHE_FLAG not in dict(ctrl_flags):
+    if force_catalog and ORIGINAL_CACHE_FLAG in ctrl_supported and ORIGINAL_CACHE_FLAG not in dict(ctrl_flags):
         ctrl_flags.append((ORIGINAL_CACHE_FLAG, None))
     dropped = [f[0] for f in treat_flags if f[0] not in ctrl_supported]
 
@@ -832,7 +871,7 @@ def main():
     ctx = args.ctx or (calibrate_ctx(model, without(ctrl_flags, {"--max-context"}), bat_ctx, out_dir)
                        if "control" in arms else bat_ctx)
     control_host = []
-    if "control" in arms and "--host-cache-mib" in dict(treat_flags) and \
+    if force_catalog and "control" in arms and "--host-cache-mib" in dict(treat_flags) and \
             "--host-cache-mib" not in ctrl_supported:
         control_host = host_translation(original_cache_split(model, treat_flags, ctx, out_dir))
         log("control host cache = original-cache --host-cache-mib split: %s"
@@ -842,7 +881,7 @@ def main():
               "alt_extra_flags": ALT_EXTRA_FLAGS if "alt" in arms else None,
               "control_flags_base": ctrl_flags, "dropped_for_control": dropped,
               "scale": args.scale, "agent_max_tokens": AGENT_MAX_TOKENS, "sampling": SAMPLING,
-              "bat_max_context": bat_ctx}
+              "bat_max_context": bat_ctx, "use_launch_cache": args.use_launch_cache}
     flags = {"treatment": treat_flags, "alt": alt_flags, "control": ctrl_flags}
     failures = []
     run_dirs = []
@@ -853,7 +892,7 @@ def main():
                              config, ctx)
         run_dirs.append(run_dir)
     log("all seeds finished in %.1f min" % ((time.time() - t0) / 60))
-    if len(seeds) > 1 and "control" in arms and len(arms) > 1:
+    if not failures and len(seeds) > 1 and "control" in arms and len(arms) > 1:
         import analyze
         analyze.aggregate(out_dir, run_dirs)
     if failures:

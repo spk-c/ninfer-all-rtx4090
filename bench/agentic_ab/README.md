@@ -15,6 +15,11 @@ README-style comparison table covering:
   decoding, and at the run's own batching, each with a 95 % interval, split into engine speed
   (decode rounds/s) and speculative acceptance (tokens per round).
 
+The replay checks finish, usage and the terminal SSE marker before counting a response as
+complete. Tool calls require an ID, a function name and a complete JSON argument object.
+Planned disconnects are recorded separately from transport and protocol failures. Completed
+assistant messages are fingerprinted in the client log for output comparison.
+
 Metrics come from each serve's own request log (`--request-log-jsonl`); the client only supplies
 the request classification.
 
@@ -117,7 +122,10 @@ Several workload seeds (`--seeds`) show how much a result depends on the particu
    order). `--seeds 42,43,44` runs every arm once per workload seed, seed by seed, into
    `<out>/seed-<n>`, and writes a combined report to `<out>/report.md`; each seed replays
    different observations. `--ctx N` skips calibration, `--scale F` stretches or shrinks the
-   session loops (0.3 is a quick smoke run), `--dry-run` prints the plans and flags.
+   session loops (0.3 is a quick smoke run and retains the scheduled cancellation/retry), `--dry-run` prints the plans and flags.
+   `--use-launch-cache` keeps the supplied cache policy for both arms. Use it for families such
+   as Inkling 2 that manage their own cache and reject the Qwen catalog flag. It runs without
+   the alternate hybrid arm.
    `python3 analyze.py <run_dir>` re-renders a report from whichever arms the run directory holds;
    every arm is compared with the control. `python3 analyze.py --aggregate <out> <run_dir>...`
    re-renders the combined report.
