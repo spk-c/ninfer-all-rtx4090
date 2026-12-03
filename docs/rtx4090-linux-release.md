@@ -1,0 +1,28 @@
+# RTX 4090 Linux releases
+
+The fork's independent [Linux release workflow](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/rtx4090-linux-release.yml) builds an existing release tag on Debian 13 for CUDA 13.4 and native SM89. It uses public toolchain downloads and a GitHub Actions compiler cache, not the upstream private Hugging Face bucket.
+
+Maintainers can run it on `master` with:
+
+```bash
+gh workflow run rtx4090-linux-release.yml --ref master -f tag=rtx4090-v0.1.10 -f publish=true
+```
+
+Set `publish=false` to build an Actions artifact only. Publishing adds Linux archive volumes and a SHA256 manifest to an existing release; it never replaces Windows assets or moves the tag. A published Linux package has passed build, package, loader and checksum checks, not real GPU inference unless separately documented.
+
+## Install on Linux
+
+When Linux assets are present on the [release page](https://github.com/spk-c/ninfer-all-rtx4090/releases), download all Linux volumes and their corresponding checksum file. For v0.1.10, the source commit is `a50caa5c0ebe78a762b666b175f252d39984a77c`.
+
+```bash
+name=ninfer-linux-x64-cuda13.4-sm89-a50caa5c0ebe
+sha256sum -c "SHA256SUMS-$name.txt"
+cat "$name".tar.gz.[0-9][0-9][0-9] | tar -xz
+cd "$name"
+sha256sum -c SHA256SUMS.txt
+sudo apt-get update
+xargs -a packages/multi.txt sudo apt-get install -y ca-certificates curl
+./ninfer-serve --help
+```
+
+Requires Debian 13 or a compatible newer glibc (2.41 or later), appropriate system libraries and a compatible NVIDIA driver. CUDA runtime libraries are bundled; model weights are not. Keep the backend directory with the executables. See the included archive README and [Linux archive documentation](release-archive-linux.md).
