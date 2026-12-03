@@ -1,12 +1,9 @@
 name: Build cache retention
 
 # Keeps the private HF bucket to the caches and Linux artifact backups that a current build reads.
-# A merge into master or a branch deletion removes that branch's state at once; the daily run
-# removes idle branches, superseded families and earlier layouts (hf-build-cache.py prune).
+# The daily run removes idle/deleted branch state and obsolete layouts. Active RTX 4090
+# toolkit families and release backups are protected independently of their last write.
 on:
-  push:
-    branches: [master]
-  delete:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
@@ -14,7 +11,7 @@ on:
       dry_run:
         description: Print what would be deleted without deleting it
         type: boolean
-        default: false
+        default: true
 
 permissions:
   contents: read
@@ -25,12 +22,13 @@ concurrency:
 
 jobs:
   prune:
-    # Do not attempt to prune upstream's private HF bucket from downstream forks.
-    if: github.repository == 'iamwavecut/ninfer-all'
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.11'

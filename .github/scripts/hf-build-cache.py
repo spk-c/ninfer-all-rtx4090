@@ -286,6 +286,17 @@ def restore(api, directory, family, ref, required=False, fallback_families=(), e
     return False
 
 
+def active_rtx4090_slot(root, key, name):
+    """Each supported toolkit is independent; a fresh build must not retire another."""
+    if key != ref_key(MASTER) or name is None:
+        return False
+    if root == ROOT:
+        return re.fullmatch(r'rtx4090-linux-debian13-cuda(?:12\.9\.2|13\.4\.3)-sm89-v1', name) is not None or \
+            re.fullmatch(r'rtx4090-windows-cuda(?:12\.9\.2|13\.4\.3)-sm89-v1-(?:shard-[0-3]|package|vcpkg)', name) is not None
+    return root == AREAS['native-artifacts'] and re.fullmatch(
+        r'ninfer-(?:windows|linux)-x64-cuda(?:12\.9|13\.4)-sm89', name) is not None
+
+
 def prune(api, live_refs, dry_run=False, now=None):
     """Delete bucket state that no current build reads.
 
@@ -319,6 +330,8 @@ def prune(api, live_refs, dry_run=False, now=None):
     for slot, entries in sorted(slots.items(), key=lambda item: str(item[0])):
         root, key, name = slot
         latest = branch_written[root, key]
+        if active_rtx4090_slot(root, key, name):
+            continue
         if name is None:
             reason = 'earlier-layout' if latest < now - STALE_SECONDS else None
         elif key not in live:
@@ -427,7 +440,7 @@ def require_cache_writer(family, ref):
 def require_retention_job():
     """Only master's retention workflow deletes shared state; a maintainer may run it locally."""
     if os.environ.get('GITHUB_ACTIONS') == 'true' and os.environ.get('GITHUB_WORKFLOW_REF') != \
-            'iamwavecut/ninfer-all/.github/workflows/build-cache-retention.yml@refs/heads/master':
+            'spk-c/ninfer-all-rtx4090/.github/workflows/build-cache-retention.yml@refs/heads/master':
         raise ValueError('Only the master retention workflow may delete shared caches')
 
 
