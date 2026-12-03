@@ -380,7 +380,8 @@ def require_cache_writer(family, ref):
         if (ref != 'refs/heads/master' or ref != os.environ.get('GITHUB_REF') or
                 os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch' or
                 os.environ.get('GITHUB_JOB') != 'build' or
-                family != 'rtx4090-linux-debian13-cuda13.4.3-sm89-v1' or
+                family not in ('rtx4090-linux-debian13-cuda13.4.3-sm89-v1',
+                               'rtx4090-linux-debian13-cuda12.9.2-sm89-v1') or
                 not os.environ.get('GITHUB_RUN_ID', '').isdecimal()):
             raise ValueError('Invalid RTX 4090 cache writer')
         return
