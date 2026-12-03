@@ -3345,3 +3345,43 @@ Follow with RK4V4 and graph/eager as needed, preserve test
 binary hash and logs. Existing controller CPU unit checks
 cover exact accepted/rejected feedback updates. No promotion
 of adaptive mode, product installation change, push or release.
+
+
+## Fifty-eighth handoff: adaptive stop/cancel results and repeat-only control
+
+Initial RK8V4 adaptive-cancel-stop real fixture exited0 (job_207aef3b483a,
+5.93s). Partial stop committed5 output tokens from9 licensed,
+one adaptive round; cancellation after57 output tokens and7
+adaptive rounds; subsequent128-token fresh recovery exactly matched.
+Both stop/cancel released all running and terminal-pending requests.
+Same test on RK4V4 exited1: partial stop5/9 and cancellation57/7,
+resources released, but strict fresh output equality failed.
+Preserve original logs adaptive-cancel-stop-rk{8,4}v4.log.
+
+Added opt-in repeat-only control and width histogram/common-prefix
+diagnostics, no relaxation of the strict gate. Rebuilt test bundle
+successfully (adaptive-cancel-stop-diag-build.log).
+Diagnostic test SHA256
+893c3ba485f95ecca904a2717cb9f41fe059dc988381dce01b56f0fe140bc2aa.
+RK4V4 repeat-only (no intervening stop/cancel) and stop/cancel
+recovery both diverged after84 common tokens; reference width
+histogram K3=4,K7=14, both subsequent results K3=1,K7=25.
+This localizes the strict identity failure to a condition that
+does not require cancellation; adaptive width/round arithmetic
+is a plausible explanation, not a proven causal isolation.
+RK8V4 repeat-only and stop/cancel both passed128/128 exact,
+reference K3=4,K7=14, subsequent K3=0,K7=16.
+Preserve strict RK4V4 failure. Adaptive policy stays opt-in;
+fixed K7/N24 remains recommended. Neither test directly reads
+the pooled survival signal or proves all failure rollback paths.
+No new runtime modifications in this diagnostic turn.
+
+Started mixed text/vision automatic-capacity screen using the
+new committed-feedback serving binary, verified against
+adaptive-commit-build/summary.json. job_500330c2c77b,
+two counterordered pairs default960/1024 versus512/1664,
+host8GiB, logical196608, fixed K7/N24, thinking unchanged,
+no concurrent GPU workload. Evidence graph-budget-final-auto-vision,
+manifest/status JSON and final-auto-vision-controller.log.
+Separate from prior text/coding screen on earlier binary.
+No release approval, push or production change.

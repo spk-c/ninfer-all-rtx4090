@@ -786,6 +786,22 @@ int exercise_adaptive_cancel_stop(const char* artifact) {
     }
     bool partial = false;
     const auto& ids = reference.generated_token_ids;
+    const auto report = [&](const char* label, const ninfer::GenerationResult& result) {
+        const auto& output = result.generated_token_ids;
+        const auto first = std::mismatch(ids.begin(), ids.end(), output.begin(), output.end());
+        std::cout << "adaptive " << label << ": equal=" << (output == ids)
+                  << " common_prefix=" << std::distance(ids.begin(), first.first)
+                  << " widths=";
+        for (auto count : result.speculative.rounds_per_window) { std::cout << count << ','; }
+        std::cout << '\n';
+    };
+    report("reference", reference);
+    if (const char* control = std::getenv("NINFER_HYBRID_ADAPTIVE_REPEAT_CONTROL");
+        control && std::string_view(control) == "1") {
+        const auto repeated = engine.generate(engine.prepare_tokens(prompt), request);
+        report("repeat-control", repeated);
+        return repeated.generated_token_ids == ids && idle() ? 0 : 1;
+    }
     unsigned attempts = 0;
     for (std::size_t i = 4; i < 96 && attempts < 16; ++i) {
         if (std::find(ids.begin(), ids.begin() + i, ids[i]) != ids.begin() + i) continue;
@@ -826,6 +842,7 @@ int exercise_adaptive_cancel_stop(const char* artifact) {
     }
     const auto recovered = engine.generate(engine.prepare_tokens(prompt), request);
     const bool exact = recovered.generated_token_ids == ids;
+    report("recovered", recovered);
     std::cout << "adaptive cancellation: output=" << cancelled.generated_token_ids.size()
               << " rounds=" << adaptive_rounds(cancelled)
               << " recovered=" << recovered.generated_token_ids.size()
