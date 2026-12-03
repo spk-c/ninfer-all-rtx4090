@@ -3,6 +3,7 @@
 #include "core/host_kv_arena.h"
 #include "core/kv_loan.h"
 #include "core/paged_kv_cache.h"
+#include "core/paged_kv_copy.h"
 #include "core/pinned_memory.h"
 #include "cuda_availability.h"
 
@@ -672,6 +673,79 @@ int exercise_layout_and_transfer(ninfer::DeviceContext& context, ninfer::KVPageG
     return failures;
 }
 
+int exercise_fused_copy(ninfer::DeviceContext& context) {
+    if (context.compute_capability() != 89) { return 0; }
+    int failures = 0;
+    for (auto order : {ninfer::PagedKVPlaneOrder::PageMajor, ninfer::PagedKVPlaneOrder::HeadMajor}) {
+        ninfer::KVPageGeometry geometry{.device_plane_order = order};
+        for (int i = 0; i < 16; ++i) {
+            geometry.planes.push_back({ninfer::DType::FP8_E4M3FN, 256, 2, 256});
+            geometry.planes.push_back({ninfer::DType::U8, 128, 2, 256});
+            geometry.planes.push_back({ninfer::DType::FP16, 1, 2, 256});
+            geometry.planes.push_back({ninfer::DType::U8, 16, 2, 256});
+        }
+        auto plan = plan_cache(8, 8, 1, geometry);
+        ninfer::DeviceArena arena(plan.bytes);
+        ninfer::DeviceKVPagePool pool({arena.base(), arena.capacity()}, plan.pages);
+        auto leases = materialize(pool, 8);
+        ninfer::KVExecutionTablePool tables({arena.base(), arena.capacity()}, plan.tables, pool);
+        auto table = tables.acquire(0);
+        const auto page_handles = handles(leases);
+        tables.publish(table.handle(), 0, page_handles, context.stream);
+        context.synchronize();
+        const auto mapping = read_mapping(tables.row(table.handle()), page_handles.size());
+        std::vector<ninfer::Tensor> planes;
+        std::vector<std::vector<unsigned char>> expected;
+        std::uint32_t rng = 0x9e3779b9U;
+        for (std::size_t i = 0; i < pool.plane_count(); ++i) {
+            planes.push_back(pool.plane(i));
+            auto& bytes = expected.emplace_back(planes.back().bytes());
+            for (auto& b : bytes) {
+                rng ^= rng << 13U; rng ^= rng >> 17U; rng ^= rng << 5U;
+                b = static_cast<unsigned char>(rng);
+            }
+            CUDA_CHECK(cudaMemcpyAsync(planes.back().data, bytes.data(), bytes.size(),
+                                        cudaMemcpyHostToDevice, context.stream));
+        }
+        context.synchronize();
+        const bool head = order == ninfer::PagedKVPlaneOrder::HeadMajor;
+        const auto src = mapping[0];
+        const auto dst = mapping[7];
+        const auto third = mapping[3];
+        failures += expect(!ninfer::try_paged_kv_copy_sm89(planes, src, src, head, context.stream),
+                           "fused KV copy accepted self copy");
+        failures += expect(!ninfer::try_paged_kv_copy_sm89(planes, src, 8, head, context.stream),
+                           "fused KV copy accepted out-of-range destination");
+        auto invalid = planes;
+        invalid.back().data = nullptr;
+        failures += expect(!ninfer::try_paged_kv_copy_sm89(invalid, src, dst, head, context.stream),
+                           "fused KV copy accepted invalid final plane");
+        failures += expect(ninfer::try_paged_kv_copy_sm89(planes, src, dst, head, context.stream),
+                           "fused KV copy did not launch for real 64-plane layout");
+        // Source for the second copy is produced by the first on the same stream:
+        // no synchronization between submissions. The production dispatcher is
+        // exercised with the env flag on in a separate process.
+        pool.copy_page(leases[7].handle(), leases[3].handle(), context.stream);
+        for (std::size_t i = 0; i < planes.size(); ++i) {
+            const auto& p = planes[i];
+            const std::int64_t row = head ? p.nb[2] : p.nb[3];
+            const std::int64_t pitch = head ? p.nb[3] : 0;
+            const int heads = head ? p.ne[3] : 1;
+            for (int h = 0; h < heads; ++h) {
+                auto* base = expected[i].data() + h * pitch;
+                std::memcpy(base + dst * row, base + src * row, row);
+                std::memcpy(base + third * row, base + src * row, row);
+            }
+            std::vector<unsigned char> actual(expected[i].size());
+            CUDA_CHECK(cudaMemcpyAsync(actual.data(), p.data, actual.size(), cudaMemcpyDeviceToHost,
+                                        context.stream));
+            context.synchronize();
+            failures += expect(actual == expected[i], "fused KV copy full-plane bytes differ");
+        }
+    }
+    return failures;
+}
+
 } // namespace
 
 int main() {
@@ -692,6 +766,7 @@ int main() {
         failures += exercise_page_lending(context);
         failures += exercise_host_tier(context);
         failures += exercise_republish_while_copy_queued(context);
+        failures += exercise_fused_copy(context);
         failures += exercise_layout_and_transfer(
             context,
             ninfer::KVPageGeometry{

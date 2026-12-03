@@ -3,9 +3,12 @@
 #include "core/device.h"
 #include "core/device_wait.h"
 #include "core/host_kv_arena.h"
+#include "core/paged_kv_copy.h"
 #include "ninfer/request.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <cstdio>
 #include <exception>
 #include <limits>
 #include <new>
@@ -830,6 +833,39 @@ void DeviceKVPagePool::copy_page(DeviceKVPageHandle source, DeviceKVPageHandle d
     const std::int32_t source_index      = physical_index(source);
     const std::int32_t destination_index = physical_index(destination);
     if (source_index == destination_index) { return; }
+    // Opt-in qualification only. Preserve the existing path for host-tier
+    // pages, multiple devices, residue siblings and unsupported geometry.
+    const char* fused = std::getenv("NINFER_EXPERIMENTAL_KV_COPY_SM89");
+    const char* trace = std::getenv("NINFER_KV_COPY_TRACE");
+    const bool tracing = trace && trace[0] == '1' && trace[1] == '\0';
+    if (fused && fused[0] == '1' && fused[1] == '\0' &&
+        rank_count_ == 1 && streams.size() == 1 && !plane_devices_.empty() &&
+        plane_devices_.front() >= 0 &&
+        static_cast<std::uint32_t>(source_index) < device_page_limit() &&
+        static_cast<std::uint32_t>(destination_index) < device_page_limit() &&
+        std::ranges::all_of(plane_devices_, [&](int device) {
+            return device == plane_devices_.front();
+        }) &&
+        std::ranges::all_of(spec_.geometry.planes, [](const KVPlaneGeometry& plane) {
+            return plane.page_stride == 1 && plane.page_residue == 0;
+        })) {
+        const HoldingDeviceBinding bind(plane_devices_.front());
+        if (try_paged_kv_copy_sm89(planes_, source_index, destination_index,
+                                   spec_.geometry.device_plane_order == PagedKVPlaneOrder::HeadMajor,
+                                   streams[0])) {
+            if (tracing) {
+                std::fprintf(stderr, "[kv-copy] fused planes=%zu order=%s\n", planes_.size(),
+                             spec_.geometry.device_plane_order == PagedKVPlaneOrder::HeadMajor
+                                 ? "head" : "page");
+            }
+            return;
+        }
+    }
+    if (tracing) {
+        std::fprintf(stderr, "[kv-copy] direct planes=%zu order=%s\n", planes_.size(),
+                     spec_.geometry.device_plane_order == PagedKVPlaneOrder::HeadMajor
+                         ? "head" : "page");
+    }
     for (std::size_t plane_index = 0; plane_index < planes_.size(); ++plane_index) {
         const KVPlaneGeometry& geometry = spec_.geometry.planes[plane_index];
         if (geometry.page_stride > 1) {

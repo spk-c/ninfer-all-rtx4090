@@ -52,6 +52,9 @@ import workload
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, REPO)
+from tools.streaming_http.sse import SseDecoder
+
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -368,6 +371,9 @@ class Result:
         self.usage = None
         self.error = None
         self.t_send = self.t_first = self.t_done = None
+        self.sent_ns = self.first_ns = self.done_ns = None
+        self.last_output_ns = self.max_output_gap_ns = None
+        self.input_sha256 = None
 
     def assistant_message(self):
         msg = {"role": "assistant", "content": self.content}
@@ -413,21 +419,35 @@ class ArmClient:
             body["tool_choice"] = "auto"
         data = json.dumps(body).encode("utf-8")
         r = Result()
+        r.input_sha256 = hashlib.sha256(data).hexdigest()
         conn = http.client.HTTPConnection(HOST, PORT, timeout=REQUEST_TIMEOUT_S)
         timer = None
         calls = {}
         terminal = False
         cancelled = threading.Event()
+
+        def frames(response):
+            decoder = SseDecoder()
+            for raw in response:
+                yield from decoder.feed(raw, time.perf_counter_ns())
+            if not cancelled.is_set():
+                yield from decoder.finish(time.perf_counter_ns())
+
         try:
             r.t_send = time.time()
+            r.sent_ns = time.perf_counter_ns()
             conn.request("POST", "/v1/chat/completions", body=data,
                          headers={"Content-Type": "application/json"})
             if abort_after:
+                # HTTPConnection may drop its socket reference when a response will close it.
+                active_socket = conn.sock
+
                 def cut():
                     cancelled.set()
                     try:
-                        conn.sock.shutdown(socket.SHUT_RDWR)
-                    except Exception:
+                        if active_socket is not None:
+                            active_socket.shutdown(socket.SHUT_RDWR)
+                    except OSError:
                         pass
                 timer = threading.Timer(abort_after, cut)
                 timer.start()
@@ -435,26 +455,36 @@ class ArmClient:
             if resp.status != 200:
                 r.error = "HTTP %d: %s" % (resp.status, resp.read()[:600].decode("utf-8", "replace"))
                 return r
-            for raw in resp:
-                line = raw.decode("utf-8", "replace").strip()
-                if not line.startswith("data:"):
+            for frame in frames(resp):
+                if not frame.data and frame.event == "message":
                     continue
-                payload = line[5:].strip()
+                payload = frame.data
                 if terminal:
                     raise ValueError("SSE emitted data after [DONE]")
                 if payload == "[DONE]":
                     terminal = True
                     continue
                 ev = json.loads(payload)
-                if ev.get("error"):
+                if frame.event == "error" or ev.get("error"):
                     raise ValueError("SSE reported a server error")
-                if ev.get("usage"):
-                    r.usage = ev["usage"]
+                if ev.get("usage") is not None:
+                    usage = ev["usage"]
+                    if r.usage is not None or not isinstance(usage, dict) or any(
+                        type(usage.get(key)) is not int or usage[key] < 0
+                        for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                    ):
+                        raise ValueError("SSE emitted duplicate or invalid usage")
+                    r.usage = usage
                 for ch in ev.get("choices") or []:
                     d = ch.get("delta") or {}
-                    if (d.get("content") or d.get("reasoning_content") or d.get("tool_calls")) \
-                            and r.t_first is None:
-                        r.t_first = time.time()
+                    if d.get("content") or d.get("reasoning_content") or d.get("tool_calls"):
+                        if r.last_output_ns is None:
+                            r.t_first = time.time()
+                            r.first_ns = frame.received_ns
+                        else:
+                            gap = frame.received_ns - r.last_output_ns
+                            r.max_output_gap_ns = max(r.max_output_gap_ns or 0, gap)
+                        r.last_output_ns = frame.received_ns
                     r.content += d.get("content") or ""
                     r.reasoning += d.get("reasoning_content") or ""
                     for tc in d.get("tool_calls") or []:
@@ -464,8 +494,11 @@ class ArmClient:
                         fn = tc.get("function") or {}
                         e["name"] += fn.get("name") or ""
                         e["arguments"] += fn.get("arguments") or ""
-                    if ch.get("finish_reason"):
-                        r.finish = ch["finish_reason"]
+                    reason = ch.get("finish_reason")
+                    if reason is not None:
+                        if r.finish is not None or not isinstance(reason, str) or not reason.strip():
+                            raise ValueError("SSE emitted a duplicate or invalid finish reason")
+                        r.finish = reason
             if not terminal or not r.finish or r.usage is None:
                 if cancelled.is_set() and not terminal:
                     r.status = "aborted"
@@ -492,6 +525,7 @@ class ArmClient:
                         else "error")
             r.error = "%s: %s" % (type(e).__name__, e)
         finally:
+            r.done_ns = time.perf_counter_ns()
             r.t_done = time.time()
             if timer:
                 timer.cancel()
@@ -504,6 +538,9 @@ class ArmClient:
                "copy": bool(step.get("copy")), "seed": seed, "status": res.status,
                "error": res.error, "finish": res.finish, "usage": res.usage,
                "t_send": res.t_send, "t_first": res.t_first, "t_done": res.t_done,
+               "sent_ns": res.sent_ns, "first_ns": res.first_ns, "done_ns": res.done_ns,
+               "max_output_gap_ns": res.max_output_gap_ns,
+               "input_sha256": res.input_sha256,
                "messages": len(messages), "tool_calls": len(res.tool_calls),
                "content_chars": len(res.content), "reasoning_chars": len(res.reasoning),
                "tool_argument_chars": sum(len(t["arguments"]) for t in res.tool_calls)}
@@ -511,7 +548,7 @@ class ArmClient:
             message = json.dumps(res.assistant_message(), sort_keys=True, ensure_ascii=False)
             row["output_sha256"] = hashlib.sha256(message.encode("utf-8")).hexdigest()
         self.record(row)
-        wall = (res.t_done - res.t_send) if res.t_send else 0
+        wall = (res.done_ns - res.sent_ns) / 1e9 if res.sent_ns is not None else 0
         if res.status == "ok":
             u = res.usage or {}
             log("  [%s] %-11s %-14s ok  %5.1fs prompt=%s out=%s calls=%d finish=%s"
@@ -759,27 +796,19 @@ def run_seed(seed, plan, run_dir, arms, model, flags, control_host, config, ctx)
     with open(os.path.join(run_dir, "plan.json"), "w", encoding="utf-8") as f:
         json.dump(plan, f)
     log("=== seed %d: %s" % (seed, workload.summarize(plan).splitlines()[-1]))
-    config = dict(config, seed=seed, corpus_commit=plan["corpus_commit"], max_context=ctx)
+    config = dict(config, seed=seed, corpus_commit=plan["corpus_commit"], max_context=ctx,
+                  arm_order=arms)
     t0 = time.time()
     failures = []
-    starts = {}
-    if "treatment" in arms:
-        config["treatment_flags"] = set_flag(flags["treatment"], "--max-context", str(ctx))
-        starts["treatment"], f = run_arm("treatment", TREATMENT_EXE, model,
-                                         config["treatment_flags"], plan, run_dir, ctx)
-        failures += f
-    if "alt" in arms:
-        config["alt_flags"] = set_flag(flags["alt"], "--max-context", str(ctx))
-        starts["alt"], f = run_arm("alt", TREATMENT_EXE, model, config["alt_flags"], plan,
-                                   run_dir, ctx)
-        failures += f
-    if "control" in arms:
-        ctrl = set_flag(flags["control"], "--max-context", str(ctx))
-        for n, v in control_host:
-            ctrl = set_flag(ctrl, n, v)
-        config["control_flags"] = ctrl
-        starts["control"], f = run_arm("control", CONTROL_EXE, model, ctrl, plan, run_dir, ctx)
-        failures += f
+    for arm in arms:
+        arm_flags = set_flag(flags[arm], "--max-context", str(ctx))
+        if arm == "control":
+            for name, value in control_host:
+                arm_flags = set_flag(arm_flags, name, value)
+        config[f"{arm}_flags"] = arm_flags
+        exe = CONTROL_EXE if arm == "control" else TREATMENT_EXE
+        _, arm_failures = run_arm(arm, exe, model, arm_flags, plan, run_dir, ctx)
+        failures += arm_failures
     config["total_seconds"] = time.time() - t0
     with open(os.path.join(run_dir, "config.json"), "w", encoding="utf-8") as f:
         json.dump(config, f, indent=1)
@@ -798,7 +827,9 @@ def main():
     global _log_path
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--arms", default="treatment,control",
-                    help="any of treatment, alt, control; they run in that order")
+                    help="any of treatment, alt, control, in that order by default")
+    ap.add_argument("--alternate-order", action="store_true",
+                    help="reverse arm order in every second seed")
     ap.add_argument("--ctx", type=int, help="skip calibration and run every arm at this context")
     ap.add_argument("--scale", type=float, default=1.0, help="stretch the session loop lengths")
     ap.add_argument("--use-launch-cache", action="store_true",
@@ -809,10 +840,13 @@ def main():
     ap.add_argument("--out", help="run directory (default: AB_OUT/<timestamp>)")
     ap.add_argument("--dry-run", action="store_true", help="print the plan and flags only")
     args = ap.parse_args()
-    arms = [a.strip() for a in args.arms.split(",") if a.strip()]
-    unknown = set(arms) - {"treatment", "alt", "control"}
+    requested_arms = {a.strip() for a in args.arms.split(",") if a.strip()}
+    arms = [arm for arm in ("treatment", "alt", "control") if arm in requested_arms]
+    unknown = requested_arms - set(arms)
     if unknown:
         raise SystemExit("unknown arm(s): %s" % ", ".join(sorted(unknown)))
+    if not arms:
+        ap.error("--arms needs at least one arm")
     if args.use_launch_cache and "alt" in arms:
         ap.error("--use-launch-cache cannot be combined with the alternate hybrid arm")
     force_catalog = not args.use_launch_cache
@@ -885,10 +919,11 @@ def main():
     flags = {"treatment": treat_flags, "alt": alt_flags, "control": ctrl_flags}
     failures = []
     run_dirs = []
-    for seed in seeds:
+    for index, seed in enumerate(seeds):
         run_dir = out_dir if len(seeds) == 1 else os.path.join(out_dir, "seed-%d" % seed)
         os.makedirs(run_dir, exist_ok=True)
-        failures += run_seed(seed, plans[seed], run_dir, arms, model, flags, control_host,
+        arm_order = list(reversed(arms)) if args.alternate_order and index % 2 else arms
+        failures += run_seed(seed, plans[seed], run_dir, arm_order, model, flags, control_host,
                              config, ctx)
         run_dirs.append(run_dir)
     log("all seeds finished in %.1f min" % ((time.time() - t0) / 60))

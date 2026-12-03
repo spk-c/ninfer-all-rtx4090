@@ -1,4 +1,5 @@
 #include "../../../../tools/bench/qwen_cache_trace.h"
+#include "../../../../tools/bench/qwen_shared_prefill_trace.h"
 #include "models/qwen3_5/program/internal.h"
 #include "models/qwen3_5/execution/text.h"
 #include "ops/linear/gguf/shared_prefill_arithmetic.h"
@@ -1583,6 +1584,20 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
     const auto& p  = std::get<AttentionParameters>(w.mixer);
     cudaStream_t s = ctx_.stream;
     const int T    = x.ne[1];
+    const char* trace_root = ph == Phase::Prefill && !kv_only && fidx == 0 && T >= 9 && T <= 256 &&
+                                     !parameters_.text.split_execution()
+                                 ? std::getenv("NINFER_SHARED_PREFILL_ATTENTION_TRACE") : nullptr;
+    const auto trace_pass = trace_root && *trace_root ? diagnostic::shared_prefill_trace_id() : 0;
+    const auto trace = [&](const char* name, const Tensor& tensor) {
+        if (trace_root && *trace_root) {
+            const auto first_full = std::find(config_.layer_types.begin(), config_.layer_types.end(),
+                                              MixerKind::FullAttention);
+            diagnostic::shared_prefill_trace(trace_root, trace_pass,
+                static_cast<std::uint32_t>(first_full - config_.layer_types.begin()), name,
+                tensor.view({static_cast<std::int32_t>(tensor.numel() / T), T}), s, "attention.jsonl");
+        }
+    };
+    trace("input", x);
     // A tensor-parallel rank runs its KV heads and the query heads that read them, over its own
     // planes of the layer's KV cache.
     const TextConfig& config = layer_config();
@@ -1658,6 +1673,10 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
     } else if (!fused_nvfp4 && !fused_int8) {
         ops::rmsnorm(x, w.input_norm, config_.rms_norm_eps, true, h, s);
     }
+    if (trace_root && *trace_root && h.data == nullptr) {
+        throw std::runtime_error("attention trace requires materialized input norm");
+    }
+    trace("norm", h);
     // The updates' product runs beside the projection and joins before the updates land.
     Tensor loop_u;
     std::array<std::int32_t, 3> loop_offsets{};
@@ -1699,8 +1718,30 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
                                                 single->weight, q_flat, gate_flat, k_flat, v_flat,
                                                 single->policy, work_, s);
     } else {
-        attention_projection(h, p, q_flat, gate_flat, k_flat, v_flat, work_, s, input_basis,
-                             vector_input, &gate_branch);
+        const char* split_projection = ph == Phase::Prefill &&
+                                               ops::detail::shared_prefill_vector_arithmetic() &&
+                                               active_segments_.size() > 1 && vector_input == nullptr &&
+                                               !loop_inputs
+                                           ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_PROJECTION")
+                                           : nullptr;
+        if (split_projection && std::string_view(split_projection) == "1") {
+            // Diagnostic reference: use each segment's standalone projection width.
+            // Keep the existing per-segment causal attention and cache transactions.
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
+                const Tensor part = h.slice(1, segment.column, segment.columns);
+                Tensor qp = q_flat.slice(1, segment.column, segment.columns);
+                Tensor gp = gate_flat.slice(1, segment.column, segment.columns);
+                Tensor kp = k_flat.slice(1, segment.column, segment.columns);
+                Tensor vp = v_flat.slice(1, segment.column, segment.columns);
+                attention_projection(part, p, qp, gp, kp, vp, work_, s, input_basis,
+                                     nullptr, nullptr);
+            }
+        } else {
+            attention_projection(h, p, q_flat, gate_flat, k_flat, v_flat, work_, s, input_basis,
+                                 vector_input, &gate_branch);
+        }
     }
     if (loop_inputs) {
         loop_branch.join(s);
@@ -1718,6 +1759,9 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
         }
         ops::lowrank_expand_add_many(loop_u, std::span(expansions.data(), count), s);
     }
+    trace("query", q);
+    trace("key", k);
+    trace("value", v);
     // The layer's guessed experts are read beside the rest of the attention.
     if (read_ahead_ != nullptr) { read_ahead_->read(s); }
 
@@ -1737,12 +1781,15 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
 
     Tensor a = results.attention.view({dimension(config.attention->head_dim),
                                        dimension(config.attention->num_attention_heads), T});
+    trace("query-rope", qn);
+    trace("key-rope", kn);
     const bool rotated_output = rotated(p.output.hadamard_signs);
     gate_branch.join(s);
     // The query update's gate rows read the same u (the projection's gate rows joined above).
     if (const LoopLora* q_update = input_updates[0]; q_update != nullptr && q_update->up_gate.data) {
         loop_expand(loop_u, loop_offsets[0], *q_update, q_update->up_gate, gate_flat);
     }
+    trace("gate", gate);
     const Tensor& kv_table_rows =
         active_kv_table_rows_ != nullptr ? *active_kv_table_rows_ : io_.text_kv_table_row;
     if (kv_only) {
@@ -1877,8 +1924,28 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
                                      static_cast<std::size_t>(T), cudaMemcpyDeviceToDevice, s));
         return;
     }
+    trace("attention", a);
     const bool wide = wide_residual_verification(ph, row_width(T), row_width(T));
     Tensor gated    = a.view({dimension(config.attention->query_width()), T});
+    const char* split_output = ph == Phase::Prefill &&
+                                       ops::detail::shared_prefill_vector_arithmetic() &&
+                                       active_segments_.size() > 1 &&
+                                       residual_partial_ == nullptr && output_update == nullptr
+                                   ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_OUTPUT")
+                                   : nullptr;
+    const auto project_output = [&](InputBasis basis, const void* vector_input) {
+        if (split_output && std::string_view(split_output) == "1" && vector_input == nullptr) {
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
+                const Tensor part = gated.slice(1, segment.column, segment.columns);
+                Tensor residual = x.slice(1, segment.column, segment.columns);
+                project_residual(part, p.output, residual, basis, false);
+            }
+        } else {
+            project_residual(gated, p.output, x, basis, wide, vector_input);
+        }
+    };
     if (rotated_output) {
         // A GGUF output projection reads the q8 activation the gate writes beside its output.
         const auto form = residual_partial_ == nullptr ? ops::gguf_vector_input(p.output.weight, T)
@@ -1900,13 +1967,17 @@ void TextContext::attn_mix(const BlockParameters& w, Tensor& x, int fidx, Phase 
         LoopOutput update = loop_output_begin(primal, output_update);
         ops::sigmoid_mul_hadamard(gate, a, p.output.hadamard_signs, gated, s, output_vector,
                                   form == ops::GgufVectorInput::Transposed);
-        project_residual(gated, p.output, x, InputBasis::Rotated, wide, output_vector);
+        trace("gated", gated);
+        project_output(InputBasis::Rotated, output_vector);
         loop_output_finish(update, x);
+        trace("output", x);
         return;
     }
+    trace("gated", gated);
     LoopOutput update = loop_output_begin(gated, output_update);
-    project_residual(gated, p.output, x, InputBasis::Primal, wide);
+    project_output(InputBasis::Primal, nullptr);
     loop_output_finish(update, x);
+    trace("output", x);
 }
 
 void TextContext::attn_merge_output(const BlockParameters& w, Tensor& x,
@@ -1956,6 +2027,17 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     cudaStream_t s               = ctx_.stream;
     const int T                  = x.ne[1];
     const TextConfig& config     = layer_config();
+    const char* trace_root = ph == Phase::Prefill && gidx == 0 && T >= 9 && T <= 256 &&
+                                     !parameters_.text.split_execution()
+                                 ? std::getenv("NINFER_SHARED_PREFILL_TRACE") : nullptr;
+    const auto trace_pass = trace_root && *trace_root ? diagnostic::shared_prefill_trace_id() : 0;
+    const auto trace = [&](const char* name, const Tensor& tensor) {
+        if (trace_root && *trace_root) {
+            diagnostic::shared_prefill_trace(trace_root, trace_pass, 0, name,
+                tensor.view({static_cast<std::int32_t>(tensor.numel() / T), T}), s, "gdn.jsonl");
+        }
+    };
+    trace("input", x);
 
     // A tensor-parallel rank gates every head, as one device would, and keeps its own.
     const auto control = workspace::gdn_control(work_, config_, T);
@@ -2040,6 +2122,7 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
                 Tensor hp = h.slice(1, segment.column, segment.columns);
                 Tensor gp = g.slice(1, segment.column, segment.columns);
                 Tensor bp = beta.slice(1, segment.column, segment.columns);
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
                 projection_basis = gdn_norm_control(part, w.input_norm, config.rms_norm_eps, p,
                     hp, gp, bp, work_, ctx_.execution_view(), nullptr, false);
             }
@@ -2069,6 +2152,9 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
         beta = own_gates(beta);
     }
 
+    trace("norm", h);
+    trace("control-g", g);
+    trace("control-beta", beta);
     const auto projection = workspace::gdn_projection(work_, config, T);
     Tensor z  = projection.output_gate.view({dimension(config.gdn->linear_value_head_dim),
                                              dimension(config.gdn->linear_num_value_heads), T});
@@ -2155,7 +2241,24 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     } else {
         Tensor qkv    = workspace::gdn_prefill_conv(work_, config, T);
         Tensor z_flat = z.view({dimension(config.gdn->value_width()), T});
-        gdn_projection(h, p, qkv, z_flat, work_, s, projection_basis, vector_input, &z_branch);
+        const char* split_projection = ops::detail::shared_prefill_vector_arithmetic() &&
+                                               active_segments_.size() > 1 && vector_input == nullptr
+                                           ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_PROJECTION")
+                                           : nullptr;
+        if (split_projection && std::string_view(split_projection) == "1") {
+            // Diagnostic reference only: isolate the projection's width-dependent arithmetic
+            // while retaining the same shared-prefill state and recurrence transactions.
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                const Tensor part = h.slice(1, segment.column, segment.columns);
+                Tensor qp = qkv.slice(1, segment.column, segment.columns);
+                Tensor zp = z_flat.slice(1, segment.column, segment.columns);
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
+                gdn_projection(part, p, qp, zp, work_, s, projection_basis, nullptr, nullptr);
+            }
+        } else {
+            gdn_projection(h, p, qkv, z_flat, work_, s, projection_basis, vector_input, &z_branch);
+        }
         if (qkv_update != nullptr) {
             loop_expand(loop_u, loop_offsets[0], *qkv_update, qkv_update->up, qkv);
         }
@@ -2207,6 +2310,9 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
                                           kc, vc, s);
         }
     }
+    trace("query", qc);
+    trace("key", kc);
+    trace("value", vc);
     // The layer's guessed experts are read beside the rest of the GDN.
     if (read_ahead_ != nullptr) { read_ahead_->read(s); }
 
@@ -2321,6 +2427,8 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     }
 
     z_branch.join(s);
+    trace("recurrent", o);
+    trace("gate", z);
     Tensor on = workspace::gdn_normalized_output(work_, config, T)
                     .view({dimension(config.gdn->linear_value_head_dim),
                            dimension(config.gdn->linear_num_value_heads), T});
@@ -2331,6 +2439,23 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
                                  : ops::GgufVectorInput::None;
     const bool output_lanes = output_form == ops::GgufVectorInput::Transposed;
     void* output_vector     = nullptr;
+    const char* split_output = ops::detail::shared_prefill_vector_arithmetic() &&
+                                       active_segments_.size() > 1 && residual_partial_ == nullptr
+                                   ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_OUTPUT")
+                                   : nullptr;
+    const auto project_output = [&](InputBasis basis, bool wide) {
+        if (split_output && std::string_view(split_output) == "1" && output_vector == nullptr) {
+            for (const SegmentBinding& segment : active_segments_) {
+                auto scope = work_.scope();
+                const Tensor part = normalized.slice(1, segment.column, segment.columns);
+                Tensor residual = x.slice(1, segment.column, segment.columns);
+                ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
+                project_residual(part, p.output, residual, basis, false);
+            }
+        } else {
+            project_residual(normalized, p.output, x, basis, wide, output_vector);
+        }
+    };
     if (rotated(p.output.hadamard_signs)) {
         if (output_form != ops::GgufVectorInput::None) {
             output_vector =
@@ -2347,8 +2472,10 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
         LoopOutput update = loop_output_begin(primal, output_update);
         ops::gated_rmsnorm_hadamard(o, p.norm, z, config.rms_norm_eps, p.output.hadamard_signs,
                                     normalized, s, output_vector, output_lanes);
-        project_residual(normalized, p.output, x, InputBasis::Rotated, false, output_vector);
+        trace("normalized", normalized);
+        project_output(InputBasis::Rotated, false);
         loop_output_finish(update, x);
+        trace("output", x);
         return;
     }
     if (output_form != ops::GgufVectorInput::None &&
@@ -2360,10 +2487,12 @@ void TextContext::gdn_mix(const BlockParameters& w, Tensor& x, int gidx, Phase p
     } else {
         ops::gated_rmsnorm(o, p.norm, z, ops::GateActivation::Silu, config.rms_norm_eps, on, s);
     }
+    trace("normalized", normalized);
     LoopOutput update = loop_output_begin(normalized, output_update);
-    project_residual(normalized, p.output, x, InputBasis::Primal,
-                     wide_residual_verification(ph, row_width(T), row_width(T)), output_vector);
+    project_output(InputBasis::Primal,
+                   wide_residual_verification(ph, row_width(T), row_width(T)));
     loop_output_finish(update, x);
+    trace("output", x);
 }
 
 ops::SparseMoeHints TextContext::next_projection_hints(int layer) const {
@@ -2664,6 +2793,15 @@ template <class Tap>
 void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& tap) {
     const bool prefill      = ph == Phase::Prefill;
     const std::uint32_t end = parameters_.text.stage_end(stage);
+    // Restrict synchronous diagnostic tracing to the small, single-device suffix fixtures.
+    const char* trace_root = prefill && x.ne[1] >= 9 && x.ne[1] <= 256 &&
+                                     !parameters_.text.split_execution()
+                                 ? std::getenv("NINFER_SHARED_PREFILL_TRACE") : nullptr;
+    const auto trace_pass = trace_root && *trace_root ? diagnostic::shared_prefill_trace_id() : 0;
+    if (trace_root && *trace_root) {
+        diagnostic::shared_prefill_trace(trace_root, trace_pass, parameters_.text.stage_begin[stage],
+                                         "input", x, ctx_.stream);
+    }
     // The adapters' measures start from the residual the stage receives.
     steer(ops::SteerResidualStep::Measure, 0, -1, x);
     // A one-column pass guesses each MoE layer's experts from the residual before the layer.
@@ -2740,6 +2878,10 @@ void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& 
             }
             if (kv_only) { continue; }
             steer(ops::SteerResidualStep::Write, mixer_steering_site(layer), -1, x);
+            if (trace_root && *trace_root) {
+                diagnostic::shared_prefill_trace(trace_root, trace_pass, layer, "mixer", x,
+                                                 ctx_.stream);
+            }
             {
                 nvtx::ScopedRange range(prefill ? nvtx::Name::PrefillPostMixer
                                                 : nvtx::Name::VerifyPostMixer,
@@ -2748,9 +2890,26 @@ void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& 
                 // The prefetch hint names pointers into the *next* layer's projection weights. It
                 // only helps when that layer runs next on this device, so it is dropped at the last
                 // layer of a stage exactly as it is at the last layer of the model.
-                mlp_tail(block, x, ph,
-                         layer + 1 < end ? next_projection_hints(static_cast<int>(layer))
-                                         : ops::SparseMoeHints{});
+                const auto hints = layer + 1 < end ? next_projection_hints(static_cast<int>(layer))
+                                                   : ops::SparseMoeHints{};
+                const char* split_ffn = prefill && ops::detail::shared_prefill_vector_arithmetic() &&
+                                               active_segments_.size() > 1 &&
+                                               residual_partial_ == nullptr &&
+                                               std::holds_alternative<DenseParameters>(block.ffn)
+                                           ? std::getenv("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_FFN")
+                                           : nullptr;
+                if (split_ffn && std::string_view(split_ffn) == "1") {
+                    // Diagnostic only: replay the independent FFN arithmetic per segment.
+                    // Dense FFN has no cross-token dependency; retain packed attention/GDN.
+                    for (const SegmentBinding& segment : active_segments_) {
+                        auto segment_scope = work_.scope();
+                        Tensor part = x.slice(1, segment.column, segment.columns);
+                        ops::detail::ScopedSharedPrefillVectorArithmetic standalone(false);
+                        mlp_tail(block, part, ph, hints);
+                    }
+                } else {
+                    mlp_tail(block, x, ph, hints);
+                }
             }
             steer(ops::SteerResidualStep::Write, ffn_steering_site(layer),
                   static_cast<std::int32_t>(layer), x);
@@ -2759,6 +2918,10 @@ void TextContext::run_stage_layers(std::size_t stage, Tensor& x, Phase ph, Tap& 
                 if (visit->contrast) {
                     loop_contrast(x, loop_first.data != nullptr ? loop_first : loop_previous);
                 }
+            }
+            if (trace_root && *trace_root) {
+                diagnostic::shared_prefill_trace(trace_root, trace_pass, layer, "layer", x,
+                                                 ctx_.stream);
             }
             if constexpr (Tap::enabled) {
                 tap.capture_layer(static_cast<int>(layer), x, ctx_.stream);
@@ -4062,6 +4225,23 @@ PrefillChunkResult TextContext::prefill_final_batch(std::span<const PrefillSegme
         // text-only lanes and small suffixes. Long or mixed-width requests, branches, adapters
         // and loop variants retain the established dispatch. Default off.
         const char* experimental = std::getenv("NINFER_EXPERIMENTAL_SHARED_PREFILL_ARITHMETIC");
+        const auto enabled = [](const char* name) {
+            const char* value = std::getenv(name);
+            return value != nullptr && std::string_view(value) == "1";
+        };
+        // Isolate only the 9+65 boundary fixture. The 65-column standalone route
+        // must not inherit the packed IQ1_M override. Never widen the ordinary
+        // experiment merely because its arithmetic flag is set.
+        const bool boundary_reference =
+            segments.size() == 2 && columns == 74 &&
+            ((segments[0].ids.size() == 9 && segments[1].ids.size() == 65) ||
+             (segments[0].ids.size() == 65 && segments[1].ids.size() == 9)) &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_WIDTH65") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_PROJECTION") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_GDN_OUTPUT") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_FFN") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_PROJECTION") &&
+            enabled("NINFER_SHARED_PREFILL_DIAGNOSTIC_SPLIT_ATTENTION_OUTPUT");
         const bool compatible = experimental != nullptr && std::string_view(experimental) == "1" &&
             config_.hidden_size == 5120 && config_.gdn &&
             config_.gdn->linear_num_value_heads == 48 &&
@@ -4071,10 +4251,11 @@ PrefillChunkResult TextContext::prefill_final_batch(std::span<const PrefillSegme
                             return std::holds_alternative<DenseParameters>(block.ffn);
                         }) &&
             segments.size() >= 2 && segments.size() <= 4 && columns > 64 && columns <= 256 &&
-            std::all_of(segments.begin(), segments.end(), [](const PrefillSegment& segment) {
+            std::all_of(segments.begin(), segments.end(), [boundary_reference](const PrefillSegment& segment) {
                 return segment.output == SegmentOutput::Sample &&
                        segment.state_destination_slot >= 0 &&
-                       segment.ids.size() >= 9 && segment.ids.size() <= 64;
+                       segment.ids.size() >= 9 &&
+                       segment.ids.size() <= (boundary_reference ? 65U : 64U);
             });
         ops::detail::ScopedSharedPrefillVectorArithmetic arithmetic(compatible);
         embed_input(ids_device, x, s);

@@ -285,6 +285,11 @@ public:
     std::uint32_t evict_backed_device_blocks(std::uint32_t blocks);
     [[nodiscard]] std::uint32_t device_evictable_blocks() const noexcept;
     [[nodiscard]] std::uint32_t device_backed_evictable_blocks() const noexcept;
+    // Last-resort admission pressure only: idle slot owners with resident tails
+    // may surrender the whole Device snapshot. Exclude the selected resume
+    // snapshot before it is pinned; pinned and in-flight owners never qualify.
+    [[nodiscard]] std::uint32_t reclaimable_slot_tails(SnapshotRef exclude = {}) const noexcept;
+    bool reclaim_slot_tail();
 
     // ---- host residency (§9.3)
     // ------------------------------------------------------------------- Allocates a slab for a

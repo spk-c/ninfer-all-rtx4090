@@ -2,7 +2,9 @@
 import struct
 import array
 import pytest
-from tools.bench.analyze_qwen_target_trace import audit_verification,compare,tensor,NonfiniteLogitsError
+from tools.bench.analyze_qwen_target_trace import (
+    NonfiniteLogitsError, audit_published_output, audit_verification, compare, tensor,
+)
 
 
 def bf16(values):
@@ -72,3 +74,19 @@ def test_explicit_bf16_trace_and_unknown_dtype(tmp_path):
     assert list(tensor(tmp_path, {'name':'logits','dtype':0,'file':'logits.bin'})) == bf16([2,1])
     with pytest.raises(ValueError,match='unsupported trace dtype'):
         tensor(tmp_path, {'name':'logits','dtype':6,'file':'logits.bin'})
+
+
+def test_published_output_must_match_complete_ordered_license_stream():
+    rounds = [
+        {'position': 50, 'count': 2, 'columns': [{'licensed': 2}, {'licensed': 3}, {'licensed': None}]},
+        {'position': 52, 'count': 1, 'columns': [{'licensed': 4}]},
+    ]
+    assert audit_published_output(rounds, [1, 2, 3, 4]) == {
+        'matches': True, 'contiguous_rounds': True, 'licensed_tokens': 3,
+        'published_after_prefill': 3,
+    }
+    assert not audit_published_output(rounds, [1, 2, 3, 5])['matches']
+    assert not audit_published_output(rounds, [1, 2, 3])['matches']
+    rounds[1]['position'] += 1
+    assert not audit_published_output(rounds, [1, 2, 3, 4])['matches']
+    assert audit_published_output([], [1]) is None

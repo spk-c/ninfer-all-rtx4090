@@ -47,8 +47,9 @@ class Volumes:
             self.stream.close()
 
 
-def extract(source, destination, platform, cuda, revision):
-    name = f"ninfer-{platform}-cuda{cuda}-sm{'-'.join(VARIANTS[cuda])}-{revision[:12]}"
+def extract(source, destination, platform, cuda, revision, *, architectures=None):
+    architectures = VARIANTS[cuda] if architectures is None else list(architectures)
+    name = f"ninfer-{platform}-cuda{cuda}-sm{'-'.join(architectures)}-{revision[:12]}"
     suffix = '7z' if platform == 'windows-x64' else 'tar.gz'
     manifest = source / f'SHA256SUMS-{name}.txt'
     volumes = []
@@ -63,6 +64,11 @@ def extract(source, destination, platform, cuda, revision):
         volumes.append(path)
     if not volumes:
         raise ValueError('Empty archive manifest')
+    actual = set(source.glob(f'{name}.{suffix}.[0-9]*'))
+    if actual != set(volumes):
+        raise ValueError('Archive manifest does not cover all volumes')
+    if any(not 0 < p.stat().st_size < 2 * 1024**3 for p in volumes):
+        raise ValueError('Invalid archive volume size')
     destination.mkdir(parents=True, exist_ok=False)
     if suffix == '7z':
         subprocess.run(['7z', 'x', str(volumes[0]), f'-o{destination}', '-y'], check=True)
@@ -76,21 +82,26 @@ def extract(source, destination, platform, cuda, revision):
     if list(destination.iterdir()) != [destination / name]:
         raise ValueError('Unexpected archive root')
     root = destination / name
-    validate(root, platform, cuda, revision)
+    validate(root, platform, cuda, revision, architectures=architectures)
     return root
 
 
-def validate(root, platform, cuda, revision):
+def validate(root, platform, cuda, revision, *, architectures=None):
+    architectures = VARIANTS[cuda] if architectures is None else list(architectures)
     info = json.loads((root / 'BUILD-INFO.json').read_text(encoding='utf-8-sig'))
     if (info.get('layout') != 'shared-runtime-v1' or info['source_revision'] != revision or
             info['modified_sources'] or info['platform'] != platform or info['cuda'] != cuda or
-            info['architectures'] != VARIANTS[cuda] or info['commands'] != COMMANDS):
+            info['architectures'] != architectures or info['commands'] != COMMANDS):
         raise ValueError('Backend metadata does not match this source, platform and CUDA variant')
     listed = set()
     for line in (root / 'SHA256SUMS.txt').read_text().splitlines():
         expected, relative = line.split('  ', 1)
         path = root / relative
-        if not path.resolve().is_relative_to(root.resolve()) or relative in listed:
+        # The manifest is canonical relative POSIX paths even on Windows.
+        if (not re.fullmatch(r'[a-f0-9]{64}', expected) or
+                not relative or '\\' in relative or ':' in relative or
+                any(part in ('', '.', '..') for part in relative.split('/')) or
+                not path.resolve().is_relative_to(root.resolve()) or relative in listed):
             raise ValueError('Invalid package checksum path')
         if digest(path) != expected:
             raise ValueError(f'Package checksum mismatch: {relative}')
@@ -107,7 +118,7 @@ def validate(root, platform, cuda, revision):
         if not (root / relative).is_file():
             raise ValueError(f'Missing portable package input: {relative}')
     recorded = (root / f"backends/cuda{cuda.split('.')[0]}/architectures.txt").read_text().split()
-    if recorded != VARIANTS[cuda]:
+    if recorded != architectures:
         raise ValueError('Backend architecture metadata differs from the package')
     return info
 

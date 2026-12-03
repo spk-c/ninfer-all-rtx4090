@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <cstdio>
 #include <stdexcept>
 
 namespace ninfer::ops::detail {
@@ -96,6 +97,29 @@ void causal_attention_prompt_attention_launch_for(const CacheView& cache, Prompt
             }
             launch.warps       = plan.warps;
             launch.splits      = plan.splits;
+            // Experimental Ada-only shape screen. Both unsplit shapes already
+            // exist; changing CTA rows needs no additional partial workspace.
+            // Never change a split launch or the narrow verification path.
+            if (plan.splits == 1 && launch.tokens >= 1024 &&
+                cache.storage == KvCacheStorage::RotatedInt8KeyInt4ValueGroup64 &&
+                current_device_compute_capability(0) == 89 &&
+                causal_prompt_i8_fast_wide(cache.storage)) {
+                static const int forced_warps = [] {
+                    const char* value = std::getenv("NINFER_EXPERIMENTAL_PROMPT_SM89_WARPS");
+                    return value ? std::atoi(value) : 0;
+                }();
+                if (forced_warps == 4 || forced_warps == 8) {
+                    launch.warps = forced_warps;
+                }
+                static const bool trace = [] {
+                    const char* value = std::getenv("NINFER_PROMPT_WARP_TRACE");
+                    return value && value[0] == '1';
+                }();
+                if (trace) {
+                    std::fprintf(stderr, "[prompt-warp] width=%d keys=%u warps=%d splits=%d\n",
+                                 launch.tokens, max_visible_keys, launch.warps, launch.splits);
+                }
+            }
             launch.split_rows  = static_cast<float*>(partials.rows.data);
             launch.split_stats = static_cast<float2*>(partials.stats.data);
             launch_prompt_i8_fast<Geometry, Form>(launch);

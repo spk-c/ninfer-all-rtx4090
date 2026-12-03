@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <stdexcept>
 
 namespace ninfer::text::unicode_internal {
@@ -57,7 +58,18 @@ std::string normalize_nfc(std::string_view text) {
     std::size_t offset   = 0;
     while (offset < text.size()) {
         if (static_cast<unsigned char>(text[offset]) < 0x80u) {
-            boundary = offset++;
+            // ASCII bytes are NFC boundaries. Skip only complete in-bounds words
+            // without any high bit set, retaining the last ASCII starter.
+            while (text.size() - offset >= sizeof(std::uint64_t)) {
+                std::uint64_t word;
+                std::memcpy(&word, text.data() + offset, sizeof(word));
+                if (word & 0x8080808080808080ULL) { break; }
+                offset += sizeof(word);
+                boundary = offset - 1;
+            }
+            if (offset < text.size() && static_cast<unsigned char>(text[offset]) < 0x80u) {
+                boundary = offset++;
+            }
             continue;
         }
         const CodepointSpan codepoint = utf8_codepoint_at(text, offset, "NFC input");

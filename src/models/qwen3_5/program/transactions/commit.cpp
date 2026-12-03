@@ -499,6 +499,7 @@ CommitResult ProgramImpl::commit(PendingBatch&& pending,
     std::array<GenerationTimings, kMaximumConcurrency> timings{};
     std::array<SpeculativeStats, kMaximumConcurrency> speculative{};
     std::array<PendingKind, kMaximumConcurrency> pending_kinds{};
+    std::array<runtime::MaskedRoundFeedback, kMaximumConcurrency> masked_feedback{};
     const auto release_members = [&]() noexcept {
         std::array<std::uint32_t, kMaximumConcurrency> failed_lanes{};
         std::size_t failed_count = 0;
@@ -528,6 +529,7 @@ CommitResult ProgramImpl::commit(PendingBatch&& pending,
             lanes[row]                              = lane;
             const PendingCandidate& candidate       = requests[lane].pending;
             pending_kinds[row]                      = candidate.kind;
+            masked_feedback[row]                    = candidate.masked_feedback;
             const runtime::CommitDecision& decision = decisions[row];
             if (decision.cancelled && has_context_transaction()) {
                 throw std::logic_error(
@@ -631,6 +633,21 @@ CommitResult ProgramImpl::commit(PendingBatch&& pending,
         }
         if (released_resource) { advance_resource_revision(); }
         out.timing = timing.finish();
+        // All potentially failing commit operations are complete. Do not
+        // train on terminal, cancelled, partial or stop-held observations.
+        // Fixed-width and copy-proposer rounds stage no feedback.
+        if (masked_controller) {
+            for (std::size_t row = 0; row < row_count; ++row) {
+                const auto& feedback = masked_feedback[row];
+                const auto& decision = decisions[row];
+                if (!decision.cancelled) {
+                    masked_controller->observe_committed_round(
+                        requests[lanes[row]].masked_signal, feedback,
+                        decision.accepted_tokens, decision.terminal, decision.cancelled,
+                        decision.stop_hold_after.has_value());
+                }
+            }
+        }
         return out;
     } catch (...) {
         timing.resume_post();

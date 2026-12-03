@@ -76,6 +76,7 @@ struct Options {
     CommitSelection commits      = CommitSelection::All;
     ComponentSelection component = ComponentSelection::All;
     ValidSelection valid         = ValidSelection::All;
+    DType state_dtype            = DType::FP32;
     std::int32_t exact_width     = 0;
     std::int32_t exact_batch     = 0;
     int warmup                   = 10;
@@ -139,6 +140,7 @@ void print_help(const char* program) {
                 "  --commits one|dense|mixed|all\n"
                 "                              Commit policy (default all).\n"
                 "  --valid dense|mixed|all     Recurrent valid-prefix policy (default all).\n"
+                "  --state fp32|fp16           Recurrent state storage (default fp32).\n"
                 "  --warmup N                  Warmups per point (default 10).\n"
                 "  --repeat N                  Samples per point (default 50).\n"
                 "  --flush-mib N               Cold-L2 eviction storage (default 256 MiB).\n"
@@ -166,6 +168,11 @@ Options parse_options(int argc, char** argv) {
             options.commits = parse_commits(next("commit policy"));
         } else if (argument == "--valid") {
             options.valid = parse_valid(next("valid policy"));
+        } else if (argument == "--state") {
+            const auto state = next("state dtype");
+            if (state == "fp32") options.state_dtype = DType::FP32;
+            else if (state == "fp16") options.state_dtype = DType::FP16;
+            else throw std::invalid_argument("--state must be fp32 or fp16");
         } else if (argument == "--warmup") {
             options.warmup = parse_i32(next("warmup"), "warmup", 0, INT32_MAX);
         } else if (argument == "--repeat") {
@@ -286,10 +293,11 @@ double measure_host_submission(Launch&& launch, cudaStream_t stream, int warmup,
 
 class FoldResources {
 public:
-    FoldResources(const Profile& profile, std::int32_t width)
-        : profile_(profile), width_(width), record_storage_(record_bytes(profile, width)),
+    FoldResources(const Profile& profile, std::int32_t width, DType state_dtype)
+        : profile_(profile), width_(width), state_dtype_(state_dtype),
+          record_storage_(record_bytes(profile, width)),
           records_({record_storage_.p, record_storage_.bytes}, record_layout_),
-          state_storage_(state_bytes(profile)),
+          state_storage_(state_bytes(profile, state_dtype)),
           states_({state_storage_.p, state_storage_.bytes}, state_layout_) {
         record_storage_.fill(0);
         state_storage_.fill(0);
@@ -313,7 +321,8 @@ private:
     }
 
     static LinearAttentionStatePoolLayout make_state_layout(const Profile& profile,
-                                                            LayoutBuilder& builder) {
+                                                            LayoutBuilder& builder,
+                                                            DType state_dtype) {
         return plan_linear_attention_state_pool(
             builder, {.layers         = static_cast<std::uint32_t>(profile.layers),
                       .conv_channels  = profile.conv_channels,
@@ -322,7 +331,8 @@ private:
                       .value_head_dim = kStateDim,
                       .key_head_dim   = kStateDim,
                       .slot_count     = kStateSlots,
-                      .conv_dtype     = DType::BF16});
+                      .conv_dtype     = DType::BF16,
+                      .recurrent_dtype = state_dtype});
     }
 
     static std::size_t record_bytes(const Profile& profile, std::int32_t width) {
@@ -331,18 +341,19 @@ private:
         return builder.finish(256);
     }
 
-    static std::size_t state_bytes(const Profile& profile) {
+    static std::size_t state_bytes(const Profile& profile, DType state_dtype) {
         LayoutBuilder builder;
-        (void)make_state_layout(profile, builder);
+        (void)make_state_layout(profile, builder, state_dtype);
         return builder.finish(256);
     }
 
     Profile profile_;
     std::int32_t width_;
+    DType state_dtype_;
     LayoutBuilder record_builder_;
     GdnReplayRecordLayout record_layout_ = make_record_layout(profile_, width_, record_builder_);
     LayoutBuilder state_builder_;
-    LinearAttentionStatePoolLayout state_layout_ = make_state_layout(profile_, state_builder_);
+    LinearAttentionStatePoolLayout state_layout_ = make_state_layout(profile_, state_builder_, state_dtype_);
     DeviceBuffer record_storage_;
     GdnReplayRecords records_;
     DeviceBuffer state_storage_;
@@ -366,12 +377,13 @@ DeviceBuffer make_f32(std::size_t elements, float value) {
 class RecurrentResources {
 public:
     RecurrentResources(const Profile& profile, std::int32_t width, std::int32_t batch,
-                       ValidSelection valid)
+                       ValidSelection valid, DType state_dtype)
         : profile_(profile), width_(width), batch_(batch), valid_policy_(valid),
+          state_dtype_(state_dtype),
           q_(bench::make_bf16(qk_elements())), k_(bench::make_bf16(qk_elements())),
           v_(bench::make_bf16(value_elements())), g_(make_f32(gate_elements(), -0.7F)),
           beta_(make_f32(gate_elements(), 0.5F)),
-          record_states_(record_state_elements() * sizeof(float)),
+          record_states_(record_state_elements() * dtype_size(state_dtype_)),
           record_initial_(make_i32(record_initial_slots())), valid_(make_valid()),
           record_out_(value_elements() * sizeof(std::uint16_t)),
           key_record_(qk_elements() * sizeof(std::uint16_t)),
@@ -390,7 +402,7 @@ public:
         Tensor v(v_.p, DType::BF16, {kStateDim, profile_.value_heads, width_, batch_});
         Tensor g(g_.p, DType::FP32, {profile_.value_heads, width_, batch_});
         Tensor beta(beta_.p, DType::FP32, {profile_.value_heads, width_, batch_});
-        Tensor states(record_states_.p, DType::FP32,
+        Tensor states(record_states_.p, state_dtype_,
                       {kStateDim, kStateDim, profile_.value_heads, batch_});
         Tensor valid = valid_tensor();
         Tensor initial(record_initial_.p, DType::I32, {batch_});
@@ -450,6 +462,7 @@ private:
     std::int32_t width_;
     std::int32_t batch_;
     ValidSelection valid_policy_;
+    DType state_dtype_;
     DeviceBuffer q_;
     DeviceBuffer k_;
     DeviceBuffer v_;
@@ -499,7 +512,7 @@ void print_recurrent_result(const Profile& profile, std::int32_t width, std::int
 
 void run_recurrent_point(const Profile& profile, std::int32_t width, std::int32_t batch,
                          ValidSelection valid, DeviceBuffer& flush, const Options& options) {
-    RecurrentResources resources(profile, width, batch, valid);
+    RecurrentResources resources(profile, width, batch, valid, options.state_dtype);
     const Measurement record =
         measure_component([&](cudaStream_t stream) { resources.launch_record(stream); }, flush,
                           options.warmup, options.repeat);
@@ -508,7 +521,7 @@ void run_recurrent_point(const Profile& profile, std::int32_t width, std::int32_
 
 void print_result(const Profile& profile, std::int32_t width, std::int32_t batch,
                   CommitSelection selection, const std::vector<ops::GdnReplayFoldRow>& rows,
-                  const Measurement& measurement) {
+                  const Measurement& measurement, DType state_dtype) {
     std::int64_t committed = 0;
     std::int32_t updated   = 0;
     for (const ops::GdnReplayFoldRow& row : rows) {
@@ -516,7 +529,7 @@ void print_result(const Profile& profile, std::int32_t width, std::int32_t batch
         updated += row.commit_columns > 0 ? 1 : 0;
     }
     const double state_bytes = static_cast<double>(profile.layers) * updated * profile.value_heads *
-                               kStateDim * kStateDim * sizeof(float) * 2.0;
+                               kStateDim * kStateDim * dtype_size(state_dtype) * 2.0;
     const double state_gbs         = state_bytes / (measurement.cold.median_us * 1.0e3);
     const double ns_per_transition = committed == 0
                                          ? 0.0
@@ -531,6 +544,7 @@ void print_result(const Profile& profile, std::int32_t width, std::int32_t batch
 }
 
 int run(const Options& options) {
+    std::printf("recurrent_state=%s\n", options.state_dtype == DType::FP16 ? "fp16" : "fp32");
     DeviceBuffer flush(options.flush_bytes);
     for (const Profile& profile : selected_profiles(options.profiles)) {
         for (const std::int32_t width : selected_widths(profile, options.exact_width)) {
@@ -539,7 +553,7 @@ int run(const Options& options) {
             const bool run_recurrent = options.component == ComponentSelection::Recurrent ||
                                        options.component == ComponentSelection::All;
             if (run_fold) {
-                FoldResources resources(profile, width);
+                FoldResources resources(profile, width, options.state_dtype);
                 for (const std::int32_t batch : selected_batches(options.exact_batch)) {
                     for (const CommitSelection commits :
                          selected_commit_policies(options.commits)) {
@@ -547,7 +561,7 @@ int run(const Options& options) {
                             make_rows(batch, width, commits);
                         const Measurement measurement =
                             measure_fold(resources, rows, flush, options.warmup, options.repeat);
-                        print_result(profile, width, batch, commits, rows, measurement);
+                        print_result(profile, width, batch, commits, rows, measurement, options.state_dtype);
                     }
                 }
             }

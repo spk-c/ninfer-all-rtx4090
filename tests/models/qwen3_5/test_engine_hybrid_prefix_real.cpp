@@ -14,7 +14,10 @@
 #include <exception>
 #include <filesystem>
 #include <iostream>
+#include <numeric>
 #include <optional>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -417,16 +420,71 @@ int exercise_coalesce(const char* artifact, std::uint32_t shared_tokens, bool co
     options.max_concurrency = 2;
     // The follower is admitted only while the leader still prefills.
     options.concurrent_prefill = true;
+    const char* diagnostic = std::getenv("NINFER_HYBRID_COALESCE_DIAGNOSTIC");
+    const bool trace = compare_output && diagnostic && std::string_view(diagnostic) == "1";
+    if (trace) {
+        const char* eager = std::getenv("NINFER_HYBRID_COALESCE_EAGER");
+        if (eager && std::string_view(eager) == "1") {
+            options.cuda_graph_mode = ninfer::CudaGraphMode::Off;
+        }
+    }
+    auto read = greedy(16);
+    if (trace) {
+        read.execution.logprobs = true;
+        read.output.raw = true;
+    }
+    const auto report = [&](const char* label, const ninfer::GenerationResult& result) {
+        if (!trace) { return; }
+        std::cout << "coalesce-diagnostic " << label << " reused=" << result.reused_prompt_tokens
+                  << " tokens=";
+        for (auto id : result.generated_token_ids) { std::cout << id << ','; }
+        std::cout << " logprobs=";
+        for (const auto& token : result.content_logprobs) {
+            std::cout << token.id << ':' << token.logprob << ',';
+        }
+        std::cout << std::endl;
+    };
     std::vector<ninfer::TokenId> reference;
     if (compare_output) {
         ninfer::Engine engine(options);
-        reference = engine.generate(engine.prepare_tokens(second), greedy(16)).generated_token_ids;
+        const auto result = engine.generate(engine.prepare_tokens(second), read);
+        report("fresh", result);
+        reference = result.generated_token_ids;
+        if (trace) {
+            const auto cached = engine.generate(engine.prepare_tokens(second), read);
+            report("same-prompt", cached);
+        }
+    }
+    if (trace) {
+        ninfer::Engine sequential(options);
+        const auto lead = sequential.generate(sequential.prepare_tokens(first), greedy(1));
+        report("sequential-leader", lead);
+        const auto cached = sequential.generate(sequential.prepare_tokens(second), read);
+        report("sequential-follower", cached);
+    }
+    if (trace) {
+        // Raw end anchors are one token short of the warm-up prompt. Force
+        // exactly the same aligned frontier used by the concurrent follower.
+        ninfer::Engine anchored(options);
+        auto warm = shared;
+        warm.push_back(first_suffix.front());
+        const auto lead = anchored.generate(anchored.prepare_tokens(std::move(warm), true, true),
+                                            greedy(1));
+        report("anchored-leader", lead);
+        const auto cached = anchored.generate(anchored.prepare_tokens(second), read);
+        report("anchored-follower", cached);
+        if (cached.reused_prompt_tokens != expected) {
+            std::cerr << "coalesce-diagnostic: aligned anchor not selected\n";
+            return 1;
+        }
     }
     ninfer::Engine engine(options);
     ninfer::GenerationHandle leader    = engine.submit(engine.prepare_tokens(first), greedy(1));
-    ninfer::GenerationHandle follower  = engine.submit(engine.prepare_tokens(second), greedy(16));
+    ninfer::GenerationHandle follower  = engine.submit(engine.prepare_tokens(second), read);
     const ninfer::GenerationResult led = leader.wait();
     const ninfer::GenerationResult followed = follower.wait();
+    report("concurrent-leader", led);
+    report("concurrent-follower", followed);
     int failures                            = 0;
     if (led.reused_prompt_tokens != 0 || followed.reused_prompt_tokens != expected) {
         std::cerr << "coalesce " << shared_tokens << ": the leader reused "
@@ -690,6 +748,112 @@ private:
     std::atomic<bool> reached_{false};
 };
 
+// Exercise the real masked adaptive transaction path, with no copy drafter.
+// A partial stop and streaming cancellation must leave the Engine reusable.
+// The strict recovery comparison is intentional; if adaptive arithmetic
+// changes the trajectory, retain the failure rather than relaxing the gate.
+int exercise_adaptive_cancel_stop(const char* artifact) {
+    auto options = hybrid_options(artifact, ninfer::SpeculativeBackend::DFlash2,
+                                  8192, 1ULL << 30, 2);
+    options.speculative.draft_tokens = 7;
+    options.speculative.mtp_policy = ninfer::MtpDraftPolicy::Adaptive;
+    options.speculative.ngram_draft_tokens = 0;
+    options.enable_vision = false;
+    ninfer::Engine engine(options);
+    std::string source;
+    for (unsigned i = 0; i < 32; ++i) {
+        source += "def record_" + std::to_string(i) +
+                  "(value):\n    return value + " + std::to_string(i + 17) + "\n\n";
+    }
+    const auto prompt = engine.tokenize_text("Repeat this Python file exactly:\n" +
+        source + "\nThe same file:\ndef record_0(value):\n    return value + 17");
+    auto request = greedy(128);
+    request.execution.allow_prefix_reuse = false;
+    request.stop.publish_stop_token = true;
+    const auto reference = engine.generate(engine.prepare_tokens(prompt), request);
+    const auto adaptive_rounds = [](const ninfer::GenerationResult& r) {
+        return std::accumulate(r.speculative.rounds_per_window.begin(),
+                               r.speculative.rounds_per_window.end(), std::uint64_t{0});
+    };
+    const auto idle = [&] {
+        const auto stats = engine.runtime_stats();
+        return stats.running_requests == 0 && stats.terminal_pending_requests == 0;
+    };
+    if (reference.generated_token_ids.size() != 128 ||
+        !reference.speculative.adaptive || adaptive_rounds(reference) == 0 || !idle()) {
+        std::cerr << "adaptive-cancel-stop: reference did not exercise adaptive decode\n";
+        return 1;
+    }
+    bool partial = false;
+    const auto& ids = reference.generated_token_ids;
+    const auto report = [&](const char* label, const ninfer::GenerationResult& result) {
+        const auto& output = result.generated_token_ids;
+        const auto first = std::mismatch(ids.begin(), ids.end(), output.begin(), output.end());
+        std::cout << "adaptive " << label << ": equal=" << (output == ids)
+                  << " common_prefix=" << std::distance(ids.begin(), first.first)
+                  << " widths=";
+        for (auto count : result.speculative.rounds_per_window) { std::cout << count << ','; }
+        std::cout << '\n';
+    };
+    report("reference", reference);
+    if (const char* control = std::getenv("NINFER_HYBRID_ADAPTIVE_REPEAT_CONTROL");
+        control && std::string_view(control) == "1") {
+        const auto repeated = engine.generate(engine.prepare_tokens(prompt), request);
+        report("repeat-control", repeated);
+        return repeated.generated_token_ids == ids && idle() ? 0 : 1;
+    }
+    unsigned attempts = 0;
+    for (std::size_t i = 4; i < 96 && attempts < 16; ++i) {
+        if (std::find(ids.begin(), ids.begin() + i, ids[i]) != ids.begin() + i) continue;
+        ++attempts;
+        auto stop = request;
+        stop.stop.token_ids.push_back(ids[i]);
+        const auto result = engine.generate(engine.prepare_tokens(prompt), stop);
+        const auto licensed = 1U + result.speculative.rounds +
+            result.speculative.accepted_tokens + result.speculative.fallback_steps;
+        if (!idle()) {
+            std::cerr << "adaptive-cancel-stop: stop left a running lane\n";
+            return 1;
+        }
+        if (result.finish_reason == ninfer::FinishReason::StopToken &&
+            result.generated_token_ids.size() < licensed && adaptive_rounds(result) > 0) {
+            partial = true;
+            std::cout << "adaptive partial stop: output=" << result.generated_token_ids.size()
+                      << " licensed=" << licensed << " rounds=" << adaptive_rounds(result) << '\n';
+            break;
+        }
+    }
+    if (!partial) {
+        std::cerr << "adaptive-cancel-stop: no partial stop after " << attempts << " attempts\n";
+        return 1;
+    }
+    auto long_request = request;
+    long_request.execution.requested_output_tokens = 512;
+    CancelAfterTokensSink sink(48);
+    const auto cancelled = engine.submit(engine.prepare_tokens(prompt), long_request,
+        ninfer::OutputConsumerMode::Streaming,
+        ninfer::GenerationObservationOptions{.live_timings = true})
+        .wait(&sink, ninfer::CancellationView([&sink] { return sink.reached(); }));
+    if (cancelled.finish_reason != ninfer::FinishReason::Cancelled ||
+        !sink.reached() || cancelled.generated_token_ids.size() >= 512 ||
+        adaptive_rounds(cancelled) == 0 || !idle()) {
+        std::cerr << "adaptive-cancel-stop: cancellation or resource release failed\n";
+        return 1;
+    }
+    const auto recovered = engine.generate(engine.prepare_tokens(prompt), request);
+    const bool exact = recovered.generated_token_ids == ids;
+    report("recovered", recovered);
+    std::cout << "adaptive cancellation: output=" << cancelled.generated_token_ids.size()
+              << " rounds=" << adaptive_rounds(cancelled)
+              << " recovered=" << recovered.generated_token_ids.size()
+              << " recovery_exact=" << exact << '\n';
+    if (!exact || !idle() || adaptive_rounds(recovered) == 0) {
+        std::cerr << "adaptive-cancel-stop: strict fresh recovery gate failed\n";
+        return 1;
+    }
+    return 0;
+}
+
 // One lane over a KV pool exactly its context (--kv-capacity equal to --max-context), serving
 // requests without an output limit: each receives the derived budget. The generation-opener tap
 // lies inside a page, so it copies its tail into a page of its own, and a repeat of the prompt
@@ -946,9 +1110,14 @@ int exercise_drafting_off(const char* artifact, ninfer::SpeculativeBackend backe
 // chunk is staged (without concurrent prefill too) or with concurrent prefill (the MTP Engine, its
 // reads drafting-free). Each read must produce what it produces alone: the same first token and
 // reuse, its log probability and readout values within the rounding the wider projections allow.
-int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend backend) {
-    const char* name =
-        backend == ninfer::SpeculativeBackend::Mtp ? "shared-prefill-mtp" : "shared-prefill";
+int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend backend,
+                            std::span<const std::size_t> widths = {}) {
+    const char* name = "shared-prefill";
+    if (!widths.empty()) {
+        name = "shared-prefill-widths";
+    } else if (backend == ninfer::SpeculativeBackend::Mtp) {
+        name = "shared-prefill-mtp";
+    }
     const ninfer::ChatMessage system = text_message(
         ninfer::ChatRole::System,
         "You answer typed questions about a state with one label only. No words before or after "
@@ -959,19 +1128,32 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
                  std::to_string(line * 5 % 11) + " and waited " + std::to_string(line % 4 + 1) +
                  " hours.\n";
     }
-    const std::array<std::string, 4> questions{
+    const std::array<std::string, 4> historical_questions{
         "Question: Did the parcel pass hub 3? Answer yes or no.",
         "Question: Did the parcel pass hub 12? Answer yes or no.",
         "Question: Which hub came first? Options:\nA. hub 0\nB. hub 5\nC. hub 10\nReply with "
         "one letter.",
         "Question: How many hours did the parcel wait at most? Reply with a single number."};
+    const std::array<std::string, 4> width_questions{"A", "B", "C", "D"};
+    const auto questions = widths.empty()
+                               ? std::span<const std::string>(historical_questions)
+                               : std::span<const std::string>(width_questions).first(widths.size());
     const auto prompt = [&](const std::string& question) {
         ninfer::ChatMessage user = text_message(ninfer::ChatRole::User, state);
-        user.parts.push_back(ninfer::MessagePart{
-            .kind = ninfer::MessagePartKind::Text, .text = question, .media = {}});
+        if (widths.empty()) {
+            user.parts.push_back(ninfer::MessagePart{
+                .kind = ninfer::MessagePartKind::Text, .text = question, .media = {}});
+        }
         ninfer::PromptInput input;
-        input.messages                                   = {system, user};
-        input.options.enable_thinking                    = false;
+        input.messages = {system, user};
+        input.options.enable_thinking = false;
+        if (!widths.empty()) {
+            // Continue a final assistant prefix instead of rendering a new generation
+            // opener with the disabled-thinking markup. This keeps the minimum
+            // suffix below nine tokens and preserves the explicit user boundary.
+            input.messages.push_back(text_message(ninfer::ChatRole::Assistant, question));
+            input.options.continuation = ninfer::PromptContinuationMode::ContinueFinalAssistant;
+        }
         input.context_cache.retention                    = ninfer::CacheRetentionHint::Disposable;
         input.context_cache.update_session_index         = false;
         input.context_cache.markers = {
@@ -984,34 +1166,83 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
                 .after_message_count      = 2,
                 .kind                     = ninfer::PromptCacheMarkerKind::SharedStablePrefix,
                 .evidence                 = ninfer::SharedCandidateEvidence::ExplicitBoundary,
-                .location                 = ninfer::PromptCacheMarkerLocation::MessagePartBoundary,
-                .after_message_part_count = 1}};
+                .location                 = widths.empty()
+                                                ? ninfer::PromptCacheMarkerLocation::MessagePartBoundary
+                                                : ninfer::PromptCacheMarkerLocation::MessageBoundary,
+                .after_message_part_count = widths.empty() ? 1U : 0U}};
         return input;
     };
     ninfer::RequestOptions read          = greedy(1);
     read.execution.logprobs              = true;
     read.execution.speculative_drafting = false;
     read.execution.readout_tokens        = {9, 13, 220, 1000, 4000};
+    // Synthetic suffixes can elicit a special token. The width test compares raw
+    // first-token arithmetic, not chat presentation; keep the original chat fixture intact.
+    if (!widths.empty()) {
+        read.output.raw = true;
+        read.stop.include_model_defaults = false;
+    }
     ninfer::EngineOptions options = hybrid_options(artifact, backend, 16384, 1ULL << 30, 8);
-    options.max_concurrency       = 4;
+    options.max_concurrency              = static_cast<std::uint32_t>(questions.size());
     options.max_pending_requests  = 8;
     options.concurrent_prefill    = backend == ninfer::SpeculativeBackend::Mtp;
+    if (const char* eager = std::getenv("NINFER_HYBRID_SHARED_PREFILL_EAGER");
+        !widths.empty() && eager != nullptr && std::string_view(eager) == "1") {
+        options.cuda_graph_mode = ninfer::CudaGraphMode::Off;
+    }
+
+    // Measure the cache frontier from a different suffix. Appending raw tokens to the prepared
+    // read preserves the marker and avoids approximating the suffix width with character counts.
+    std::uint32_t boundary = 0;
+    if (!widths.empty()) {
+        ninfer::Engine calibration(options);
+        (void)calibration.generate(calibration.prepare(prompt("Warm up.")), read);
+        const auto result =
+            calibration.generate(calibration.prepare(prompt(questions.front())), read);
+        boundary = result.reused_prompt_tokens;
+        if (boundary == 0)
+            throw std::runtime_error("shared-prefill width fixture did not cache its prefix");
+    }
+    const auto prepare_read = [&](ninfer::Engine& engine, std::size_t index) {
+        auto prepared = engine.prepare(prompt(questions[index]));
+        if (widths.empty()) return prepared;
+        const std::size_t tokens = prepared.token_ids().size();
+        const std::size_t wanted = boundary + widths[index];
+        if (tokens > wanted)
+            throw std::runtime_error("shared-prefill base suffix exceeds requested width: " +
+                                     std::to_string(tokens) + " tokens vs " +
+                                     std::to_string(wanted) + " requested");
+        const auto suffix =
+            synthetic_tokens(wanted - tokens, static_cast<std::uint32_t>(index + 7));
+        return engine.append_read_tokens(std::move(prepared), suffix);
+    };
+    const auto warm = [&](ninfer::Engine& engine) {
+        (void)engine.generate(
+            engine.prepare(prompt(widths.empty() ? questions.front() : "Warm up.")), read);
+    };
 
     struct Read {
         ninfer::TokenLogprob logprob;
         std::uint32_t reused = 0;
+        std::uint32_t computed = 0;
     };
+
     const auto first_read = [&](const ninfer::GenerationResult& result) {
-        return Read{.logprob = result.content_logprobs.at(0),
-                    .reused  = result.reused_prompt_tokens};
+        if (result.generated_token_ids.size() != 1 || result.content_logprobs.size() != 1 ||
+            result.generated_token_ids.front() != result.content_logprobs.front().id) {
+            throw std::runtime_error("shared-prefill expected one aligned generated token/logprob");
+        }
+        return Read{.logprob  = result.content_logprobs.at(0),
+                    .reused   = result.reused_prompt_tokens,
+                    .computed = result.prompt.prompt_tokens - result.reused_prompt_tokens};
     };
     // Alone: the first read leaves the state boundary, then each read runs by itself.
     std::vector<Read> alone;
     {
         ninfer::Engine engine(options);
-        (void)engine.generate(engine.prepare(prompt(questions[0])), read);
-        for (const std::string& question : questions) {
-            alone.push_back(first_read(engine.generate(engine.prepare(prompt(question)), read)));
+        warm(engine);
+        for (std::size_t index = 0; index < questions.size(); ++index) {
+            alone.push_back(first_read(engine.generate(prepare_read(engine, index), read)));
         }
     }
     // Together: after the same first read, the reads are submitted as one group.
@@ -1020,11 +1251,11 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
     ninfer::RuntimeStats after;
     {
         ninfer::Engine engine(options);
-        (void)engine.generate(engine.prepare(prompt(questions[0])), read);
+        warm(engine);
         before = engine.runtime_stats();
         std::vector<ninfer::GenerationSubmission> group;
-        for (const std::string& question : questions) {
-            group.push_back(ninfer::GenerationSubmission{.prompt  = engine.prepare(prompt(question)),
+        for (std::size_t index = 0; index < questions.size(); ++index) {
+            group.push_back(ninfer::GenerationSubmission{.prompt  = prepare_read(engine, index),
                                                          .options = read});
         }
         for (ninfer::GenerationHandle& handle : engine.submit_group(std::move(group))) {
@@ -1055,7 +1286,14 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
             worst = std::max(worst, std::fabs(a.logprob.readout[k] - b.logprob.readout[k]));
         }
         std::cerr << name << ": read " << index << " token " << b.logprob.id << " reused "
-                  << b.reused << ", largest log probability change " << worst << '\n';
+                  << b.reused << ", computed " << b.computed << ", largest log probability change "
+                  << worst << '\n';
+        if (!widths.empty() && (a.reused != boundary || b.reused != boundary ||
+                                a.computed != widths[index] || b.computed != widths[index])) {
+            std::cerr << "shared-prefill did not run the requested suffix width " << widths[index]
+                      << " at boundary " << boundary << '\n';
+            ++failures;
+        }
         if (a.logprob.id != b.logprob.id || a.reused != b.reused || !shaped ||
             !(worst <= kTolerance)) {
             std::cerr << name << ": read " << index << " together gave token " << b.logprob.id
@@ -1065,6 +1303,40 @@ int exercise_shared_prefill(const char* artifact, ninfer::SpeculativeBackend bac
             ++failures;
         }
     }
+    return failures;
+}
+
+int exercise_shared_prefill_widths(const char* artifact) {
+    const std::array cases{
+        std::array<std::size_t, 4>{9, 24, 25, 27},
+        std::array<std::size_t, 4>{24, 25, 27, 43},
+        std::array<std::size_t, 4>{64, 64, 64, 64},
+    };
+    const std::array pairs{
+        std::array<std::size_t, 2>{22, 42}, std::array<std::size_t, 2>{23, 42},
+        std::array<std::size_t, 2>{22, 43}, std::array<std::size_t, 2>{9, 64},
+        std::array<std::size_t, 2>{9, 65},
+    };
+    const char* selected = std::getenv("NINFER_HYBRID_SHARED_PREFILL_CASE");
+    int failures = 0;
+    unsigned executed = 0;
+    const auto run = [&](std::span<const std::size_t> widths) {
+        std::string name;
+        for (const auto width : widths) {
+            if (!name.empty()) name += ',';
+            name += std::to_string(width);
+        }
+        if (selected && *selected && name != selected) return;
+        ++executed;
+        std::cerr << "shared-prefill widths";
+        for (const auto width : widths) std::cerr << ' ' << width;
+        std::cerr << " sum " << std::accumulate(widths.begin(), widths.end(), std::size_t{0})
+                  << '\n';
+        failures += exercise_shared_prefill(artifact, ninfer::SpeculativeBackend::None, widths);
+    };
+    for (const auto& pair : pairs) run(pair);
+    for (const auto& group : cases) run(group);
+    if (!executed) throw std::invalid_argument("unknown shared-prefill width case");
     return failures;
 }
 
@@ -1084,6 +1356,58 @@ std::vector<std::uint8_t> gradient_ppm(int size, int phase) {
 // Vision identity: the same image and text resume at the generation opener, while identical text
 // tokens with a different image cannot reuse anything from the image onwards (its blocks carry the
 // image's content key) and never resume inside the image's span.
+// Targeted reduction of the serving failure after a full-context raw request,
+// unrelated media, and a return to the original raw prompt. Keep out of the
+// default suite because this focused regression requires a DFlash2 vision artifact.
+int exercise_full_pool_vision_return(const char* artifact, std::size_t host_bytes = 1ULL << 30) {
+    auto options = hybrid_options(artifact, ninfer::SpeculativeBackend::DFlash2,
+                                  4096, host_bytes, 3);
+    options.enable_vision = true;
+    options.speculative.draft_tokens = 7;
+    options.speculative.ngram_draft_tokens = 24;
+    options.speculative.ngram_min_match = 12;
+    ninfer::Engine engine(std::move(options));
+    const auto base = synthetic_tokens(256, 71);
+    std::vector<ninfer::TokenId> tokens(3840);
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        tokens[i] = base[i % base.size()];
+    }
+    const auto first = engine.generate(engine.prepare_tokens(tokens), greedy(256));
+    if (first.generated_token_ids.size() != 256) {
+        std::cerr << "full-pool-vision-return: initial text did not finish\n";
+        return 1;
+    }
+    std::cout << "full-pool-vision-return: first text complete" << std::endl;
+    for (int size : {256, 512, 1024}) {
+        ninfer::ChatMessage user;
+        user.role = ninfer::ChatRole::User;
+        ninfer::MessagePart media;
+        media.kind = ninfer::MessagePartKind::Media;
+        media.media.kind = ninfer::MediaKind::Image;
+        media.media.bytes = gradient_ppm(size, size / 16);
+        media.media.media_type = "image/x-portable-pixmap";
+        media.media.source_name = "fixture.ppm";
+        user.parts.push_back(std::move(media));
+        user.parts.push_back(ninfer::MessagePart{
+            .kind = ninfer::MessagePartKind::Text, .text = "Describe the image.", .media = {}});
+        const auto image = engine.generate(engine.prepare(conversation({std::move(user)})), greedy(4));
+        if (image.generated_token_ids.size() != 4) {
+            std::cerr << "full-pool-vision-return: image did not finish\n";
+            return 1;
+        }
+        std::cout << "full-pool-vision-return: image " << size
+                  << " prompt=" << image.prompt.prompt_tokens << std::endl;
+    }
+    const auto second = engine.generate(engine.prepare_tokens(tokens), greedy(256));
+    std::cout << "full-pool-vision-return: reused=" << second.reused_prompt_tokens
+              << " generated=" << second.generated_token_ids.size() << std::endl;
+    if (first.generated_token_ids != second.generated_token_ids) {
+        std::cerr << "full-pool-vision-return: returned text differs\n";
+        return 1;
+    }
+    return 0;
+}
+
 int exercise_vision(const char* artifact) {
     ninfer::EngineOptions options =
         hybrid_options(artifact, ninfer::SpeculativeBackend::None, 8192, 1ULL << 30, 0);
@@ -1206,7 +1530,8 @@ int main() {
     }
     const char* selected            = std::getenv("NINFER_HYBRID_REAL_SCENARIO");
     const std::string_view scenario = selected != nullptr && *selected != '\0' ? selected : "all";
-    constexpr std::array<std::string_view, 20> kScenarios{"all",
+    constexpr std::array<std::string_view, 24> kScenarios{"all",
+                                                          "adaptive-cancel-stop",
                                                           "stop-string",
                                                           "stop-string-mtp",
                                                           "restore-exact",
@@ -1216,6 +1541,7 @@ int main() {
                                                           "drafting-off-dflash2",
                                                           "shared-prefill",
                                                           "shared-prefill-mtp",
+                                                          "shared-prefill-widths",
                                                           "turns",
                                                           "turns-device-only",
                                                           "vision",
@@ -1225,6 +1551,8 @@ int main() {
                                                           "coalesce",
                                                           "interleaved",
                                                           "full-pool",
+                                                          "full-pool-vision-return",
+                                                          "full-pool-vision-return-device-only",
                                                           "lease-park"};
     if (std::find(kScenarios.begin(), kScenarios.end(), scenario) == kScenarios.end()) {
         std::cerr << "unknown NINFER_HYBRID_REAL_SCENARIO " << scenario << '\n';
@@ -1254,6 +1582,9 @@ int main() {
         if (all || scenario == "shared-prefill-mtp") {
             failures += exercise_shared_prefill(artifact, ninfer::SpeculativeBackend::Mtp);
         }
+        if (scenario == "shared-prefill-widths") {
+            failures += exercise_shared_prefill_widths(artifact);
+        }
         if (all || scenario == "turns") { failures += exercise_turns(artifact, 1ULL << 30); }
         if (all || scenario == "turns-device-only") { failures += exercise_turns(artifact, 0); }
         if (all || scenario == "vision") { failures += exercise_vision(artifact); }
@@ -1271,6 +1602,15 @@ int main() {
         }
         if (all || scenario == "interleaved") { failures += exercise_interleaved(artifact); }
         if (all || scenario == "full-pool") { failures += exercise_full_pool(artifact); }
+        if (scenario == "adaptive-cancel-stop") {
+            failures += exercise_adaptive_cancel_stop(artifact);
+        }
+        if (scenario == "full-pool-vision-return") {
+            failures += exercise_full_pool_vision_return(artifact);
+        }
+        if (scenario == "full-pool-vision-return-device-only") {
+            failures += exercise_full_pool_vision_return(artifact, 0);
+        }
         if (all || scenario == "lease-park") { failures += exercise_lease_park(artifact); }
         if (all || scenario == "coalesce") {
             failures += exercise_coalesce(artifact, 6 * kPrefillChunk, true);

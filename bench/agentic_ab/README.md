@@ -119,7 +119,8 @@ Several workload seeds (`--seeds`) show how much a result depends on the particu
    ```
 
    `--arms treatment,alt,control` adds the hybrid-prefix-cache arm (the arms always run in that
-   order). `--seeds 42,43,44` runs every arm once per workload seed, seed by seed, into
+   order by default). `--alternate-order` reverses the order on every second seed and records
+   the order in each seed's configuration. `--seeds 42,43,44` runs every arm once per seed, into
    `<out>/seed-<n>`, and writes a combined report to `<out>/report.md`; each seed replays
    different observations. `--ctx N` skips calibration, `--scale F` stretches or shrinks the
    session loops (0.3 is a quick smoke run and retains the scheduled cancellation/retry), `--dry-run` prints the plans and flags.
@@ -143,6 +144,41 @@ Several workload seeds (`--seeds`) show how much a result depends on the particu
 | `AB_CORPUS_REPO` / `AB_CORPUS_COMMIT` | this checkout / `34c53fac` |
 
 A run is marked invalid (non-zero exit, warning in the report) if any workload request fails.
+The client parses complete SSE events, validates UTF-8 and requires a finish reason, token usage,
+and `[DONE]` for completed requests. The client journal stores the exact request-body SHA-256,
+the reconstructed assistant-message SHA-256 for successful requests, and monotonic send,
+first-output and completion timestamps. Wall-clock timestamps remain available for log alignment.
+
+## Scored coding workloads
+
+`scored_replay.py` drives a local NInfer server through Chat Completions with fixed seeds and
+greedy sampling. `--task read` scores the exact expression retrieved through a tool.
+`--task mixed` checks a code edit and test loop. `--task long` reads a pinned public repository
+reference, checks an edit, asks the model to compact its history, then checks a second edit and
+both functions. The fixture accepts bounded Python return expressions. Its scorer runs broader
+arithmetic coverage than the model-facing test tool. The GPU clock, host cache and launch settings
+should be matched before comparing arms. The existing actual-Qwen-Code replay remains a separate
+test of client behavior.
+
+Pass one or more `--task` options, an isolated loopback `--port`, and a fresh `--out` directory.
+For long runs, pass the same pinned UTF-8 repository text file via `--reference` in every arm.
+The output includes per-task wall time, pass/fail, tool-result digests and the per-request client
+journal. Score failures remain in the output and produce exit code 1. Run with the server's
+`--request-log-jsonl` enabled. After the run, use
+`scored_metrics.py --scores-dir DIR --server-journal PATH --out METRICS.json`
+to verify token counts and join the two journals by unique seed and server instance.
+The output includes per-request TTFT, wall time, queue wait and maximum SSE output gap where
+observed. Keep GPU power and VRAM observations alongside the run.
+
+## Greedy logprob replay
+
+Build `ninfer_qwen_logprob_probe` with `NINFER_BUILD_BENCHMARKS=ON`. Run
+`compare_qwen_logprobs.py --probe PATH --artifact PATH --out NEW_DIR` to recreate the two
+historical prompts and run K0, K5 and K7 with the same explicit KV capacity and N0.
+`--host-cache-mib` applies a single setting to all three arms. The driver validates prompt length
+and checks that turning on logprobs preserves each arm's output. `comparison.json` records the
+first token and top probabilities where two arms disagree. The probe runs the Engine directly.
+It diagnoses differences in greedy execution and does not score model quality.
 The report also flags when the client's context guard had to clear old tool results to keep a
 prompt 24K tokens under `--max-context`.
 
@@ -186,3 +222,49 @@ prompt 24K tokens under `--max-context`.
 - **Where cache hits came from** and **cache pressure** (eviction, degradation, spill and
   host/device transfer counters summed from the serve's throughput records) explain the cache
   rows.
+
+
+## Matched fixed/adaptive DFlash2 replay (native Windows)
+
+`adaptive_replay.py` runs the scored read/edit/compact fixtures against a fixed
+DFlash2 control and the same executable with `--adaptive-mtp`. Supply a local
+CheckOnly launcher JSON containing `Executable` and `Arguments`, a pinned
+public reference, an unused loopback port and an explicit physical KV capacity.
+The driver never edits the launcher. Run without other inference or compilation
+processes.
+
+```powershell
+py -3.11 bench/agentic_ab/adaptive_replay.py `
+  --launcher profiles/bench/rtx4090-qwen-roadmap-20261202/launcher.json `
+  --reference profiles/bench/rtx4090-qwen-roadmap-20261202/scored-rc2-8g/reference.txt `
+  --host-cache-mib 24576 --kv-capacity 196608 --port 18189 --pairs 3 `
+  --out profiles/bench/rtx4090-qwen-roadmap-20261202/adaptive-matched-24g
+```
+
+The example is for the local 196608-token Huihui profile. Capacity must be at
+least the configured logical context and must fit both arms. Automatic
+capacity can differ because adaptive graph reservations differ: that is an
+auto-budget trade-off, not an isolated comparison of the controller. The
+driver verifies the effective startup journal before running tasks, rejects
+mismatched engine identities, requires all scored tasks and client/server
+request joins to pass, and alternates arm order by seed. It records per-arm
+TTFT, queue wait, maximum output gaps, and board-wide GPU samples including
+startup. Board samples are not process-only power or VRAM. Keep raw launcher
+and request logs local; they can contain sensitive data. This fixture is a
+short scored tool-driven workload, not the separate 15-minute real Qwen Code
+acceptance gate.
+
+
+## Matched host-cache budget sweep
+
+`host_cache_replay.py` reuses the same verified startup and scoring path with
+fixed DFlash2 in all three arms. It rotates 8192, 12288 and 24576 MiB through
+each of the three run positions at a common explicit physical KV capacity.
+Use the same launcher and reference arguments as above, `--rounds 3` instead
+of `--pairs 3`, omit `--host-cache-mib`, and select a fresh output directory.
+It requires all three budgets to start successfully and all requests/tasks to
+qualify before reporting a paired wall-time delta against 24576 MiB.
+Reserve enough available physical RAM for the largest pinned host budget
+plus the runtime and operating system. Do not stop unrelated processes to
+make the experiment fit. This bounded fixture cannot establish an optimal
+cache size for long-lived sessions with eviction pressure.

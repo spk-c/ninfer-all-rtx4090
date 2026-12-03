@@ -452,6 +452,7 @@ struct PendingCandidate {
     std::uint32_t produced      = 0;
     // Columns the speculative round recorded GDN transitions at; the fold reads them back at it.
     std::uint32_t record_width = 0;
+    runtime::MaskedRoundFeedback masked_feedback{};
 };
 
 // Why every owner is being dropped: a failure discards everything; an orderly shutdown first saves
@@ -1528,7 +1529,8 @@ private:
     // Builds the lane from the staged, Device-resident source.
     [[nodiscard]] StartResult hybrid_activate(HybridMaterializationTransaction& transaction);
     void hybrid_abort_materialization(HybridMaterializationTransaction& transaction) noexcept;
-    [[nodiscard]] bool hybrid_make_room(std::uint32_t text_pages, std::uint32_t backend_pages);
+    [[nodiscard]] bool hybrid_make_room(std::uint32_t text_pages, std::uint32_t backend_pages,
+                                        bool admission = false);
     // The backend KV frontier restored with a snapshot at `frontier` (MTP trails by one token).
     [[nodiscard]] std::uint32_t hybrid_backend_frontier(std::uint32_t frontier) const noexcept;
     // Inserts every newly committed full block of the lane's sequence into the tree, then
