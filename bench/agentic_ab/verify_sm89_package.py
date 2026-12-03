@@ -37,7 +37,7 @@ def verify_launchers(root,info):
     # Help is normally saved in the package. --version checks the actual
     # launcher, not the saved text. Backend execution remains a GPU test.
     env=dict(os.environ)
-    env["PATH"]=os.pathsep.join(str(Path(env["SystemRoot"])/name)
+    env["PATH"]=os.pathsep.join(str(Path(env["SYSTEMROOT"])/name)
                                 for name in ("System32","."))
     expected=info["version"]+"+"+info["build_id"]
     result={}

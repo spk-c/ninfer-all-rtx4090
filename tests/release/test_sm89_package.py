@@ -75,3 +75,21 @@ def test_real_7zip_extract_and_unlisted_volume(package):
     with pytest.raises(ValueError,match="cover all volumes"):
         PACKAGE.extract(package.parent,package.parent/"bad","windows-x64","13.4",REV,architectures=["89"])
     assert not (package.parent/"bad").exists()
+
+def test_launcher_verification_with_uppercase_windows_environment(package, monkeypatch):
+    # Windows os.environ normalizes keys to uppercase when copied to dict.
+    monkeypatch.setattr(VERIFY.os, "environ", {"SYSTEMROOT": r"C:\Windows", "PATH": "untrusted"})
+    calls = []
+
+    def output(args, *, cwd, env, **kwargs):
+        assert cwd == package
+        assert env["PATH"] == VERIFY.os.pathsep.join(
+            str(Path(r"C:\Windows") / name) for name in ("System32", "."))
+        assert "untrusted" not in env["PATH"]
+        calls.append(args)
+        return Path(args[0]).stem + " fixture+" + REV if args[1] == "--version" else "help"
+
+    monkeypatch.setattr(VERIFY.sp, "check_output", output)
+    info = VERIFY.verify_metadata(package, REV)
+    assert len(VERIFY.verify_launchers(package, info)) == len(PACKAGE.COMMANDS)
+    assert len(calls) == 2 * len(PACKAGE.COMMANDS)
