@@ -3210,3 +3210,53 @@ Numerical shared-prefill failures are retained and cannot promote C2.
 Graph budget screen compares a joint graph/headroom policy, not an
 isolated graph allowance speed attribution. Actual results pending.
 No push, release, or change to thinking limits.
+
+
+## Fifty-fifth handoff: final shared-prefill results and committed adaptive feedback
+
+Final shared-prefill matrix completed8/8 arms,42/64 readout
+cases within tolerance,24/24 eligible full diagnostic split
+cases exactly zero logprob delta. Native strict pass0/8;
+same known gate pattern as earlier matrix. All default/
+diagnostic routes remain unchanged and experimental shared
+prefill stays off. Evidence shared-prefill-final-matrix.
+Explicit final Huihui loading with DFlash2 and vision PASS:
+1229 selected parents,14277813248 resident device bytes,
+public vocab248077; selected parent byte sampling and native
+inputs validated. Evidence huihui-final-loading/loading.log.
+Frozen combined-build automatic graph/headroom policy screen
+graph-budget-final-8g has started pair0 control near-limit A
+under existing job_7a6f9b126f2d. Do not rebuild its binaries.
+
+R09.4/5: implement a narrow committed-survival feedback change
+for Qwen3.5 masked adaptive drafters (DFlash/DFlash2/DSpine).
+Previously decode_dflash_batch updated request and pooled
+MaskedWidthSignal before the pending transaction had committed.
+Stage MaskedRoundFeedback in PendingCandidate instead, only
+for full-width neural (not ngram/copy) rounds with licensed
+finite metadata. Snapshot pending feedback before resolution,
+then publish only after successful full transaction resolution
+and stop-hold handling. Reject terminal, cancelled, partial,
+stop-held, invalid-width and invalid-count samples. Valid
+reject-all with one bonus token remains observed. No acceptance
+rule, token verification, fixed K7/N24 configuration or thinking
+budget changes. The measured physical execution-cost signal
+and precommit width-choice hysteresis are intentionally not
+changed by this narrow patch; do not claim all controller
+state is transactional. Ordinary fixed-width execution stages
+an empty observation. Performance overhead not measured yet.
+
+Added committed_masked_feedback() to existing native CPU
+controller tests: nine censored/invalid cases preserve request
+and pooled estimate, full accepted and reject-all observations
+match one independent update each. Standalone MSVC C++20/O2
+compile and test PASS (adaptive-commit-feedback.exe/.obj in
+ignored evidence). This tests the controller contract, not
+full runtime transaction wiring. Full runtime compilation,
+cancel/stop integration and real fixed/adaptive DFlash2
+regression remain pending. Current frozen serving binaries and
+native build predate this change; their previous successful
+qualification must not be attributed to the new source.
+Do not start a build over frozen artifacts while the auto-KV
+benchmark is active. No production config, thinking policy,
+deployment, push or release changes.

@@ -200,6 +200,44 @@ void the_masked_width_follows_survival_and_cost() {
 
 
 
+void committed_masked_feedback() {
+    using ninfer::runtime::MaskedRoundFeedback;
+    MaskedWidthController controller;
+    controller.reset(7, 3);
+    auto signal = controller.pooled();
+    const auto estimate = [](const MaskedWidthSignal& s) {
+        return s.expected_tokens(7, 3, 7);
+    };
+    const float prior = estimate(signal);
+    const auto reject = [&](MaskedRoundFeedback feedback, std::uint32_t committed,
+                            bool terminal, bool cancelled, bool held) {
+        controller.observe_committed_round(signal, feedback, committed, terminal, cancelled, held);
+        require(estimate(signal) == prior && estimate(controller.pooled()) == prior,
+                "uncommitted or censored feedback changed survival");
+    };
+    reject({}, 1, false, false, false);
+    reject({7, 7}, 0, true, true, false);
+    reject({7, 7}, 4, true, false, false);
+    reject({7, 7}, 8, true, false, false);
+    reject({7, 7}, 8, false, false, true);
+    reject({7, 7}, 4, false, false, false);
+    reject({7, 8}, 9, false, false, false);
+    reject({5, 5}, 6, false, false, false);
+    reject({16, 16}, 17, false, false, false);
+
+    auto expected = signal;
+    expected.observe(7, 3, 7);
+    controller.observe_committed_round(signal, {7, 7}, 8, false, false, false);
+    require(estimate(signal) == estimate(expected) &&
+            estimate(controller.pooled()) == estimate(expected),
+            "complete round did not publish exactly one observation");
+    expected.observe(3, 3, 0);
+    controller.observe_committed_round(signal, {3, 0}, 1, false, false, false);
+    require(estimate(signal) == estimate(expected) &&
+            estimate(controller.pooled()) == estimate(expected),
+            "valid reject-all round was not observed");
+}
+
 void context_bucket_contract() {
     using namespace ninfer::ops;
     static_assert(select_context_bucket(0) == ContextBucket::K2);
@@ -339,6 +377,7 @@ int main() {
         costs_are_measured_then_scaled();
         the_controller_widens_and_narrows();
         the_masked_width_follows_survival_and_cost();
+        committed_masked_feedback();
         context_bucket_contract();
         masked_calibration_isolated_by_batch_and_context();
         the_packed_plan_spends_rows_on_survival();

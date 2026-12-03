@@ -452,6 +452,7 @@ struct PendingCandidate {
     std::uint32_t produced      = 0;
     // Columns the speculative round recorded GDN transitions at; the fold reads them back at it.
     std::uint32_t record_width = 0;
+    runtime::MaskedRoundFeedback masked_feedback{};
 };
 
 // Why every owner is being dropped: a failure discards everything; an orderly shutdown first saves

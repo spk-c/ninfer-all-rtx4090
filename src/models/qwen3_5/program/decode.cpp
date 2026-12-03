@@ -1313,11 +1313,13 @@ ProgramImpl::decode_dflash_batch(std::span<const std::uint32_t> lanes,
             if (!matches[row].tokens.empty()) {
                 record_ngram_round(request, matches[row], extent,
                                    static_cast<std::uint32_t>(accepted_i));
-            } else if (masked_controller && !copy_round && extent == verify_drafts) {
-                // A round its budget cut short says nothing of the width's survival.
-                masked_controller->observe_round(request.masked_signal, verify_drafts,
-                                                 static_cast<std::uint32_t>(accepted_i));
             }
+            // Only stage neural survival evidence here. Publish after the
+            // entire transaction commits, not on a preview that may be cut,
+            // cancelled or invalidated by a later row failure.
+            const bool observe_survival = matches[row].tokens.empty() && masked_controller &&
+                                          !copy_round && extent == verify_drafts &&
+                                          !numerical_faults[row];
             sequence.dflash_context_frontier = base_E;
             request.pending                  = PendingCandidate{
                 .kind          = PendingKind::Speculative,
@@ -1326,6 +1328,10 @@ ProgramImpl::decode_dflash_batch(std::span<const std::uint32_t> lanes,
                 .prompt_tokens = 0,
                 .produced      = static_cast<std::uint32_t>(count_i),
                 .record_width  = width,
+                .masked_feedback = observe_survival
+                    ? runtime::MaskedRoundFeedback{verify_drafts,
+                                                   static_cast<std::uint32_t>(accepted_i)}
+                    : runtime::MaskedRoundFeedback{},
             };
             request.lifecycle = Lifecycle::Pending;
             request.timings.decode_seconds += seconds;

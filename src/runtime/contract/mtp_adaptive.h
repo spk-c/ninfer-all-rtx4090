@@ -519,6 +519,21 @@ private:
 // width is measured there, and again every kRefreshRounds rounds. A new request starts from the
 // pooled estimate of every request's rounds. Selection, probes and cost samples are isolated by
 // batch size and context-length bucket so a short request cannot price a long-context round.
+// Survival evidence belongs to a successfully committed, complete neural round.
+// Store the observation with the pending transaction, not in the live controller.
+// Physical execution timing remains a separate measurement.
+struct MaskedRoundFeedback {
+    std::uint32_t window = 0;
+    std::uint32_t accepted = 0;
+
+    [[nodiscard]] constexpr bool eligible(std::uint32_t committed, bool terminal,
+                                           bool cancelled, bool stop_held) const noexcept {
+        return window != 0 && window <= kAdaptiveMtpMaximumDrafts &&
+               accepted <= window && committed == accepted + 1U &&
+               !terminal && !cancelled && !stop_held;
+    }
+};
+
 class MaskedWidthController final {
 public:
     void reset(std::uint32_t wide_window, std::uint32_t narrow_window) noexcept {
@@ -543,6 +558,17 @@ public:
                        std::uint32_t accepted) noexcept {
         signal.observe(window, narrow_, accepted);
         pooled_.observe(window, narrow_, accepted);
+    }
+
+    // Call only after the transaction has resolved successfully. A complete
+    // target-verified round can still be cut by the frontend or cancelled.
+    void observe_committed_round(MaskedWidthSignal& signal, MaskedRoundFeedback feedback,
+                                 std::uint32_t committed, bool terminal,
+                                 bool cancelled, bool stop_held) noexcept {
+        if ((feedback.window == wide_ || feedback.window == narrow_) &&
+            feedback.eligible(committed, terminal, cancelled, stop_held)) {
+            observe_round(signal, feedback.window, feedback.accepted);
+        }
     }
 
     // `room` counts each row's remaining tokens, the round's committed bonus token included.
