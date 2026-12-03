@@ -1,24 +1,36 @@
-name: Prepare Windows CUDA 13.4 native SM89 build
+name: Prepare Windows CUDA native SM89 build
 description: Identical pinned toolchain, dependencies and CMake flags for object shards and linker
+inputs:
+  cuda:
+    description: Pinned CUDA Toolkit version
+    default: '13.4.3'
+  testing:
+    description: Include native test targets
+    default: 'ON'
 runs:
   using: composite
   steps:
     - uses: actions/setup-python@v7
       with:
         python-version: '3.11'
-    - name: Install CUDA 13.4.3 toolchain
+    - name: Install pinned CUDA toolchain
       shell: pwsh
+      env:
+        REQUESTED_CUDA: ${{ inputs.cuda }}
       run: |
         $ErrorActionPreference='Stop'
-        $version='13.4.3'
-        $installer=Join-Path $env:RUNNER_TEMP 'cuda-13.4.3.exe'
+        $version=$env:REQUESTED_CUDA
+        if($version -notin @('12.9.2','13.4.3')){throw 'Unsupported CUDA version'}
+        $short=($version -split '\.')[0..1] -join '.'
+        $installer=Join-Path $env:RUNNER_TEMP "cuda-$version.exe"
         $url="https://developer.download.nvidia.com/compute/cuda/$version/network_installers/cuda_$($version)_windows_x86_64_network.exe"
         Invoke-WebRequest -Uri $url -OutFile $installer
-        $packages=@('nvcc','crt','nvvm','cudart','cublas','cublas_dev','nvtx','thrust','cuda_profiler_api','cuobjdump','nvprune') |
-          ForEach-Object {$_+'_13.4'}
+        $components=@('nvcc','cudart','cublas','cublas_dev','nvtx','thrust','cuda_profiler_api','cuobjdump','nvprune')
+        if($short -eq '13.4'){$components+=@('crt','nvvm')}
+        $packages=$components | ForEach-Object {$_+'_'+$short}
         $process=Start-Process $installer -ArgumentList (@('-s')+$packages) -Wait -PassThru
         if($process.ExitCode -ne 0){throw "CUDA installer failed: $($process.ExitCode)"}
-        $cuda=Join-Path $env:ProgramFiles 'NVIDIA GPU Computing Toolkit\CUDA\v13.4'
+        $cuda=Join-Path $env:ProgramFiles "NVIDIA GPU Computing Toolkit\CUDA\v$short"
         foreach($file in @('bin\nvcc.exe','bin\cuobjdump.exe','bin\nvprune.exe','include\cuda_runtime.h','lib\x64\cublas.lib')){
           if(-not (Test-Path (Join-Path $cuda $file))){throw "CUDA component missing: $file"}
         }
@@ -60,7 +72,7 @@ runs:
       uses: actions/cache@v5
       with:
         path: ~/AppData/Local/vcpkg/archives
-        key: vcpkg-windows-x64-cuda134-${{ hashFiles('vcpkg.json') }}
+        key: vcpkg-windows-x64-cuda${{ inputs.cuda == '13.4.3' && '134' || '129' }}-${{ hashFiles('vcpkg.json') }}
     - name: Bootstrap vcpkg
       shell: pwsh
       run: |
@@ -77,8 +89,11 @@ runs:
         if($LASTEXITCODE -ne 0){throw 'Mbed TLS source fetch failed'}
     - name: Configure identical CMake build graph
       shell: pwsh
+      env:
+        REQUESTED_TESTING: ${{ inputs.testing }}
       run: |
         $ErrorActionPreference='Stop'
+        if($env:REQUESTED_TESTING -notin @('ON','OFF')){throw 'Invalid BUILD_TESTING'}
         $python=(python -c 'import sys; print(sys.executable)').Trim().Replace('\','/')
         if($LASTEXITCODE -ne 0){throw 'Python selection failed'}
         $toolchain=(Join-Path $pwd '.vcpkg/scripts/buildsystems/vcpkg.cmake').Replace('\','/')
@@ -94,7 +109,7 @@ runs:
           '-DCMAKE_CUDA_COMPILER_LAUNCHER=ccache',
           '-DNINFER_NVCC_SPLIT_COMPILE=2','-DNINFER_CUDA_PRUNE_PTX=ON',
           '-DNINFER_WINDOWS_KERNEL_DLL=ON','-DNINFER_SHARED_RUNTIME=ON',
-          '-DNINFER_BUILD_BENCHMARKS=ON','-DBUILD_TESTING=ON',
+          '-DNINFER_BUILD_BENCHMARKS=ON',"-DBUILD_TESTING=$env:REQUESTED_TESTING",
           "-DPython3_EXECUTABLE=$python")
         & cmake @cfg
         if($LASTEXITCODE -ne 0){throw 'CMake configure failed'}

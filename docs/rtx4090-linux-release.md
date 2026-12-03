@@ -26,3 +26,14 @@ xargs -a packages/multi.txt sudo apt-get install -y ca-certificates curl
 ```
 
 Requires Debian 13 or a compatible newer glibc (2.41 or later), appropriate system libraries and a compatible NVIDIA driver. CUDA runtime libraries are bundled; model weights are not. Keep the backend directory with the executables. See the included archive README and [Linux archive documentation](release-archive-linux.md).
+
+## CUDA 12.9 and 13.4 variants
+
+Both platforms support independent release builds for native SM89 using CUDA 12.9.2 or CUDA 13.4.3. To add compatibility packages to an existing release without rebuilding its other assets:
+
+```bash
+gh workflow run rtx4090-linux-release.yml --ref master -f tag=rtx4090-v0.1.10 -f cuda=12.9.2 -f publish=true
+gh workflow run rtx4090-windows-compat-release.yml --ref master -f tag=rtx4090-v0.1.10 -f cuda=12.9.2 -f publish=true
+```
+
+Select `cuda=13.4.3` for the newer toolkit; omit publication for a build-only artifact. Windows uses four object shards. Linux CUDA 12.9 uses the pinned upstream Debian 13 glibc compatibility patch. All compatibility assets published by these workflows are GPU-unverified unless an actual GPU test is separately documented. The primary Windows CUDA 13.4 local qualification does not certify these variants. Download only one platform/CUDA variant and its matching checksum manifest.

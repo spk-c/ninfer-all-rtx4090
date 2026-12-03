@@ -1,0 +1,253 @@
+name: RTX 4090 Windows compatibility release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing RTX 4090 release tag to build
+        type: string
+        required: true
+      cuda:
+        description: CUDA Toolkit version
+        type: choice
+        options: ['12.9.2', '13.4.3']
+        default: '12.9.2'
+      publish:
+        description: Add Windows assets to existing release (no overwrite)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: rtx4090-windows-compat-${{ inputs.tag }}-${{ inputs.cuda }}
+  cancel-in-progress: false
+jobs:
+  source:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      sha: ${{ steps.check.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: check
+        shell: bash
+        env:
+          REQUESTED_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUESTED_TAG" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          sha=$(git rev-parse HEAD)
+          test "$sha" = "$(git rev-parse "refs/tags/$REQUESTED_TAG^{commit}")"
+          git merge-base --is-ancestor "$sha" origin/master
+          echo "tag=$REQUESTED_TAG" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+  objects:
+    needs: source
+    runs-on: windows-2022
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NINFER_VERSION: ${{ needs.source.outputs.tag }}
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 1100M
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: 'true'
+      CCACHE_COMPRESSLEVEL: '5'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
+      - uses: ./.release-workflow/.github/actions/windows-sm89
+        with:
+          cuda: ${{ inputs.cuda }}
+          testing: 'OFF'
+      - name: Compile deterministic CUDA object subset
+        timeout-minutes: 275
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          python .github/scripts/build-object-shard.py --build build-release --shard $env:SHARD --count 4 --jobs 2
+          if ($LASTEXITCODE -ne 0) { throw 'Object shard compilation failed' }
+          ccache --cleanup
+      - name: Create verified shard archive
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          python .github/scripts/rtx4090-shard-cache.py pack --source .cache/objects --objects build-release/object-shard.json --output build-shard/cache.zip --revision $env:SHA --shard $env:SHARD --count 4
+          if ($LASTEXITCODE -ne 0) { throw 'ccache archive failed' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rtx4090-objects-${{ matrix.shard }}
+          path: build-shard/cache.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
+  package:
+    needs: [source, objects]
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      NINFER_VERSION: ${{ needs.source.outputs.tag }}
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 8Gi
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: 'true'
+      CCACHE_COMPRESSLEVEL: '5'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: .release-workflow
+          persist-credentials: false
+      - uses: ./.release-workflow/.github/actions/windows-sm89
+        with:
+          cuda: ${{ inputs.cuda }}
+          testing: 'OFF'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: rtx4090-objects-*
+          path: incoming-shards
+          merge-multiple: false
+      - name: Restore and verify four compiler caches and full object graph
+        env:
+          SHA: ${{ needs.source.outputs.sha }}
+        run: |
+          python .github/scripts/rtx4090-shard-cache.py restore --input incoming-shards --dest .cache/objects --build build-release --revision $env:SHA --count 4
+          if ($LASTEXITCODE -ne 0) { throw 'Shard restore failed' }
+      - name: Link six portable programs and enforce compiler-cache hits
+        timeout-minutes: 260
+        run: |
+          ccache --zero-stats
+          cmake --build build-release --parallel 2 --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
+          if ($LASTEXITCODE -ne 0) { throw 'CUDA executable link failed' }
+          python .github/scripts/rtx4090-shard-cache.py check-hits --minimum 40
+          if ($LASTEXITCODE -ne 0) { throw 'Sharded cache not reused' }
+      - name: Package and verify Windows SM89 release
+        timeout-minutes: 45
+        env:
+          NINFER_ARCHIVE_VOLUME_MIB: '1900'
+          SHA: ${{ needs.source.outputs.sha }}
+          CUDA_VERSION: ${{ inputs.cuda }}
+        run: |
+          $env:NINFER_BUILD_ROOT=Join-Path $pwd 'build-release'
+          & .\scripts\package-release.ps1
+          if (-not $?) { throw 'Package verification failed' }
+          $short=($env:CUDA_VERSION -split '\.')[0..1] -join '.'
+          $name="ninfer-windows-x64-cuda$short-sm89-$($env:SHA.Substring(0,12))"
+          $info=Get-Content (Join-Path $pwd "dist/$name/BUILD-INFO.json") -Raw | ConvertFrom-Json
+          if ($info.source_revision -ne $env:SHA -or $info.version -ne $env:NINFER_VERSION -or
+              $info.cuda -ne $short -or $info.modified_sources -or @($info.architectures).Count -ne 1 -or
+              $info.architectures[0] -ne '89') { throw 'Wrong archive identity' }
+          $parts=@(Get-ChildItem dist -File | Where-Object { $_.Name -match ('^'+[regex]::Escape($name)+'[.]7z[.][0-9]{3}$') } | Sort-Object Name)
+          $sum=Join-Path $pwd "dist/SHA256SUMS-$name.txt"
+          if (-not $parts.Count -or -not (Test-Path $sum)) { throw 'Missing archives' }
+          $rows=@(Get-Content $sum | Where-Object { $_ -match '\S' })
+          if ($rows.Count -ne $parts.Count) { throw 'Checksum manifest incomplete' }
+          for($i=0;$i -lt $parts.Count;$i++){
+            $fields=$rows[$i] -split '\s{2,}',2
+            if ($fields.Count -ne 2 -or $fields[1] -ne $parts[$i].Name -or
+                $fields[0].ToLowerInvariant() -ne (Get-FileHash $parts[$i].FullName -Algorithm SHA256).Hash.ToLowerInvariant()){
+              throw "SHA256 mismatch: $($parts[$i].Name)"
+            }
+          }
+          & 7z t $parts[0].FullName | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Archive integrity failed' }
+          Write-Host 'Compatibility asset is GPU-unverified.'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rtx4090-windows-sm89-${{ inputs.cuda }}
+          path: |
+            dist/*.7z.*
+            dist/SHA256SUMS-*.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  publish:
+    needs: [source, package]
+    if: inputs.publish && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      SOURCE_REVISION: ${{ needs.source.outputs.sha }}
+      CUDA_VERSION: ${{ inputs.cuda }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: rtx4090-windows-sm89-${{ inputs.cuda }}
+          path: release-assets
+      - name: Add Windows assets without replacing existing downloads
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$SOURCE_REVISION" =~ ^[a-f0-9]{40}$ ]]
+          repo="$GITHUB_REPOSITORY"
+          remote=$(git ls-remote "https://github.com/$repo.git" "refs/tags/$RELEASE_TAG^{}" | cut -f1)
+          if [[ -z "$remote" ]]; then
+            remote=$(git ls-remote "https://github.com/$repo.git" "refs/tags/$RELEASE_TAG" | cut -f1)
+          fi
+          test "$remote" = "$SOURCE_REVISION"
+          gh release view "$RELEASE_TAG" -R "$repo" --json isDraft,assets,body > release.json
+          name="ninfer-windows-x64-cuda${CUDA_VERSION%.*}-sm89-${SOURCE_REVISION:0:12}"
+          export PACKAGE_NAME="$name"
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          root = pathlib.Path("release-assets")
+          name = os.environ["PACKAGE_NAME"]
+          manifest = root / ("SHA256SUMS-" + name + ".txt")
+          volumes = sorted(root.glob(name + ".7z.*"))
+          assert volumes and manifest.is_file()
+          assert [p.name for p in volumes] == [f"{name}.7z.{i:03d}" for i in range(1, len(volumes)+1)]
+          entries = [line.split() for line in manifest.read_text().splitlines()]
+          assert all(len(e) == 2 and re.fullmatch(r"[a-f0-9]{64}", e[0]) for e in entries)
+          assert [e[1] for e in entries] == [p.name for p in volumes]
+          assert set(root.iterdir()) == set(volumes + [manifest])
+          release = json.loads(pathlib.Path("release.json").read_text())
+          assert not release["isDraft"]
+          assert not ({p.name for p in root.iterdir()} & {a["name"] for a in release["assets"]})
+          PY
+          (cd release-assets && sha256sum -c "SHA256SUMS-$name.txt")
+          gh release upload "$RELEASE_TAG" release-assets/* -R "$repo"
+          gh release view "$RELEASE_TAG" -R "$repo" --json assets > release-after.json
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          root = pathlib.Path("release-assets")
+          release = json.loads(pathlib.Path("release-after.json").read_text())
+          assets = {a["name"]: a for a in release["assets"]}
+          for p in root.iterdir():
+              with p.open("rb") as stream:
+                  digest = hashlib.file_digest(stream, "sha256").hexdigest()
+              assert assets[p.name]["digest"] == "sha256:" + digest
+              assert assets[p.name]["size"] == p.stat().st_size
+          PY
