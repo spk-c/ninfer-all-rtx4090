@@ -3474,3 +3474,34 @@ same CI venv, artifact/convert/reference/pods and offline
 top-level tests, CUDA disabled and offline downloads.
 Evidence adaptive-commit-python-ci.log/.xml. No new runtime
 arithmetic in this turn, no thinking policy, push or release.
+
+
+## Sixty-first handoff: bounded native requalification, user-directed long-session scope
+
+User explicitly waived additional long agent-coding sessions.
+Do not start more lengthy CLI or timed agent replays; retain
+existing five short CLI pairs and three 15-minute replay pairs
+as historical evidence on the preceding serving build. This
+is a scope decision, not a pass of unexecuted new-runtime
+performance gates. No thinking policy or budget change.
+Full CPU Python rerun finished983 passed,1 CUDA-dependent skip,
+zero failures (31.70s), adaptive-commit-python-ci.log/.xml.
+
+R19/R22.3: previous native total measured4213.57s exceeded the
+single remote job ceiling. Added --prepare-only to native
+release driver and native_release_batches.py: freeze newly
+compiled test executable/DLL hashes and inventory; plan
+serial non-overlapping CTest batches using historical durations
+as estimates only. Preserve CMake explicit TIMEOUT values,
+default1500s, separate wall cap3000s per batch and targeted
+process tree cleanup. Independent JUnit reports, provenance
+checks, reject duplicate/missing results and newly skipped
+cases. No reconstruction of missing XML. 29 selected offline
+driver tests passed, including4 new batch tests. Planned five
+batches covering440 cases:267/10/67/40/56, estimated
+828/955/998.8/864.3/773.2 seconds. Estimates not guaranteed.
+Started native preparation and batch0 job_826978e1bbf2,
+evidence adaptive-native-prepared and adaptive-native-batches.
+Subsequent batches must run separately after exclusive GPU
+window is available. Full new-runtime native verdict pending.
+No production installation, push, or release.

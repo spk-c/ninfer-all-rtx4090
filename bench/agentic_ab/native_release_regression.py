@@ -130,6 +130,8 @@ def main():
     p.add_argument("--out",type=Path,required=True)
     p.add_argument("--dependency-bin",type=Path,required=True)
     p.add_argument("--jobs",type=int,choices=range(1,9),default=8)
+    p.add_argument("--prepare-only",action="store_true",
+                   help="build and freeze inventory for separately bounded CTest batches")
     p.add_argument("--test-timeout",type=int,default=1500,
                    help="default CTest timeout; explicit per-test TIMEOUT still applies")
     a=p.parse_args()
@@ -154,7 +156,7 @@ def main():
     source=sp.check_output(["git","rev-parse","HEAD"],cwd=root,text=True).strip()
     (out/"config.json").write_text(json.dumps({"source":source,"tests":len(before),
         "targets":targets,"jobs":a.jobs,"test_parallelism":1,
-        "default_test_timeout_s":a.test_timeout,
+        "default_test_timeout_s":a.test_timeout,"prepare_only":a.prepare_only,
         "cmake_cache_sha256":digest(build/"CMakeCache.txt"),
         "inherited_ninfer_flags":"removed","artifact_override":False},indent=2))
     (out/"inventory-before.json").write_text(json.dumps(before,indent=2))
@@ -177,6 +179,9 @@ def main():
             artifacts[str(path.relative_to(build))]=digest(path)
         (out/"test-artifact-hashes.json").write_text(json.dumps(artifacts,indent=2))
         summary["build_pass"]=True
+        if a.prepare_only:
+            summary["prepared_only"]=True
+            return 0
         require_window(18189)
         if available_host_mib()<12288:
             raise RuntimeError("available host RAM below12GiB before CTest")
