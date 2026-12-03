@@ -3385,3 +3385,46 @@ no concurrent GPU workload. Evidence graph-budget-final-auto-vision,
 manifest/status JSON and final-auto-vision-controller.log.
 Separate from prior text/coding screen on earlier binary.
 No release approval, push or production change.
+
+
+## Fifty-ninth handoff: automatic vision reserve rejected, live protocol checks passed
+
+R13/R14 graph-budget-final-auto-vision finished with both pairs
+functionally matching text and vision; all four arms pass their
+per-arm correctness checks. 8 long text outputs share the frozen
+1024-token SHA256;12 correct RED/GREEN/BLUE responses at
+512x512,1920x1080,3840x2160; all four returns reuse195583 tokens.
+No fatal diagnostics, graph observations within allowances.
+Default960/1024 physical227008 vs512/1664 physical219328.
+Board minimum control/candidate215/462MiB and1031/356MiB;
+candidate both below768MiB. Release-screen0/2, exit1;
+manifest post-verification succeeded. Cold wall89.5/97.437s,
+83.797/92.281s; return2.813/2.5s,2.344/2.343s.
+Reject automatic candidate as mixed-vision standard despite
+correctness and earlier text-only reserve results. Board-wide
+samples include desktop use; no isolated cause for variability.
+Profile proposals updated. Explicit196608 remains leading.
+
+R16 existing live structured-output conformance script passed
+both DFlash2 graph and eager modes on new runtime783159b3f.
+24 recorded JSON/schema checks (12 each), additional stream,
+length, native tool -> constrained JSON, Responses and Anthropic
+assertions passed. Each journal19 starts,18 request_done,
+one expected client disconnect request_error,3 expected invalid
+request rejections; no unexpected failure in test verdict.
+Evidence structured-final-live.log and structured-final-live/
+live-results.json, per-mode journal/server logs. This is the
+existing fixture, C1, explicit4096, BF16 KV, FP32 GDN, legacy
+cache256MiB and K7/N15, not the production RK8V4/FP16/196K
+profile. Its explicit test-specific reasoning settings do not
+alter the production thinking budget. Full 196K structured
+conformance remains separately untested.
+
+Started two candidate-only explicit196608 mixed-vision repeats
+on new runtime with frozen expected output digest
+939ed8966d268ee0f7f37afdde8b08fac1b38c97b525a93d12755e9d48827c7b,
+job_7ddde224853e,900s cap. Evidence adaptive-commit-fixed196k-vision.
+Same8GiB host,K7/N24,RK8V4,FP16,768MiB board floor; prior RC2
+known failing full-capacity control not rerun. No claim of
+comparative speed. New runtime still requires final release
+qualification, no push/deployment/config changes.

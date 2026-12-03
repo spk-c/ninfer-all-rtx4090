@@ -175,3 +175,17 @@ not a promoted speed default. Balanced explicit capacity remains
 leading proposal. Final combined-build automatic mixed-vision
 qualification remains outstanding. The new committed-feedback
 runtime needs separate qualification; this evidence predates it.
+
+
+## Update: automatic capacity not qualified for mixed vision
+
+On committed-feedback runtime783159b3f, both automatic-capacity
+policies returned exact text hashes and correct image results in
+two counterordered pairs, but board-wide sampled minima were
+215/462MiB and1031/356MiB (default/512MiB allowance respectively).
+Both candidate arms fail the768MiB floor. No CUDA failures; all
+four returns reused195583 prompt tokens. This supersedes the
+earlier exploratory reserve recommendation for mixed vision.
+Do not install automatic512/1664 as the default. Keep explicit
+196608 physical/logical and8GiB host cache as the leading proposal,
+pending its repeated mixed-vision verification on the new runtime.
