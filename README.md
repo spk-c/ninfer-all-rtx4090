@@ -139,6 +139,9 @@ See the [Windows archive guide](docs/release-archive-windows.md), [CLI options](
 
 ## RTX 4090 benchmarks
 
+**[Benchmark index and December v0.1.10 evidence](BENCHMARKS.md)** — per-run agentic coding, Wavecut/RC2 comparisons, prefill, resource policies, exact archive Vision smoke, JSON and CSV downloads. Development measurements are distinguished from the released binary.
+
+
 ### Real-world serving
 
 [Huihui Qwen3.8-27B GSQ-RCO IQ3_S Vision + DFlash2 + MTP](https://huggingface.co/SPK1337/Huihui-Qwen3.8-27B-Uncensored-GSQ-RCO-IQ3S-Vision-DFlash2-MTP-NInfer), RTX 4090, CUDA 13.4, DFlash2 K=5:

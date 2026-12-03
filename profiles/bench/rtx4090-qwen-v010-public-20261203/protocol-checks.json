@@ -1,0 +1,127 @@
+{
+  "configuration": "Fixed 196608 allocation; actual prompts at most 582 tokens",
+  "checks": [
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.25
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.18800000000010186
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.13999999999987267
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.18800000000010186
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.11000000000012733
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.6559999999999491
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.17200000000002547
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.29700000000002547
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.18699999999989814
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.1570000000001528
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.125
+    },
+    {
+      "mode": "dflash2",
+      "test": "json",
+      "seconds": 0.125
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.25
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.21900000000005093
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.1089999999999236
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.20299999999997453
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.125
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.6720000000000255
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.125
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.29700000000002547
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.18800000000010186
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.15599999999994907
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.13999999999987267
+    },
+    {
+      "mode": "dflash2-eager",
+      "test": "json",
+      "seconds": 0.11000000000012733
+    }
+  ],
+  "recorded_schema_checks": 24,
+  "scope": "All recorded checks passed; additional stream/tool/cancel/Responses/Anthropic assertions are described in the report. Not a near-limit protocol prompt."
+}
