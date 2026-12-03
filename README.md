@@ -10,9 +10,22 @@
 [![GitHub stars](https://img.shields.io/github/stars/spk-c/ninfer-all-rtx4090?style=flat)](https://github.com/spk-c/ninfer-all-rtx4090/stargazers)
 [![Release downloads](https://img.shields.io/github/downloads/spk-c/ninfer-all-rtx4090/total?label=release%20downloads)](https://github.com/spk-c/ninfer-all-rtx4090/releases)
 
-**[Hugging Face model collection](https://huggingface.co/collections/SPK1337/ninfer-rtx-4090-local-llm-models-6b0aa2a573427605f5acb6f8)** · **[Project website](https://spk-c.github.io/ninfer-all-rtx4090/)** · **[Download Windows binaries](https://github.com/spk-c/ninfer-all-rtx4090/releases)** · [RTX 4090 guide](docs/rtx4090.md) · [Built-in Monitor](#built-in-live-monitoring-dashboard) · [Model artifacts](#supported-models) · [Benchmarks](#rtx-4090-benchmarks) · [Build from source](#build-from-source-windows) · [FAQ](#rtx-4090-local-llm-faq) · [Upstream documentation](docs/README.md)
+**[Hugging Face model collection](https://huggingface.co/collections/SPK1337/ninfer-rtx-4090-local-llm-models-6b0aa2a573427605f5acb6f8)** · **[Project website](https://spk-c.github.io/ninfer-all-rtx4090/)** · **[Download release binaries](https://github.com/spk-c/ninfer-all-rtx4090/releases)** · [RTX 4090 guide](docs/rtx4090.md) · [Built-in Monitor](#built-in-live-monitoring-dashboard) · [Model artifacts](#supported-models) · [Benchmarks](#rtx-4090-benchmarks) · [Build from source](#build-from-source-windows) · [FAQ](#rtx-4090-local-llm-faq) · [Upstream documentation](docs/README.md)
 
-**Start with the [stable v0.1.9 portable Windows build](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.9), no local CUDA compilation needed.** [Windows archive](https://github.com/spk-c/ninfer-all-rtx4090/releases/download/rtx4090-v0.1.9/ninfer-windows-x64-cuda13.4-sm89-001f0a984ba6.7z.001) · [SHA-256 manifest](https://github.com/spk-c/ninfer-all-rtx4090/releases/download/rtx4090-v0.1.9/SHA256SUMS-ninfer-windows-x64-cuda13.4-sm89-001f0a984ba6.txt)
+**Start with the [stable v0.1.10 portable Windows build](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.10), no local CUDA compilation needed.** [Windows CUDA 13.4 archive](https://github.com/spk-c/ninfer-all-rtx4090/releases/download/rtx4090-v0.1.10/ninfer-windows-x64-cuda13.4-sm89-a50caa5c0ebe.7z.001) · [SHA-256 manifest](https://github.com/spk-c/ninfer-all-rtx4090/releases/download/rtx4090-v0.1.10/SHA256SUMS-ninfer-windows-x64-cuda13.4-sm89-a50caa5c0ebe.txt)
+
+### v0.1.10 downloads and compatibility
+
+| Platform | CUDA Toolkit | GPU target | Availability / qualification |
+| --- | --- | --- | --- |
+| Windows x64 | 13.4.3 | SM89 | Published; real RTX 4090 smoke verified |
+| Windows x64 | 12.9.2 | SM89 | Compatibility build; check release assets |
+| Linux x64 | 13.4.3 | SM89 | Compatibility build; check release assets |
+| Linux x64 | 12.9.2 | SM89 | Compatibility build; check release assets |
+
+[All release assets](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.10) · [Linux and CUDA compatibility guide](docs/rtx4090-linux-release.md). Additional variants are available only when their archive and checksum manifest appear on the release page. They are not separately GPU-qualified. Linux targets Debian 13 (glibc 2.41 or newer).
+
+**What's new:** improved exact-capacity hybrid KV-cache admission and Vision recovery, faster n-gram proposal preparation and ASCII NFC normalization, hardened adaptive draft feedback and DirectStorage fallback. The extracted Windows CUDA 13.4 archive passed the fixed 196,608-token Huihui mixed-Vision smoke test (up to 4K), including near-limit cache recovery. No general agent-coding speedup or multi-hour stability guarantee is claimed.
 
 Historical measurement: Recorded serving throughput for a Qwen3.8-27B IQ3_S model with DFlash2 on one RTX 4090: **146.6 tok/s median, 215.5 tok/s P90** across 1,831 completed requests. These are workload-specific observations, not guaranteed rates or a comparison with other inference engines. [Measurement details](#real-world-serving).
 
@@ -22,7 +35,7 @@ If you use NInfer-all RTX 4090 or want to follow its development, consider starr
 
 | Area | RTX 4090 focus |
 | --- | --- |
-| Native GPU target | Ada Lovelace, compute capability 8.9, native `sm_89` Windows x64 builds with CUDA 13.4 |
+| Native GPU target | Ada Lovelace, compute capability 8.9, native `sm_89`; Windows CUDA 13.4 qualified, Windows/Linux CUDA 12.9 and Linux CUDA 13.4 compatibility workflows |
 | Local LLM serving | OpenAI- and Anthropic-compatible APIs, CLI and model-specific launch profiles |
 | Model families | Qwen3.5/3.6/3.8, Flash-Next, Ternary Bonsai 2/2.5, Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 via upstream |
 | Speculative decoding | DFlash2, DSpark, MTP and other model-dependent draft backends; measured draft-width and prefill tuning |
@@ -191,10 +204,11 @@ One observed request per length with 2,048 output tokens; not comparable to the 
 ## Release and development status
 
 - **v0.1.3:** published portable Windows archive verified on a real RTX 4090 with two successful real-model smoke requests. [Verification evidence](docs/releases/rtx4090-v0.1.3-gpu-verification.md).
-- **v0.1.9:** [latest stable Windows release](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.9), native SM89 CUDA 13.4. The final extracted package passed three real-model inference requests with exact output hashes matching the earlier RC2 smoke tests. [Validation details and limitations](https://github.com/spk-c/ninfer-all-rtx4090/blob/001f0a984ba6d29faeee1e2300d84de25d3ef719/docs/performance/rtx4090-v019-rc2-release-validation-2026-12-02.md); no multi-hour stability claim.
+- **v0.1.10:** [latest stable Windows release](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.10), locally GPU-qualified native SM89 CUDA 13.4. 384 native tests passed, 56 historical skips, no failures or new skips; extracted fixed-196K mixed-Vision recovery passed. [Roadmap qualification and limitations](docs/performance/rtx4090-upstream-roadmap-status-2026-12-03.md). Compatibility variants are tracked separately.
+- **v0.1.9:** [previous stable Windows release](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.9), native SM89 CUDA 13.4. The final extracted package passed three real-model inference requests with exact output hashes matching the earlier RC2 smoke tests. [Validation details and limitations](https://github.com/spk-c/ninfer-all-rtx4090/blob/001f0a984ba6d29faeee1e2300d84de25d3ef719/docs/performance/rtx4090-v019-rc2-release-validation-2026-12-02.md); no multi-hour stability claim.
 - **v0.1.8:** [previous stable Windows release](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.8), native SM89 CUDA 13.4, exact extracted archive smoke verified with Inkling 2 DFlash2 K7, DSpark K3 and Qwen DFlash2 K7. Source `71b5582`; no exhaustive or long-duration qualification implied.
 - **v0.1.4:** [previous stable Windows release (real GPU smoke verified)](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.4), with upstream sync, SM89 architecture backports, opt-in flat draft/target graphs, attention buckets, bounded startup calibration and restricted live KV-pressure replay. [Exact release verification](docs/releases/rtx4090-v0.1.4-gpu-verification.md). See [PR #44](https://github.com/spk-c/ninfer-all-rtx4090/pull/44) and the [release pipeline](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/rtx4090-auto-release.yml).
-- Experimental graph, recovery and arithmetic paths remain opt-in. A successful hosted build is not real-GPU validation; a prerelease requires independent hardware qualification before stable promotion.
+- Experimental graph, recovery and arithmetic paths remain opt-in. A successful hosted build is not real-GPU validation; compatibility assets attached to a stable Windows release do not inherit its GPU qualification.
 
 ## Build from source (Windows)
 
