@@ -376,6 +376,24 @@ def require_cache_writer(family, ref):
     for the branch it builds: master, a ci/ branch, or a pull request's head branch. A pull request
     from a fork receives no bucket credential."""
     workflow = os.environ.get('GITHUB_WORKFLOW_REF', '').split('@')[0]
+    if workflow in ('spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-auto-release.yml',
+                    'spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-windows-compat-release.yml'):
+        auto = workflow.endswith('/rtx4090-auto-release.yml')
+        actual_ref = os.environ.get('GITHUB_REF', '')
+        event = os.environ.get('GITHUB_EVENT_NAME')
+        cuda = os.environ.get('HF_WINDOWS_CUDA', '')
+        job = os.environ.get('GITHUB_JOB')
+        shard = os.environ.get('HF_WINDOWS_SHARD', '')
+        trusted = (event == 'workflow_dispatch' and actual_ref == MASTER) or (
+            auto and event == 'push' and re.fullmatch(r'refs/tags/rtx4090-v[0-9]+\.[0-9]+\.[0-9]+', actual_ref))
+        base = f'rtx4090-windows-cuda{cuda}-sm89-v1'
+        owned = (job == 'objects' and shard in ('0', '1', '2', '3') and family == f'{base}-shard-{shard}') or (
+            job == 'package' and family in (f'{base}-package', f'{base}-vcpkg'))
+        if (not trusted or ref != MASTER or cuda not in ('12.9.2', '13.4.3') or
+                (auto and cuda != '13.4.3') or not owned or
+                not os.environ.get('GITHUB_RUN_ID', '').isdecimal()):
+            raise ValueError('Invalid RTX 4090 Windows cache writer')
+        return
     if workflow == 'spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-linux-release.yml':
         if (ref != 'refs/heads/master' or ref != os.environ.get('GITHUB_REF') or
                 os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch' or

@@ -39,19 +39,20 @@ def retire_older(api, kind):
     return stale
 
 
-def archive(api, manifest, revision, run_id, ref):
+def archive(api, manifest, revision, run_id, ref, platform='linux-x64'):
     name = manifest.name.removeprefix("SHA256SUMS-").removesuffix(".txt")
-    match = re.fullmatch(r"(ninfer-linux-x64-cuda(?:[0-9.]+-sm[0-9a-]+|12\.9-13\.4))-[0-9a-f]{12}", name)
+    match = re.fullmatch(r"(ninfer-" + re.escape(platform) + r"-cuda(?:[0-9.]+-sm[0-9a-]+|12\.9-13\.4))-[0-9a-f]{12}", name)
     if not match:
         raise ValueError("Unexpected Linux artifact name")
     metadata = manifest.parent / name / "BUILD-INFO.json"
     info = json.loads(metadata.read_text())
-    if info["source_revision"] != revision or info["platform"] != "linux-x64":
+    if info["source_revision"] != revision or info["platform"] != platform:
         raise ValueError("Artifact does not belong to this source revision")
+    suffix = r"\.7z\." if platform == "windows-x64" else r"\.tar\.gz\."
     files = [(manifest, manifest.name), (metadata, "BUILD-INFO.json")]
     for line in manifest.read_text().splitlines():
         expected, filename = line.split("  ", 1)
-        if not re.fullmatch(re.escape(name) + r"\.tar\.gz\.[0-9]{3}", filename):
+        if not re.fullmatch(re.escape(name) + suffix + r"[0-9]{3}", filename):
             raise ValueError("Unexpected Linux archive volume")
         path = manifest.parent / filename
         if digest(path) != expected:
@@ -103,6 +104,23 @@ def failure(error):
 
 def main():
     workflow = os.environ.get("GITHUB_WORKFLOW_REF", "").split("@", 1)
+    windows = (len(workflow) == 2 and workflow[0] in (
+        "spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-auto-release.yml",
+        "spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-windows-compat-release.yml"))
+    if windows:
+        auto = workflow[0].endswith("/rtx4090-auto-release.yml")
+        event = os.environ.get("GITHUB_EVENT_NAME")
+        trusted = (event == "workflow_dispatch" and workflow[1] == "refs/heads/master") or (
+            auto and event == "push" and re.fullmatch(r"refs/tags/rtx4090-v[0-9]+\.[0-9]+\.[0-9]+", workflow[1]))
+        if not trusted or os.environ.get("GITHUB_JOB") != "package":
+            raise ValueError("Invalid RTX 4090 Windows artifact writer")
+        api = hf_client.open_api()
+        if not api.bucket_info(BUCKET).private:
+            raise ValueError("Artifact bucket must be private")
+        manifest, = Path("dist").glob("SHA256SUMS-ninfer-windows-*.txt")
+        archive(api, manifest, os.environ["SOURCE_REVISION"], os.environ["GITHUB_RUN_ID"],
+                "refs/heads/master", "windows-x64")
+        return
     allowed = ("spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-linux-release.yml",
                "iamwavecut/ninfer-all/.github/workflows/native-release.yml",
                "iamwavecut/ninfer-all/.github/workflows/linux-cache-bootstrap.yml")

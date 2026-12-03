@@ -4,6 +4,9 @@ inputs:
   cuda:
     description: Pinned CUDA Toolkit version
     default: '13.4.3'
+  hf-cache-token:
+    description: Optional private bucket token, only used for restore
+    default: ''
   testing:
     description: Include native test targets
     default: 'ON'
@@ -73,6 +76,20 @@ runs:
       with:
         path: ~/AppData/Local/vcpkg/archives
         key: vcpkg-windows-x64-cuda${{ inputs.cuda == '13.4.3' && '134' || '129' }}-${{ hashFiles('vcpkg.json') }}
+    - name: Restore persistent vcpkg binary packages
+      if: inputs.hf-cache-token != ''
+      shell: pwsh
+      env:
+        HF_TOKEN: ${{ inputs.hf-cache-token }}
+        HF_HUB_DISABLE_TELEMETRY: '1'
+        REQUESTED_CUDA: ${{ inputs.cuda }}
+      run: |
+        python -m pip install --disable-pip-version-check huggingface_hub==1.17.0
+        if ($LASTEXITCODE -ne 0) { throw 'HF client install failed' }
+        $dir=Join-Path $env:LOCALAPPDATA 'vcpkg/archives'
+        $script=Join-Path $env:GITHUB_ACTION_PATH '../../scripts/hf-build-cache.py'
+        python $script restore --optional --directory $dir --family "rtx4090-windows-cuda$env:REQUESTED_CUDA-sm89-v1-vcpkg" --source-ref refs/heads/master
+        if ($LASTEXITCODE -ne 0) { throw 'HF vcpkg restore failed' }
     - name: Bootstrap vcpkg
       shell: pwsh
       run: |
