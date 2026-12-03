@@ -30,7 +30,7 @@ def verify_artifacts(build, expected):
             raise ValueError(f"frozen artifact changed: {name}")
 
 
-def select(tests,names,default_timeout,wall_timeout):
+def select(tests,names,default_timeout,wall_timeout,allow_batch_wall_cap=False):
     lookup={t["name"]:t for t in tests}
     if not names or len(set(names))!=len(names) or not set(names)<=lookup.keys():
         raise ValueError("invalid or duplicate recheck selection")
@@ -42,7 +42,7 @@ def select(tests,names,default_timeout,wall_timeout):
             raise ValueError(f"invalid or unbounded test timeout: {name}")
         limits.append(limit)
     # Allow bounded batches within SentinelX's one-hour job limit.
-    if sum(limits)+60>wall_timeout:
+    if max(limits)+60>wall_timeout or (not allow_batch_wall_cap and sum(limits)+60>wall_timeout):
         raise ValueError("selected test timeout budget exceeds bounded recheck window; split batch")
     return list(names)
 
@@ -56,6 +56,8 @@ def main():
     p.add_argument("--tests",nargs="+",required=True)
     p.add_argument("--test-timeout",type=int,default=1500)
     p.add_argument("--wall-timeout",type=int,default=3000)
+    p.add_argument("--allow-batch-wall-cap",action="store_true",
+                   help="allow aggregate declared test limits above wall cap; an interrupted batch remains incomplete")
     a=p.parse_args()
     if os.name!="nt" or not 300<=a.test_timeout<=3000 or not 360<=a.wall_timeout<=3300:
         p.error("native Windows and bounded timeouts required")
@@ -78,7 +80,7 @@ def main():
     if before!=old:
         raise ValueError("CTest commands or properties changed since original run")
     verify_artifacts(build,expected)
-    names=select(before,a.tests,a.test_timeout,a.wall_timeout)
+    names=select(before,a.tests,a.test_timeout,a.wall_timeout,a.allow_batch_wall_cap)
     out=a.out.resolve()
     out.mkdir(parents=True,exist_ok=False)
     selection=out/"selection.txt"
@@ -86,7 +88,7 @@ def main():
     config={"source_evidence":str(base),"artifact_manifest_sha256":digest(base/"test-artifact-hashes.json"),
             "inventory_sha256":digest(base/"inventory-after.json"),"tests":names,
             "default_test_timeout_s":a.test_timeout,"wall_timeout_s":a.wall_timeout,
-            "test_parallelism":1}
+            "test_parallelism":1,"allow_batch_wall_cap":a.allow_batch_wall_cap}
     (out/"config.json").write_text(json.dumps(config,indent=2))
     env={k:v for k,v in os.environ.items() if not k.startswith("NINFER_")}
     env["PATH"]=os.pathsep.join(map(str,(build/"tests",build/"portable/backends/cuda13",deps)))+os.pathsep+env["PATH"]

@@ -3009,3 +3009,40 @@ The wide attention test has its own7200s CMake timeout;
 if the original overall job cannot finish, a separately
 bounded continuation may be required. No runtime edits,
 product installation changes, push or release.
+
+
+## Fiftieth handoff: recover interrupted native qualification
+
+Original native-release-full-v2 remote job ended at its one-hour
+ceiling. No active CTest process, final summary or JUnit XML.
+Console log has399 consecutive terminal records whose indices
+and names match the frozen440-test inventory:342 passed,
+56 skipped, one timeout (case268 softmax_attention_test).
+Wide attention case370 passed307.91s; GDN replay fold wide
+passed174.88s. Case400 was started but has no terminal record;
+cases400..440 remain unqualified. Do not equate the console
+prefix with a completed XML report. Both queued CI controllers
+timed out waiting for complete native evidence; neither ran
+pytest or the earlier softmax retry.
+
+Extend native_release_recheck.py with explicit
+--allow-batch-wall-cap: preserve every per-test timeout, allow
+sum of limits to exceed the aggregate wall cap only when opted
+in, still reject any single test that cannot fit. Interrupted
+batches remain incomplete. New test covers the cap contract.
+Selected driver suite16/16 passed (see launch command).
+Launch actual42-case continuation job_24c8ed3c5df4, selecting
+the sole timeout and all41 missing cases from strict index/name
+validation against original inventory. No rebuilding; unchanged
+native inventory and artifact hashes verified by recheck driver.
+Default timeout1500s, aggregate3000s, host ceiling3300s,
+explicit1800s route limits unchanged. CTest is running case268.
+Output native-final-continuation.log and
+native-final-continuation/{config.json,selection.txt,ctest.log,
+ctest.xml,cases.json,summary.json}. Preserve original log and
+separate retry results. Full Python CI remains outstanding;
+do not start competing GPU workloads. Original full XML cannot
+be reconstructed honestly; eventual combined coverage should
+explicitly label399 original console records and continuation
+JUnit evidence, retaining the original timeout as historical.
+No runtime edits, deployment, push or release.

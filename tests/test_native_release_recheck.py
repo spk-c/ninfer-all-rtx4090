@@ -44,3 +44,9 @@ def test_frozen_hashes(tmp_path):
 def test_empty_manifest(tmp_path):
     with pytest.raises(ValueError,match="empty"):
         verify_artifacts(tmp_path,{})
+
+
+def test_explicit_aggregate_cap_does_not_shorten_individual_limits():
+    assert select(inventory(),["short","long"],1500,3000,True)==["short","long"]
+    with pytest.raises(ValueError,match="exceeds bounded"):
+        select(inventory(),["wide"],1500,3000,True)
