@@ -1,5 +1,22 @@
 name: RTX 4090 Windows compatibility release
 on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      cuda:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: false
+      warm_cache_test:
+        type: boolean
+        default: false
+    secrets:
+      HF_BUILD_CACHE_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -13,6 +30,10 @@ on:
         default: '12.9.2'
       publish:
         description: Add Windows assets to existing release (no overwrite)
+        type: boolean
+        default: false
+      warm_cache_test:
+        description: HF-only reuse measurement (no public publication or release backup)
         type: boolean
         default: false
 permissions:
@@ -84,13 +105,14 @@ jobs:
         with:
           cuda: ${{ inputs.cuda }}
           testing: 'OFF'
+          hf-only: ${{ inputs.warm_cache_test && 'true' || 'false' }}
           hf-cache-token: ${{ github.ref == 'refs/heads/master' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
       - name: Restore persistent Windows compiler cache
         env:
           HF_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
         run: |
-          if (-not $env:HF_TOKEN) { exit 0 }
-          python .release-workflow/.github/scripts/hf-build-cache.py restore --optional --directory "$env:CCACHE_DIR" --family "$env:HF_CACHE_FAMILY" --source-ref refs/heads/master
+          if (-not $env:HF_TOKEN) { if ('${{ inputs.warm_cache_test }}' -eq 'true') { throw 'HF token required for warm test' }; exit 0 }
+          python .release-workflow/.github/scripts/hf-build-cache.py restore ${{ inputs.warm_cache_test && '--required' || '--optional' }} --directory "$env:CCACHE_DIR" --family "$env:HF_CACHE_FAMILY" --source-ref refs/heads/master
           if ($LASTEXITCODE -ne 0) { throw 'Cache restore failed' }
       - name: Compile deterministic CUDA object subset
         timeout-minutes: 275
@@ -98,6 +120,7 @@ jobs:
           SHARD: ${{ matrix.shard }}
           HF_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
         run: |
+          ccache --zero-stats
           python .release-workflow/.github/scripts/run-cached-build.py --log build-shard/compile.log --timeout-seconds 15900 --checkpoint-interval 600 -- python .github/scripts/build-object-shard.py --build build-release --shard $env:SHARD --count 4 --jobs 2
           if ($LASTEXITCODE -ne 0) { throw 'Object shard compilation failed' }
           ccache --cleanup
@@ -120,7 +143,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'ccache archive failed' }
       - uses: actions/upload-artifact@v7
         with:
-          name: rtx4090-objects-${{ matrix.shard }}
+          name: rtx4090-objects-${{ inputs.cuda }}-${{ matrix.shard }}
           path: build-shard/cache.zip
           if-no-files-found: error
           compression-level: 0
@@ -158,6 +181,7 @@ jobs:
         with:
           cuda: ${{ inputs.cuda }}
           testing: 'OFF'
+          hf-only: ${{ inputs.warm_cache_test && 'true' || 'false' }}
           hf-cache-token: ${{ github.ref == 'refs/heads/master' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
       - name: Save pinned vcpkg binary packages to HF
         continue-on-error: true
@@ -173,18 +197,19 @@ jobs:
         env:
           HF_TOKEN: ${{ github.ref == 'refs/heads/master' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
         run: |
-          if (-not $env:HF_TOKEN) { exit 0 }
-          python .release-workflow/.github/scripts/hf-build-cache.py restore --optional --directory "$env:CCACHE_DIR" --family "$env:HF_CACHE_FAMILY" --source-ref refs/heads/master
+          if (-not $env:HF_TOKEN) { if ('${{ inputs.warm_cache_test }}' -eq 'true') { throw 'HF token required for warm test' }; exit 0 }
+          python .release-workflow/.github/scripts/hf-build-cache.py restore ${{ inputs.warm_cache_test && '--required' || '--optional' }} --directory "$env:CCACHE_DIR" --family "$env:HF_CACHE_FAMILY" --source-ref refs/heads/master
           if ($LASTEXITCODE -ne 0) { throw 'Cache restore failed' }
       - uses: actions/download-artifact@v8
         with:
-          pattern: rtx4090-objects-*
+          pattern: rtx4090-objects-${{ inputs.cuda }}-*
           path: incoming-shards
           merge-multiple: false
       - name: Restore and verify four compiler caches and full object graph
         env:
           SHA: ${{ needs.source.outputs.sha }}
         run: |
+          foreach ($i in 0..3) { Rename-Item "incoming-shards/rtx4090-objects-${{ inputs.cuda }}-$i" "rtx4090-objects-$i" }
           python .github/scripts/rtx4090-shard-cache.py restore --input incoming-shards --dest .cache/objects --build build-release --revision $env:SHA --count 4
           if ($LASTEXITCODE -ne 0) { throw 'Shard restore failed' }
       - name: Link six portable programs and enforce compiler-cache hits
@@ -239,6 +264,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Archive integrity failed' }
           Write-Host 'Compatibility asset is GPU-unverified.'
       - name: Back up verified Windows release in HF
+        if: ${{ !inputs.warm_cache_test }}
         continue-on-error: true
         timeout-minutes: 20
         env:
@@ -260,7 +286,7 @@ jobs:
 
   publish:
     needs: [source, package]
-    if: inputs.publish && github.ref == 'refs/heads/master'
+    if: inputs.publish && !inputs.warm_cache_test && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

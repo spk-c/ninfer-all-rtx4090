@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-from build_telemetry import sample
+from build_telemetry import sample, cache_stats
 
 
 def main():
@@ -41,6 +41,7 @@ def main():
         print("Build deadline already reached; leave time to save completed cache entries.", flush=True)
         return 124
     deadline = time.monotonic() + budget
+    started = time.monotonic()
     cancelled = False
     timed_out = False
 
@@ -116,6 +117,19 @@ def main():
                 return 124 if timed_out else 130
             return child.returncode
     finally:
+        try:
+            stats = cache_stats()
+            hits = stats.get('direct_cache_hit', 0) + stats.get('preprocessed_cache_hit', 0)
+            misses = stats.get('cache_miss', 0)
+            elapsed = time.monotonic() - started
+            rate = 100 * hits / (hits + misses) if hits + misses else 0
+            report = f"Compiler cache: {hits} hits, {misses} misses, {rate:.2f}% hit rate; build {elapsed:.2f} s"
+            print(report, flush=True)
+            if os.environ.get('GITHUB_STEP_SUMMARY'):
+                with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
+                    stream.write(f"### Compiler-cache metrics ({os.environ.get('HF_CACHE_FAMILY', 'local')})\n\n{report}\n\nPackage/link hits include verified shard handoff, not just HF restores.\n")
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            print(f'::warning::Compiler-cache metrics unavailable ({type(error).__name__})', flush=True)
         if windows_job is not None:
             windows_job.close()
         # End an unfinished transfer before the final save step takes the writer lock.

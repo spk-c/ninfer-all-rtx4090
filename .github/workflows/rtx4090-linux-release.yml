@@ -1,5 +1,22 @@
 name: RTX 4090 Linux release
 on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+      cuda:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: false
+      warm_cache_test:
+        type: boolean
+        default: false
+    secrets:
+      HF_BUILD_CACHE_TOKEN:
+        required: false
   workflow_dispatch:
     inputs:
       tag:
@@ -13,6 +30,10 @@ on:
         default: '13.4.3'
       publish:
         description: Add Linux assets to the existing release (no overwrite)
+        type: boolean
+        default: false
+      warm_cache_test:
+        description: HF-only reuse measurement (no public publication or release backup)
         type: boolean
         default: false
 
@@ -78,6 +99,7 @@ jobs:
           python3.11 .github/scripts/install-compiler-cache.py
           df -h "$GITHUB_WORKSPACE"
       - uses: actions/cache@v4
+        if: ${{ !inputs.warm_cache_test }}
         with:
           path: .cache/objects
           key: linux-debian13-cuda${{ inputs.cuda }}-sm89-${{ steps.source.outputs.revision }}
@@ -95,10 +117,11 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
         run: |
           if [[ -z "$HF_TOKEN" ]]; then
+            [[ '${{ inputs.warm_cache_test }}' != true ]] || exit 1
             echo "::warning::HF cache secret not configured; using Actions cache only."
             exit 0
           fi
-          python3.11 /tmp/ninfer-cache-tools/.github/scripts/hf-build-cache.py restore --optional --directory "$CCACHE_DIR" --family "$HF_CACHE_FAMILY"
+          python3.11 /tmp/ninfer-cache-tools/.github/scripts/hf-build-cache.py restore ${{ inputs.warm_cache_test && '--required' || '--optional' }} --directory "$CCACHE_DIR" --family "$HF_CACHE_FAMILY"
       - name: Configure single-architecture release
         run: .github/scripts/configure-linux-build.sh OFF
       - name: Choose build parallelism
@@ -109,6 +132,7 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
         run: |
           set -euo pipefail
+          ccache --zero-stats
           python3.11 /tmp/ninfer-cache-tools/.github/scripts/run-cached-build.py --log /tmp/ninfer-build.log --timeout-seconds 18000 --checkpoint-interval 600 -- cmake --build build-release -j "${{ steps.capacity.outputs.jobs }}" --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
       - name: Save completed compiler objects
         if: always()
@@ -139,6 +163,7 @@ jobs:
           cd dist
           sha256sum -c "SHA256SUMS-$name.txt"
       - name: Back up verified Linux release in HF
+        if: ${{ !inputs.warm_cache_test }}
         env:
           HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
           SOURCE_REVISION: ${{ steps.source.outputs.revision }}
@@ -157,7 +182,7 @@ jobs:
 
   publish:
     needs: build
-    if: inputs.publish && github.ref == 'refs/heads/master'
+    if: inputs.publish && !inputs.warm_cache_test && github.ref == 'refs/heads/master'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

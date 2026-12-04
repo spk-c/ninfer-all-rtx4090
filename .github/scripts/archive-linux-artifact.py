@@ -104,6 +104,12 @@ def failure(error):
 
 def main():
     workflow = os.environ.get("GITHUB_WORKFLOW_REF", "").split("@", 1)
+    if len(workflow) == 2 and workflow[0] == "spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-release-matrix.yml":
+        if workflow[1] != "refs/heads/master" or os.environ.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+            raise ValueError("Matrix must run on trusted master")
+        workflow[0] = ("spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-windows-compat-release.yml"
+                       if os.environ.get("GITHUB_JOB") == "package" else
+                       "spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-linux-release.yml")
     windows = (len(workflow) == 2 and workflow[0] in (
         "spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-auto-release.yml",
         "spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-windows-compat-release.yml"))
