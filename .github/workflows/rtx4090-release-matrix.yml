@@ -1,0 +1,136 @@
+name: RTX 4090 release matrix
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing immutable release tag
+        type: string
+        required: true
+      publish:
+        description: Publish one complete GPU-unverified prerelease
+        type: boolean
+        default: false
+      warm_cache_test:
+        description: Require HF restores; do not publish or replace release backups
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: rtx4090-matrix-${{ inputs.tag }}
+  cancel-in-progress: false
+jobs:
+  source:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: source
+        env:
+          TAG: ${{ inputs.tag }}
+          PUBLISH: ${{ inputs.publish }}
+          WARM: ${{ inputs.warm_cache_test }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$PUBLISH" == true && "$WARM" == true ]]; then
+            echo "Warm-cache tests cannot publish" >&2; exit 1
+          fi
+          revision=$(git rev-parse "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$revision" origin/master
+          if [[ "$PUBLISH" == true ]]; then
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              echo "Release already exists; refusing to overwrite" >&2; exit 1
+            fi
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+  windows-primary:
+    needs: source
+    if: '!inputs.warm_cache_test'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/rtx4090-auto-release.yml
+    with:
+      tag: ${{ inputs.tag }}
+      publish: false
+      warm_cache_test: false
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+  windows-compat:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ${{ fromJSON(inputs.warm_cache_test && '["12.9.2","13.4.3"]' || '["12.9.2"]') }}
+    permissions:
+      contents: write
+    uses: ./.github/workflows/rtx4090-windows-compat-release.yml
+    with:
+      tag: ${{ inputs.tag }}
+      cuda: ${{ matrix.cuda }}
+      publish: false
+      warm_cache_test: ${{ inputs.warm_cache_test }}
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+  linux:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ['12.9.2', '13.4.3']
+    permissions:
+      contents: write
+    uses: ./.github/workflows/rtx4090-linux-release.yml
+    with:
+      tag: ${{ inputs.tag }}
+      cuda: ${{ matrix.cuda }}
+      publish: false
+      warm_cache_test: ${{ inputs.warm_cache_test }}
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+  publish:
+    needs: [source, windows-primary, windows-compat, linux]
+    if: inputs.publish && !inputs.warm_cache_test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: rtx4090-verified-windows-release
+          path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: rtx4090-windows-sm89-12.9.2
+          path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: rtx4090-linux-sm89-12.9.2
+          path: release-assets
+      - uses: actions/download-artifact@v8
+        with:
+          name: rtx4090-linux-sm89-13.4.3
+          path: release-assets
+      - name: Publish only after all four archives pass verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          SOURCE_REVISION: ${{ needs.source.outputs.revision }}
+        run: python3 .github/scripts/publish-rtx4090-matrix.py release-assets
+  website:
+    needs: publish
+    if: inputs.publish && !inputs.warm_cache_test
+    permissions:
+      contents: write
+      pages: write
+    uses: ./.github/workflows/website-release-sync.yml

@@ -26,6 +26,19 @@ MERGED_SECONDS = 24 * 3600
 MERGE_SUBJECT = re.compile(r'Merge pull request #\d+ from ([^/\s]+)/(\S+)$')
 
 
+def report_cache(state, family, size=0, files=0, seconds=None):
+    """Report only public build metrics; never credentials or bucket object URLs."""
+    summary = os.environ.get('GITHUB_STEP_SUMMARY')
+    if not summary:
+        return
+    elapsed = f' in {seconds:.2f} s' if seconds is not None else ''
+    try:
+        with open(summary, 'a', encoding='utf-8') as stream:
+            stream.write(f'- HF cache **{state}**: `{family}`, {size:,} bytes, {files:,} files{elapsed}\n')
+    except OSError:
+        pass
+
+
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -175,6 +188,7 @@ def save(api, directory, family, ref, verify=False, baseline=None):
     base = prefix(family, ref)
     with writer_lock(directory), tempfile.TemporaryDirectory(dir=directory.parent) as temporary:
         work = Path(temporary)
+        started = time.monotonic()
         previous = current(api, base, work)
         run_id = os.environ.get('GITHUB_RUN_ID', 'local')
         if previous and run_id.isdecimal() and str(previous.get('run_id', '')).isdecimal() and \
@@ -211,6 +225,7 @@ def save(api, directory, family, ref, verify=False, baseline=None):
         metadata.write_text(json.dumps(item) + '\n')
         api.batch_bucket_files(BUCKET, add=[(metadata, f'{base}/{MANIFEST}')])
         print(json.dumps({'state': 'saved', **item}), flush=True)
+        report_cache('saved', family, item['bytes'], count, time.monotonic() - started)
         # The family keeps only its current pair. Readers of the replaced archive follow the new manifest.
         try:
             stale = [entry.path for entry in api.list_bucket_tree(BUCKET, prefix=base + '/', recursive=True)
@@ -225,6 +240,7 @@ def save(api, directory, family, ref, verify=False, baseline=None):
 
 def fetch(api, base, item, directory, work, over=None):
     """Unpack a verified snapshot, following a replacement published while reading it."""
+    started = time.monotonic()
     for _ in range(3):
         archive = work / 'cache.tar'
         try:
@@ -240,6 +256,7 @@ def fetch(api, base, item, directory, work, over=None):
             item = newer
             continue
         print(json.dumps({'state': 'restored', **item}), flush=True)
+        report_cache('restored', item['family'], item['bytes'], item['files'], time.monotonic() - started)
         return True
     return False
 
@@ -283,6 +300,7 @@ def restore(api, directory, family, ref, required=False, fallback_families=(), e
     if required:
         raise ValueError('No verified cache checkpoint exists')
     print(json.dumps({'state':'cold', 'family':family}), flush=True)
+    report_cache('cold', family)
     return False
 
 
@@ -389,6 +407,12 @@ def require_cache_writer(family, ref):
     for the branch it builds: master, a ci/ branch, or a pull request's head branch. A pull request
     from a fork receives no bucket credential."""
     workflow = os.environ.get('GITHUB_WORKFLOW_REF', '').split('@')[0]
+    if workflow == 'spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-release-matrix.yml':
+        if os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch' or os.environ.get('GITHUB_REF') != MASTER:
+            raise ValueError('Matrix must run on trusted master')
+        workflow = ('spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-windows-compat-release.yml'
+                    if os.environ.get('GITHUB_JOB') in ('objects', 'package') else
+                    'spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-linux-release.yml')
     if workflow in ('spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-auto-release.yml',
                     'spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-windows-compat-release.yml'):
         auto = workflow.endswith('/rtx4090-auto-release.yml')
