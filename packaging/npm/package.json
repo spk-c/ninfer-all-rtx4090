@@ -1,0 +1,43 @@
+{
+  "name": "ninfer-rtx4090",
+  "version": "0.0.0",
+  "description": "Native SM89 NInfer release launcher for RTX 4090",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spk-c/ninfer-all-rtx4090.git"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "win32",
+    "linux"
+  ],
+  "cpu": [
+    "x64"
+  ],
+  "bin": {
+    "ninfer": "cli.mjs",
+    "ninfer-serve": "serve.mjs",
+    "ninfer-rtx4090": "cli.mjs"
+  },
+  "files": [
+    "cli.mjs",
+    "release.json",
+    "LICENSE",
+    "README.md",
+    "serve.mjs"
+  ],
+  "keywords": [
+    "ninfer",
+    "cuda",
+    "rtx4090",
+    "sm89",
+    "llm",
+    "inference"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}
