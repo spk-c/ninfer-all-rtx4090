@@ -82,6 +82,22 @@ def update(path, releases):
     new = new.replace('<h2>Downloads für Windows und Linux</h2>', '<h2>v0.1.10 — Downloads für Windows und Linux</h2>')
     new = new.replace('LATEST STABLE · GPU SMOKE VERIFIED','v0.1.10 · GPU SMOKE VERIFIED').replace('NEW · STABLE','v0.1.10 · STABLE').replace('NEU · STABIL','v0.1.10 · STABIL')
     new = new.replace('Apache-2.0 · CUDA 13.4 · Windows x64','Apache-2.0 · CUDA 12.9/13.4 · Windows/Linux x64').replace('portable Windows binaries and an OpenAI-compatible local API','portable Windows and Linux binaries and an OpenAI-compatible local API').replace('portablen Windows-Binaries und einer lokalen','portablen Windows- und Linux-Binaries und einer lokalen')
+    # Do not rewrite historical release evidence or commands until the distribution exists.
+    ready = [r for r in releases if not r.get('prerelease') and complete(r) is not None
+             and {'release.json', 'ninfer-rtx4090.json', 'ninfer-rtx4090-cuda13.json'}
+             <= {a['name'] for a in r.get('assets', []) if a.get('state') == 'uploaded'}]
+    if ready:
+        version = max((r['tag_name'].removeprefix('rtx4090-v') for r in ready),
+                      key=lambda v: tuple(map(int, v.split('.'))))
+        start = new.find('<section id="package-managers"')
+        if start >= 0:
+            end = new.index('</section>', start)
+            install = new[start:end]
+            install = re.sub(r'(ghcr\.io/spk-c/ninfer-all-rtx4090:v)\d+\.\d+\.\d+(-cuda(?:12\.9|13\.4))',
+                             lambda m: m[1] + version + m[2], install)
+            install = re.sub(r'(Docker(?: command uses|-Befehl am Beispiel von) v)\d+\.\d+\.\d+',
+                             lambda m: m[1] + version, install)
+            new = new[:start] + install + new[end:]
     path.write_text(new, encoding='utf-8')
 
 

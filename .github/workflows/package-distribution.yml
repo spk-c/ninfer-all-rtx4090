@@ -17,8 +17,12 @@ on:
       registry:
         description: Registry to publish (all by default)
         type: choice
-        options: [all, npm, pypi, chocolatey]
+        options: [all, npm, pypi, chocolatey, winget]
         default: all
+      rebuild:
+        description: Revalidate/rebuild native distribution assets even if metadata exists
+        type: boolean
+        default: false
       reuse_run:
         description: Successful master distribution run ID to reuse instead of repackaging
         type: string
@@ -28,6 +32,8 @@ on:
       - 'packaging/**'
       - '.github/workflows/package-distribution.yml'
       - 'docs/package-managers.md'
+      - '.github/scripts/sync-rtx4090-release-site.py'
+      - '.github/workflows/website-release-sync.yml'
 permissions:
   contents: read
 concurrency:
@@ -60,10 +66,12 @@ jobs:
       actions: read
     outputs:
       prepared: ${{ steps.resolve.outputs.run }}
+      version: ${{ steps.resolve.outputs.version }}
     env:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       REUSE_RUN: ${{ inputs.reuse_run }}
+      REBUILD: ${{ inputs.rebuild }}
       PUBLISH: ${{ github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish }}
     steps:
       - uses: actions/checkout@v7
@@ -80,10 +88,14 @@ jobs:
           set -euo pipefail
           if [[ -z "$TAG" ]]; then TAG=$(gh release view --json tagName --jq .tagName); fi
           echo "TAG=$TAG" >> "$GITHUB_ENV"
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]] && gh release view "$TAG" --json assets --jq '.assets[].name' | grep -Fxq release.json; then
-            echo "run=false" >> "$GITHUB_OUTPUT"
+          [[ "$TAG" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | jq -e '.draft == false and .prerelease == false' >/dev/null
+          echo "version=${TAG#rtx4090-v}" >> "$GITHUB_OUTPUT"
+          echo "run=true" >> "$GITHUB_OUTPUT"
+          if [[ "$REBUILD" != true ]] && gh release view "$TAG" --json assets --jq 'any(.assets[]; .name == "release.json")' | grep -Fxq true; then
+            echo "published=true" >> "$GITHUB_OUTPUT"
           else
-            echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "published=false" >> "$GITHUB_OUTPUT"
           fi
       - name: Reuse verified master distribution artifact
         if: steps.resolve.outputs.run == 'true' && env.REUSE_RUN != ''
@@ -92,7 +104,7 @@ jobs:
           [[ "$REUSE_RUN" =~ ^[0-9]+$ ]]
           [[ "$TAG" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$REUSE_RUN" | jq -e --arg repo "$GITHUB_REPOSITORY" '.head_branch == "master" and .conclusion == "success" and .path == ".github/workflows/package-distribution.yml" and .head_repository.full_name == $repo and (.event == "workflow_dispatch" or .event == "schedule" or .event == "release")'
-          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | jq -e '.draft == false and .prerelease == false'
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | jq -e '.draft == false and .prerelease == false' >/dev/null
           gh run download "$REUSE_RUN" -n package-distribution -D distribution
           gh release download "$TAG" -p release.json -D published-metadata
           cmp distribution/release.json published-metadata/release.json
@@ -101,17 +113,20 @@ jobs:
           jq -e --arg tag "$TAG" '.tag == $tag and (.variants | length == 4)' distribution/release.json
           jq -e --arg version "${TAG#rtx4090-v}" '.version == $version and .name == "ninfer-rtx4090"' distribution/npm/package.json
           grep -Fx "version = \"${TAG#rtx4090-v}\"" distribution/python/pyproject.toml
+      - name: Recreate wrappers from existing verified release metadata
+        if: steps.resolve.outputs.published == 'true' && env.REUSE_RUN == ''
+        run: python packaging/generate.py --tag "$TAG" --out distribution --from-published
       - name: Install archive tooling
-        if: steps.resolve.outputs.run == 'true' && env.REUSE_RUN == ''
+        if: steps.resolve.outputs.run == 'true' && steps.resolve.outputs.published == 'false' && env.REUSE_RUN == ''
         run: sudo apt-get update && sudo apt-get install -y p7zip-full
       - uses: docker/login-action@v4
-        if: steps.resolve.outputs.run == 'true' && env.REUSE_RUN == '' && env.PUBLISH == 'true'
+        if: steps.resolve.outputs.run == 'true' && steps.resolve.outputs.published == 'false' && env.REUSE_RUN == '' && env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Verify native builds and prepare packages
-        if: steps.resolve.outputs.run == 'true' && env.REUSE_RUN == ''
+        if: steps.resolve.outputs.run == 'true' && steps.resolve.outputs.published == 'false' && env.REUSE_RUN == ''
         run: |
           set -euo pipefail
           args=()
@@ -132,6 +147,22 @@ jobs:
       id-token: write
     environment: npm
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Check exact registry version
+        id: existing
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=$(python packaging/registry_status.py --version "$VERSION" --channel npm)
+          echo "status=$status" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
           name: package-distribution
@@ -142,7 +173,16 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
       - run: npm install -g npm@latest
       - working-directory: distribution/npm
+        if: steps.existing.outputs.status == 'missing'
         run: npm pack --dry-run && npm publish --provenance --access public
+      - name: Install published npm launcher
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(python packaging/registry_status.py --version "$VERSION" --channel npm --wait 120)" = public
+          test "$(npm exec --yes --package=ninfer-rtx4090@"$VERSION" -- ninfer --package-version)" = "$VERSION"
+
   pypi:
     needs: prepare
     if: needs.prepare.outputs.prepared == 'true' && vars.NINFER_PUBLISH_PYPI == 'true' && (github.event_name != 'workflow_dispatch' || inputs.registry == 'all' || inputs.registry == 'pypi') && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
@@ -152,26 +192,70 @@ jobs:
       id-token: write
     environment: pypi
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Check exact registry version
+        id: existing
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=$(python packaging/registry_status.py --version "$VERSION" --channel pypi)
+          echo "status=$status" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
           name: package-distribution
           path: distribution
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
       - run: python -m pip install build twine && python -m build distribution/python --outdir dist && python -m twine check dist/*
+        if: steps.existing.outputs.status != 'public'
       - uses: pypa/gh-action-pypi-publish@release/v1
+        if: steps.existing.outputs.status != 'public'
+        with:
+          skip-existing: true
+      - name: Install published PyPI launcher
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(python packaging/registry_status.py --version "$VERSION" --channel pypi --wait 120)" = public
+          python -m venv "$RUNNER_TEMP/ninfer-smoke"
+          "$RUNNER_TEMP/ninfer-smoke/bin/pip" install "ninfer-rtx4090==$VERSION"
+          test "$("$RUNNER_TEMP/ninfer-smoke/bin/ninfer" --package-version)" = "$VERSION"
+
   chocolatey:
     needs: prepare
     if: needs.prepare.outputs.prepared == 'true' && vars.NINFER_PUBLISH_CHOCO == 'true' && (github.event_name != 'workflow_dispatch' || inputs.registry == 'all' || inputs.registry == 'chocolatey') && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
     runs-on: windows-2022
     environment: chocolatey
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Check exact registry version
+        id: existing
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=$(python packaging/registry_status.py --version "$VERSION" --channel chocolatey)
+          echo "status=$status" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v8
         with:
           name: package-distribution
           path: distribution
       - working-directory: distribution/chocolatey
+        if: steps.existing.outputs.status == 'missing'
         shell: pwsh
         env:
           CHOCO_API_KEY: ${{ secrets.CHOCO_API_KEY }}
@@ -182,3 +266,80 @@ jobs:
           $pkg = (Get-ChildItem *.nupkg).FullName
           choco push $pkg --source https://push.chocolatey.org/ --api-key $env:CHOCO_API_KEY
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Confirm Chocolatey submission
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          status=$(python packaging/registry_status.py --version "$VERSION" --channel chocolatey --wait 120)
+          [[ "$status" == public || "$status" == submitted ]]
+      - name: Reject closed or failed moderation state
+        if: startsWith(steps.existing.outputs.status, 'review-')
+        shell: pwsh
+        run: throw 'Existing Chocolatey submission needs manual moderation review'
+  winget:
+    needs: prepare
+    if: needs.prepare.outputs.prepared == 'true' && vars.NINFER_PUBLISH_WINGET == 'true' && (github.event_name != 'workflow_dispatch' || inputs.registry == 'all' || inputs.registry == 'winget') && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    environment: winget
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: package-distribution
+          path: distribution
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pyyaml jsonschema
+      - name: Submit WinGet version
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_PUBLISH_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -n "$GH_TOKEN" || { echo "WINGET_PUBLISH_TOKEN missing"; exit 1; }
+          python packaging/submit_winget.py --version "$VERSION" --manifests distribution/winget
+  verify:
+    needs: [prepare, npm, pypi, chocolatey, winget]
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.prepared == 'true' && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Verify public registries and moderation status
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TARGET: ${{ inputs.registry || 'all' }}
+          NPM_ENABLED: ${{ vars.NINFER_PUBLISH_NPM }}
+          PYPI_ENABLED: ${{ vars.NINFER_PUBLISH_PYPI }}
+          CHOCO_ENABLED: ${{ vars.NINFER_PUBLISH_CHOCO }}
+          WINGET_ENABLED: ${{ vars.NINFER_PUBLISH_WINGET }}
+        run: |
+          set -euo pipefail
+          required=(ghcr scoop)
+          if [[ "$NPM_ENABLED" == true && ( "$TARGET" == all || "$TARGET" == npm ) ]]; then required+=(npm); fi
+          if [[ "$PYPI_ENABLED" == true && ( "$TARGET" == all || "$TARGET" == pypi ) ]]; then required+=(pypi); fi
+          if [[ "$CHOCO_ENABLED" == true && ( "$TARGET" == all || "$TARGET" == chocolatey ) ]]; then required+=(chocolatey); fi
+          if [[ "$WINGET_ENABLED" == true && ( "$TARGET" == all || "$TARGET" == winget ) ]]; then required+=(winget); fi
+          python packaging/registry_status.py --version "$VERSION" --report registry-status.json --require "${required[@]}"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: registry-status
+          path: registry-status.json
+          if-no-files-found: warn
