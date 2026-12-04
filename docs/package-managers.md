@@ -202,7 +202,7 @@ docker run --rm --gpus all -p 127.0.0.1:8080:8080 -v ninfer-models:/models ghcr.
 
 ### Release pipeline
 
-Stable RTX4090 releases trigger the [RTX 4090 package distribution workflow](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/package-distribution.yml). A daily fallback checks for missing distribution metadata. The prepare job validates GitHub asset digests, original SHA-256 manifests, BUILD-INFO identity and internal checksums for all four builds. It creates portable Windows ZIPs, publishes versioned GHCR images and uploads Scoop manifests. Existing different release assets are not overwritten.
+Stable RTX4090 releases trigger the [RTX 4090 package distribution workflow](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/package-distribution.yml). A daily fallback checks the latest stable release and retries missing registry publications without uploading versions that are already available. The prepare job validates GitHub asset digests, original SHA-256 manifests, BUILD-INFO identity and internal checksums for all four builds. It creates portable Windows ZIPs, publishes versioned GHCR images and uploads Scoop manifests. Existing different release assets are not overwritten.
 
 The `package-distribution` artifact contains npm, Python, WinGet, Scoop and Chocolatey packaging sources.
 
@@ -215,7 +215,7 @@ The `package-distribution` artifact contains npm, Python, WinGet, Scoop and Choc
 | Chocolatey | `CHOCO_API_KEY` environment secret; environment `chocolatey`; `NINFER_PUBLISH_CHOCO=true` | Automated submission; moderation applies |
 | GHCR | GitHub Actions package permissions; public visibility | Versioned container images |
 | Scoop | GitHub release assets | Generated manifests; community bucket inclusion is separate |
-| WinGet | PR to `microsoft/winget-pkgs` | Each version requires catalog approval |
+| WinGet | `WINGET_PUBLISH_TOKEN` environment secret; environment `winget`; `NINFER_PUBLISH_WINGET=true` | Automated PR when enabled; each version requires catalog approval |
 
 For npm and PyPI, the trusted workflow is `package-distribution.yml` in `spk-c/ninfer-all-rtx4090`. Never commit registry credentials to Git. Enable publishing only after confirming the registry identity and package name.
 
@@ -227,9 +227,11 @@ Run from `master` with a stable release tag:
 gh workflow run package-distribution.yml --ref master -f tag=rtx4090-v0.1.10 -f publish=true
 ```
 
-For a targeted registry backfill, set `registry` to `npm`, `pypi` or `chocolatey` and optionally `reuse_run` to a successful master distribution run ID with an unexpired artifact. The workflow compares the artifact metadata against the published release before reuse. Only dispatch a publication for a version not yet present in the target registry.
+For a targeted registry backfill, set `registry` to `npm`, `pypi`, `chocolatey` or `winget`. Optionally set `reuse_run` to a successful master distribution run ID with an unexpired artifact. The workflow compares the artifact metadata against the published release before reuse; otherwise it recreates the wrappers from verified published metadata when available. Set `rebuild=true` only if native distribution assets need to be rebuilt or repaired. Existing exact registry versions are skipped. The workflow installs the published npm and PyPI launchers, checks their pinned version, and writes a six-channel `registry-status.json` artifact and job summary. Submission is distinguished from public approval. These are launcher smoke tests, not GPU inference tests.
 
-For WinGet, validate the generated YAML files with `winget validate --manifest <path>`, use the current required schema, test installation, then submit the three files under `manifests/s/SPKC/NInferRTX4090/X.Y.Z`. Test anonymous GHCR pulls and GPU execution on a real RTX 4090.
+For WinGet, the optional automation validates the three generated YAML files against Microsoft schema 1.28.0 and compares the installer SHA-256 with the official release asset. It checks the catalog and existing PR before opening a new submission from the `spk-c/winget-pkgs` fork, never overwriting an existing branch. Enable the job only after storing a dedicated GitHub publisher token with permission to write that fork and open upstream PRs in the `winget` environment. A classic token restricted to the `public_repo` scope can do this; use an expiring token and rotate it. Do not copy a personal CLI session token into CI. Microsoft still controls CLA acceptance, installation validation and catalog approval. Local `winget validate` and installation testing remain recommended. Test GPU execution on a real RTX 4090.
+
+The website synchronization runs after successful package distribution and updates the Docker command to the latest distribution-ready stable release.
 
 </details>
 

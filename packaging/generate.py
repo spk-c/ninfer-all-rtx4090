@@ -119,7 +119,7 @@ def make_managers(out, manifest):
     default = manifest["variants"]["windows-12.9"]
     p = default["parts"][0]
     common = f"PackageIdentifier: {identifier}\nPackageVersion: {version}\n"
-    (winget / f"{identifier}.yaml").write_text(common + "DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.9.0\n")
+    (winget / f"{identifier}.yaml").write_text(common + "DefaultLocale: en-US\nManifestType: version\nManifestVersion: 1.28.0\n")
     (winget / f"{identifier}.locale.en-US.yaml").write_text(common + f"""PackageLocale: en-US
 Publisher: SPK-C
 PublisherUrl: https://github.com/spk-c
@@ -129,7 +129,7 @@ License: Apache-2.0
 LicenseUrl: https://github.com/{REPO}/blob/master/LICENSE
 ShortDescription: Native SM89 CUDA inference engine for NVIDIA RTX 4090.
 ManifestType: defaultLocale
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0
 """)
     nested = "".join(f"      - RelativeFilePath: {default['root']}/{c}.exe\n        PortableCommandAlias: {c}\n" for c in COMMANDS)
     (winget / f"{identifier}.installer.yaml").write_text(common + f"""InstallerType: zip
@@ -140,7 +140,7 @@ Installers:
     InstallerSha256: {p['sha256'].upper()}
     NestedInstallerFiles:
 {nested}ManifestType: installer
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0
 """)
     for cuda in CUDA:
         v = manifest["variants"]["windows-" + cuda]
@@ -181,12 +181,38 @@ Install-ChocolateyZipPackage -PackageName 'ninfer-rtx4090' -Url64bit '{p['url']}
 """)
     write_json(out / "release.json", manifest)
 
+def from_published(tag, release, revision, out):
+    """Reuse the immutable, already verified distribution assets for registry retries."""
+    assets = {a["name"]: a for a in release["assets"]}
+    with tempfile.TemporaryDirectory() as tmp:
+        metadata = download(tag, assets["release.json"], Path(tmp))
+        manifest = json.loads(metadata.read_text(encoding="utf-8"))
+    if manifest["tag"] != tag or manifest["version"] != tag.removeprefix("rtx4090-v"):
+        raise ValueError("Published distribution version mismatch")
+    expected = {system + "-" + cuda for system in ("windows", "linux") for cuda in CUDA}
+    if set(manifest["variants"]) != expected:
+        raise ValueError("Unexpected distribution matrix")
+    for system in ("windows", "linux"):
+        for cuda in CUDA:
+            root, checksum, names = asset_set(assets, system, cuda)
+            v = manifest["variants"][system + "-" + cuda]
+            if v["root"] != root or not root.endswith(revision[:12]):
+                raise ValueError("Published distribution root mismatch")
+            names = [root + ".zip"] if system == "windows" else names
+            expected_parts = [part(tag, name, assets[name]["size"], assets[name]["digest"].removeprefix("sha256:")) for name in names]
+            if v["parts"] != expected_parts:
+                raise ValueError("Published distribution asset mismatch")
+    make_managers(out, manifest)
+    print("Recreated registry wrappers from verified published metadata")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tag", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--publish-assets", action="store_true")
     parser.add_argument("--containers", action="store_true")
+    parser.add_argument("--from-published", action="store_true")
     args = parser.parse_args()
     tag = args.tag
     if not re.fullmatch(r"rtx4090-v\d+\.\d+\.\d+", tag):
@@ -197,6 +223,9 @@ def main():
     version = tag.removeprefix("rtx4090-v")
     assets = {a["name"]: a for a in release["assets"]}
     revision = run("git", "rev-parse", f"refs/tags/{tag}^{{commit}}", capture_output=True, text=True).stdout.strip()
+    if args.from_published:
+        from_published(tag, release, revision, args.out)
+        return
     manifest = {"version": version, "tag": tag, "variants": {}}
     combinations = [(s,c,*asset_set(assets,s,c)) for s in ("windows","linux") for c in CUDA]
     for system, cuda, prefix, checksum, names in combinations:

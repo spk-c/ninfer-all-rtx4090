@@ -2,6 +2,10 @@ name: Website release synchronization
 on:
   workflow_call:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["RTX 4090 package distribution"]
+    types: [completed]
+    branches: [master]
   release:
     types: [published, released, edited]
   schedule:
@@ -14,7 +18,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   update:
-    if: github.repository == 'spk-c/ninfer-all-rtx4090' && (github.ref == 'refs/heads/master' || github.event_name == 'release')
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && (github.ref == 'refs/heads/master' || github.event_name == 'release') && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
