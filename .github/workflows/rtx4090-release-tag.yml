@@ -1,0 +1,28 @@
+name: Start RTX 4090 release matrix from tag
+on:
+  push:
+    tags: ['rtx4090-v*']
+permissions:
+  contents: read
+  actions: write
+jobs:
+  dispatch:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Dispatch trusted master workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          revision=$(git rev-parse "refs/tags/$TAG^{commit}")
+          git merge-base --is-ancestor "$revision" origin/master
+          gh workflow run rtx4090-release-matrix.yml --ref master -f tag="$TAG" -f publish=true -f warm_cache_test=false
