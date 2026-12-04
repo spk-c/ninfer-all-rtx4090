@@ -18,7 +18,7 @@
 
 ## Qwen4-35B-A3B - native NInfer support
 
-Qwen4 (Qwen 4) is supported in **v0.1.11 source** with native GGUF-to-NInfer conversion, MTP speculative decoding, optional RadixArk DFlash2 drafting, vision and a separate n-gram/PLE table. Dense Qwen4 support is implemented for the documented geometry; public dense checkpoints still require qualification. Check [release availability](https://github.com/spk-c/ninfer-all-rtx4090/releases) before installing: v0.1.10 predates Qwen4 support.
+Qwen4 (Qwen 4) is supported in **v0.1.11 source** with native GGUF-to-NInfer conversion, MTP speculative decoding, optional RadixArk DFlash2 drafting, vision and a separate n-gram/PLE table. Dense Qwen4 support is implemented for the documented geometry; public dense checkpoints still require qualification. The corrected four-platform release candidate is v0.1.12. Check [release availability](https://github.com/spk-c/ninfer-all-rtx4090/releases) before installing: v0.1.10 predates Qwen4 support.
 
 | Upstream Qwen4-35B-A3B artifact | Model size | Notes |
 | --- | ---: | --- |
@@ -29,7 +29,7 @@ Qwen4 (Qwen 4) is supported in **v0.1.11 source** with native GGUF-to-NInfer con
 
 The model sizes exclude the n-gram table, KV cache, runtime buffers and optional DFlash2 weights. Start with a conservative context size and measure actual memory use. MTP is included in the listed artifacts; DFlash2 requires a compatible attached drafter. These are upstream artifacts, not newly GPU-qualified RTX 4090 release packages.
 
-[Qwen4 RTX 4090 guide](https://spk-c.github.io/ninfer-all-rtx4090/qwen4.html) | [Qwen4 conversion and launch instructions](docs/qwen4-35b-a3b.md) | [Dense Qwen4](docs/qwen4-dense.md) | [v0.1.11 highlights](docs/releases/rtx4090-v0.1.11.md).
+[Qwen4 RTX 4090 guide](https://spk-c.github.io/ninfer-all-rtx4090/qwen4.html) | [Qwen4 conversion and launch instructions](docs/qwen4-35b-a3b.md) | [Dense Qwen4](docs/qwen4-dense.md) | [v0.1.12 highlights](docs/releases/rtx4090-v0.1.12.md).
 
 ## Install with your package manager
 
@@ -261,7 +261,7 @@ One observed request per length with 2,048 output tokens; not comparable to the 
 
 ## Release and development status
 
-- **v0.1.11 candidate:** [release highlights](docs/releases/rtx4090-v0.1.11.md): Qwen4-35B-A3B with MTP/DFlash2, dense Qwen4 implementation, Hy4-Flash, SM89 PLE/QSA/sampling and context-cache improvements, and parallel CUDA CI. Four-variant release pipeline; exact-archive RTX 4090 qualification remains separate. v0.1.10 remains the stable download until promotion.
+- **v0.1.12 candidate (supersedes unpublished v0.1.11):** [release highlights](docs/releases/rtx4090-v0.1.12.md): Qwen4-35B-A3B with MTP/DFlash2, dense Qwen4 implementation, Hy4-Flash, SM89 PLE/QSA/sampling and context-cache improvements, and parallel CUDA CI. Four-variant release pipeline; exact-archive RTX 4090 qualification remains separate. v0.1.10 remains the stable download until promotion.
 
 - **v0.1.3:** published portable Windows archive verified on a real RTX 4090 with two successful real-model smoke requests. [Verification evidence](docs/releases/rtx4090-v0.1.3-gpu-verification.md).
 - **v0.1.10:** [latest stable release](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.10), locally GPU-qualified native SM89 CUDA 13.4. 384 native tests passed, 56 historical skips, no failures or new skips; extracted fixed-196K mixed-Vision recovery passed. [Roadmap qualification and limitations](docs/performance/rtx4090-upstream-roadmap-status-2026-12-03.md). Windows CUDA 12.9 and Linux CUDA 12.9/13.4 are published compatibility variants.

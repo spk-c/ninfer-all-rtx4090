@@ -4,6 +4,7 @@
 // a device that runs sm_70 code, and NVFP4's 4-bit activations on one that runs the 120a code),
 // widths with and without a padded 256-value step, and columns of extreme and non-finite values.
 
+#include "cuda_availability.h"
 #include "ops/common/silu.h"
 #include "ops/linear/gguf/ggml_bridge.h"
 #include "ops/linear/gguf/matrix_activation.cuh"
@@ -126,6 +127,18 @@ int run_case(gguf::GgmlType type, const char* name, int width, int pairs, int ex
 } // namespace
 
 int main() {
+    // Match the other GPU-only oracles: hosted CPU runners must not enter
+    // CUDA allocation or dispatch code without a usable device.
+    int devices = 0;
+    const cudaError_t status = cudaGetDeviceCount(&devices);
+    if (ninfer::test::cuda_unavailable(status) || (status == cudaSuccess && devices == 0)) {
+        std::puts("SKIP: no usable CUDA device");
+        return 77;
+    }
+    if (status != cudaSuccess) {
+        std::fprintf(stderr, "cudaGetDeviceCount: %s\n", cudaGetErrorString(status));
+        return 2;
+    }
     struct Type {
         gguf::GgmlType type;
         const char* name;
