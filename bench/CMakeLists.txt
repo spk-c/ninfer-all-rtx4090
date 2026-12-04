@@ -38,3 +38,9 @@ add_executable(ninfer_sampling_graph_probe EXCLUDE_FROM_ALL models/qwen4_exp/sam
 ninfer_internal_includes(ninfer_sampling_graph_probe)
 target_link_libraries(ninfer_sampling_graph_probe PRIVATE ninfer_ops)
 ninfer_stage_runtime_dlls(ninfer_sampling_graph_probe)
+
+# Internal recurrent-route A/B probe; the public GDN benchmark remains the primary qualification.
+add_executable(ninfer_gdn_recurrent_graph_probe EXCLUDE_FROM_ALL models/qwen4_exp/gdn_recurrent_graph.cpp)
+ninfer_internal_includes(ninfer_gdn_recurrent_graph_probe)
+target_link_libraries(ninfer_gdn_recurrent_graph_probe PRIVATE ninfer_ops)
+ninfer_stage_runtime_dlls(ninfer_gdn_recurrent_graph_probe)

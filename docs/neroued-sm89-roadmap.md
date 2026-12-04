@@ -34,16 +34,21 @@ GGUF/IQ and legacy v3 artifacts.
 
 ## Phase 2: SM89 performance
 
-- [ ] [GDN register recurrence](https://github.com/Neroued/ninfer/commit/65676ce0):
+- [x] Screen [GDN register recurrence](https://github.com/Neroued/ninfer/commit/65676ce0):
   reviewed: current recurrent.cuh already keeps decode state in registers; Neroued's
   remaining chunked recurrence rewrite has different layout/precision contracts and
-  is not a drop-in Ada optimization. Separate prefill qualification required.
-- [ ] [Fused execution](https://github.com/Neroued/ninfer/commit/b6d18d47):
-  measure HC/GDN/PLE/QSA kernel launch and memory costs before porting; preserve numerical oracle.
+  is not a drop-in Ada optimization. Interleaving independent register reductions was
+  bit-identical in the recurrent A/B probe but did not improve latency; rejected.
+  Separate chunked-prefill port and qualification remain deferred.
+- [x] Screen [Fused execution](https://github.com/Neroued/ninfer/commit/b6d18d47):
+  existing HC write/read and GDN conv/control fusion already cover the corresponding paths.
+  The HC fusion was measured at Qwen4-A3B geometry on SM89; PLE/QSA measurements above
+  qualify targeted changes. Further fused projection or Blackwell-only routes remain deferred.
 - [x] QSA single-token append fusion: one CUDA graph node instead of two; existing FP64
   oracle and graph replay test passed on SM89.
-- [ ] [Sparse QSA block-union](https://github.com/Neroued/ninfer/commit/2d1eba3c):
-  additional Ada block-union/split routes require a separate algorithm port and benchmarks.
+- [ ] Deferred [Sparse QSA block-union](https://github.com/Neroued/ninfer/commit/2d1eba3c):
+  the upstream implementation is RTX5090-specific. Additional Ada block-union/split
+  routes require a separate algorithm port, numerical tests and benchmarks; not imported.
 - [x] [Vocabulary sampling](https://github.com/Neroued/ninfer/commit/afeab9fc9):
   reuse the speculative compact BF16 partial selector for unpenalized ordinary sampling
   at caps 2-20, use a reduction instead of a sort at cap 1, retain the original large-cap
@@ -119,6 +124,32 @@ route still uses the original full sort. Small-cap measurements are not
 end-to-end model speedups. The test includes BF16/FP32 numerical oracles,
 masks, token counts and stochastic draws. Reproduce via the opt-in target
 `ninfer_sampling_graph_probe`. No change to speculative acceptance contracts.
+
+## GDN and HC architecture screening
+
+The GDN candidate interleaved four independent FP32 warp reductions before updating
+the same register-resident state. On the RTX 4090, both FP16 and FP32 state storage,
+T=1/4/8/16, Hqk=16 and Hv=32, matched the baseline output/state byte hashes in all
+eight cases. Two alternating runs (32 calls per graph, 10 warmups and 33 samples)
+found no repeatable speedup: for example FP16 T=1 was 1.952/1.792 us before and
+1.974/1.814 us after; FP32 T=8 was 7.136/6.487 us before and 7.104/6.464 us after.
+The production GDN candidate was reverted. The internal-route baseline probe
+`ninfer_gdn_recurrent_graph_probe` remains available for future experiments.
+
+The existing HC write/read fusion was measured with the Qwen4-35B-A3B geometry
+(hidden 2048, low rank 256, four streams) on SM89, CUDA 13.4. The BF16-input path
+was compared with the separate public Ops (cold L2, 61 rotated samples).
+
+| T | Separate median us | Existing fused median us | Graph nodes |
+| --- | --- | --- | --- |
+| 1 | 13.312 | 11.264 | 4 -> 3 |
+| 4 | 18.432 | 16.384 | 4 -> 3 |
+| 8 | 29.696 | 28.672 | 4 -> 3 |
+| 16 | 32.768 | 26.624 | 10 -> 9 |
+
+The fusion already exists in Wavecut and is not a new speedup attributable to this PR.
+Run the existing HC benchmark with `--qwen4-a3b` to reproduce. No new HC or GDN
+production kernel is included on the strength of these measurements.
 
 ## Evaluation
 
