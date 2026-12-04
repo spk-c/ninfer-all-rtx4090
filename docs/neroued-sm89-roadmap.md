@@ -14,19 +14,23 @@ GGUF/IQ and legacy v3 artifacts.
   repeated, empty and rejected batches. No token/s claim until a model benchmark.
 - [x] Expire stale MTP widening confidence and require fresh consecutive successes. Inspired by
   [adaptive recovery](https://github.com/Neroued/ninfer/commit/ba3e4163), adapted to our controller.
-- [x] Adapt the upstream Qwen4 evaluation suite to C=1/2, 16K output, 32K?96K MRCR inputs.
+- [x] Adapt the upstream Qwen4 evaluation suite to C=1/2, 16K output, 32K-96K MRCR inputs.
 - [ ] Benchmark RAM versus ram-hot/disk at fixed quantization, 1/2 concurrency, 1K/8K/32K/96K
   prompts, 512 output tokens; capture process RAM, VRAM, TTFT, p50/p95 step latency, tok/s and
   draft acceptance. Use fixed seeds; warm and cold runs separately.
-- [ ] Review [NF4 CPU pipeline](https://github.com/Neroued/ninfer/commit/5e183802).
+- [x] Review [NF4 CPU pipeline](https://github.com/Neroued/ninfer/commit/5e183802).
   Our current table format is not Neroued NF4; do not reinterpret IQ4_NL as NF4.
-  If NF4 artifacts are supported, add format dispatch, scalar oracle, AVX2 and AVX512
-  runtime detection (MSVC and GCC/Clang), invalid-scale tests, and measure PCIe overhead.
-- [ ] Adapt [cache reclaim](https://github.com/Neroued/ninfer/commit/50894343)
-  to our independent context store/scheduler; ensure no active or paused request loses state.
-- [ ] Adapt [packed context capacity](https://github.com/Neroued/ninfer/commit/896d268f)
-  to actual allocator classes; portable overflow-safe arithmetic without GNU-only int128.
-  Keep explicit 4090 headroom and existing calibration defaults; validate with mixed C=1/2 requests.
+  Deferred as a format-compatibility project, not a speed patch for current IQ4_NL artifacts.
+  If NF4 artifacts are supported, add format dispatch, scalar oracle, AVX2/AVX512 runtime
+  detection (MSVC and GCC/Clang), invalid-scale tests, and measure PCIe overhead.
+- [x] Adapt [cache reclaim](https://github.com/Neroued/ninfer/commit/50894343)
+  to the independent image store: recover cold cached pages after a refused host pin, protect
+  the file being restored, and do not touch live sequence state. Native CUDA host-cache tests
+  cover logical and physical pressure. Full model mixed-concurrency stress is still pending.
+- [x] Adapt [packed context capacity](https://github.com/Neroued/ninfer/commit/896d268f)
+  principles to our existing actual-page capacity curves: bound candidates before addition,
+  reject extra ranks below headroom even on fixed curves, avoid overflow in cache budgeting.
+  Native capacity regression tests pass. No change to explicit headroom/calibration defaults.
 
 ## Phase 2: SM89 performance
 
@@ -39,7 +43,28 @@ GGUF/IQ and legacy v3 artifacts.
 - [ ] [Vocabulary sampling](https://github.com/Neroued/ninfer/commit/afeab9fc9):
   profile scratch use and top-k, retain greedy/token acceptance and seeded sampling contracts.
 - [ ] Benchmark DSpark/DFlash2/MTP against unchanged baseline on each applicable model.
-- [ ] Avoid native NVFP4/TMA/SM120-only code on SM89. Review each architecture guard.
+- [x] Avoid native NVFP4/TMA/SM120-only code on SM89. No architecture-specific code imported.
+
+## Measured CPU PLE gather
+
+Ryzen 9 9950X3D, Windows, MSVC 18 toolchain, /O2, synthetic 72 MiB
+IQ4_NL-sized table (1,048,576 x 72-byte rows). Fixed random rows, 50,000 iterations
+for small batches and 256 for 16,384 rows; one warmup plus five measured trials,
+median per process. Two alternating baseline/optimized runs; same checksums.
+
+| Rows | Baseline us/batch | Optimized us/batch | Mean latency reduction |
+| --- | --- | --- | --- |
+| 16 | 0.118238 / 0.116848 | 0.080526 / 0.084982 | 29.6% |
+| 32 | 0.173994 / 0.173676 | 0.118888 / 0.125072 | 29.8% |
+| 128 | 0.594794 / 0.557536 | 0.409092 / 0.425554 | 27.6% |
+| 16384 | 263.221 / 266.707 | 181.985 / 179.865 | 31.7% |
+
+These are CPU row-gather timings, **not** end-to-end inference speedups.
+Reproduce with `bench/models/qwen4_exp/ngram_ram_gather.cpp` linked to
+`ngram_table.cpp`, `read_pool.cpp`, and `file_read_queue.cpp`, include
+`src` and `include`, build with C++20 and optimizations. Compare baseline and
+changed ngram_table.cpp with the same compiler, using an identical 75,497,472-byte
+file (e.g. Python `bytes(range(256)) * (72 * 4096)`).
 
 ## Evaluation
 

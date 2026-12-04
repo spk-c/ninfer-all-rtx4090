@@ -191,12 +191,16 @@ KvCapacityResolution resolve_on_curve(const KvCapacityPolicy& policy,
                 (curve.extra_ranks.empty() ? std::string() : " on " + device_name(0)) + hint);
         }
         if (curve.minimum_main_page_groups < curve.maximum_main_page_groups) {
+            // Bound additional groups before adding the minimum; the configured curve
+            // is finite even when the allocator reports a very large byte budget.
+            const std::uint64_t limit = curve.maximum_main_page_groups - curve.minimum_main_page_groups;
             // The capacity is the smallest any device allows. Start from the primary device.
             const std::size_t additional =
                 (capacity_budget - curve.minimum_device_reservation_bytes) /
                 curve.bytes_per_additional_main_page_group;
             std::uint64_t candidate =
-                static_cast<std::uint64_t>(curve.minimum_main_page_groups) + additional;
+                static_cast<std::uint64_t>(curve.minimum_main_page_groups) +
+                std::min<std::uint64_t>(additional, limit);
             for (std::size_t index = 0; index < curve.extra_ranks.size(); ++index) {
                 const RankCapacityCurve& rank = curve.extra_ranks[index];
                 const std::size_t available   = extra_rank_available_bytes[index];
@@ -218,7 +222,8 @@ KvCapacityResolution resolve_on_curve(const KvCapacityPolicy& policy,
                      rank.minimum_device_reservation_bytes) /
                     rank.bytes_per_additional_main_page_group;
                 const std::uint64_t rank_candidate =
-                    static_cast<std::uint64_t>(curve.minimum_main_page_groups) + rank_additional;
+                    static_cast<std::uint64_t>(curve.minimum_main_page_groups) +
+                    std::min<std::uint64_t>(rank_additional, limit);
                 if (rank_candidate < candidate) {
                     candidate            = rank_candidate;
                     binding_rank_of_pages = index + 1;
@@ -246,6 +251,11 @@ KvCapacityResolution resolve_on_curve(const KvCapacityPolicy& policy,
     for (std::size_t index = 0; index < curve.extra_ranks.size(); ++index) {
         const std::size_t need = curve.extra_rank_reservation_bytes(index, pages);
         // Explicit capacity is not reduced by headroom on any device; automatic already was.
+        if (policy.mode == KvCapacityMode::Automatic &&
+            extra_rank_available_bytes[index] < policy.automatic_headroom_bytes) {
+            throw std::invalid_argument("automatic KV headroom exceeds available memory on " +
+                                        device_name(index + 1) + hint);
+        }
         const std::size_t budget =
             policy.mode == KvCapacityMode::Automatic
                 ? extra_rank_available_bytes[index] - policy.automatic_headroom_bytes

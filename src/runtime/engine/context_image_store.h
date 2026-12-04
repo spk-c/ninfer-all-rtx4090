@@ -32,6 +32,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -282,6 +283,8 @@ public:
     [[nodiscard]] const std::vector<Image>& images() const noexcept { return images_; }
 
     [[nodiscard]] static std::uint64_t page_rounded(std::uint64_t bytes) noexcept {
+        if (bytes > std::numeric_limits<std::uint64_t>::max() - (kPageBytes - 1))
+            return std::numeric_limits<std::uint64_t>::max(); // cannot fit an aligned budget
         return (bytes + kPageBytes - 1) / kPageBytes * kPageBytes;
     }
 
@@ -329,7 +332,8 @@ public:
     [[nodiscard]] std::optional<std::size_t>
     index(std::span<const TokenId> tokens, std::span<const ContextMediaMark> media) const {
         for (std::size_t i = 0; i < images_.size(); ++i) {
-            if (std::ranges::equal(images_[i].tokens, tokens) &&
+            if ((!images_[i].pages.empty() || !images_[i].file.empty()) &&
+                std::ranges::equal(images_[i].tokens, tokens) &&
                 std::ranges::equal(images_[i].media, media)) {
                 return i;
             }
@@ -343,7 +347,7 @@ public:
     [[nodiscard]] std::pair<std::size_t, std::uint32_t> best(Length&& length) const {
         std::pair<std::size_t, std::uint32_t> out{0, 0};
         for (std::size_t i = 0; i < images_.size(); ++i) {
-            if (images_[i].pages.empty() && !disk_restore_) { continue; }
+            if (images_[i].pages.empty() && (!disk_restore_ || images_[i].file.empty())) { continue; }
             const std::uint32_t served = length(images_[i]);
             if (served > out.second) { out = {i, served}; }
         }
@@ -380,6 +384,7 @@ public:
             throw;
         }
         image.last_used = ++clock_;
+        drop_dead();
         images_.push_back(std::move(image));
         return bytes;
     }
@@ -473,6 +478,7 @@ public:
             throw std::invalid_argument("session snapshot file is truncated");
         }
         image.last_used = ++clock_;
+        drop_dead();
         images_.push_back(std::move(image));
         return images_.size() - 1;
     }
@@ -597,13 +603,13 @@ public:
             const std::uint64_t rounded = page_rounded(image.bytes);
             const auto known            = index(image.tokens, image.media);
             if ((known && !images_[*known].pages.empty()) ||
-                host_used_ + rounded > host_budget_) {
+                rounded > host_budget_ - host_used_) {
                 in.seekg(std::streamoff(image.bytes), std::ios::cur);
                 continue;
             }
             // An image the scan found on disk keeps its file and gets its bytes from this one.
             Image& into = known ? images_[*known] : image;
-            into.pages  = take_pages(into.bytes);
+            into.pages  = take_pages(into.bytes, false);
             if (into.pages.empty()) { break; }
             if (!read_bytes(in, into)) {
                 give_back(into);
@@ -633,6 +639,13 @@ private:
     // Pins `count` more free pages in one allocation.
     void pin_pages(std::size_t count) {
         if (count == 0) { return; }
+        // Reserve metadata before pinning. Returning a page must not allocate or
+        // leave dangling pointers if a vector growth fails under host pressure.
+        const auto pinned = static_cast<std::size_t>(host_pinned() / kPageBytes);
+        if (count > free_pages_.max_size() - pinned)
+            throw std::length_error("context image page count overflows");
+        free_pages_.reserve(pinned + count);
+        chunks_.reserve(chunks_.size() + 1);
         auto chunk = std::make_unique<HostPages>(count * kPageBytes);
         chunk->pin();
         auto* base = static_cast<std::byte*>(chunk->data());
@@ -643,12 +656,38 @@ private:
     // Pages for an image of `bytes`, pinning more when the free ones fall short; the caller has
     // made room for them (make_room), so the pages stay within the budget. Empty when more pages
     // cannot be pinned.
-    std::vector<std::byte*> take_pages(std::uint64_t bytes) {
-        const auto count = static_cast<std::size_t>(page_rounded(bytes) / kPageBytes);
+    std::vector<std::byte*> take_pages(std::uint64_t bytes, bool reclaim_on_pressure = true,
+                                       const Image* protected_image = nullptr) {
+        const auto rounded = page_rounded(bytes);
+        if (rounded == 0 || rounded > host_budget_ - host_used_) { return {}; }
+        const auto count = static_cast<std::size_t>(rounded / kPageBytes);
         if (free_pages_.size() < count) {
-            try {
-                pin_pages(count - free_pages_.size());
-            } catch (const std::exception&) { return {}; }
+            // A failed idle pin is evidence of physical pressure even when the
+            // configured logical budget still has room. Reuse cold cached pages
+            // rather than keep requesting new pinned allocations.
+            if (!pin_ahead_failed_ || !reclaim_on_pressure || host_pinned() < rounded) {
+                try {
+                    pin_pages(count - free_pages_.size());
+                } catch (const std::exception&) {
+                    pin_ahead_failed_ = true;
+                }
+            }
+            if (free_pages_.size() < count) {
+                if (!reclaim_on_pressure || host_pinned() < rounded) { return {}; }
+                while (free_pages_.size() < count) {
+                    Image* oldest = nullptr;
+                    for (auto& image : images_) {
+                        if (!image.pages.empty() &&
+                            (!oldest || image.last_used < oldest->last_used)) {
+                            oldest = &image;
+                        }
+                    }
+                    if (!oldest) { return {}; }
+                    write_file(*oldest, protected_image);
+                    give_back(*oldest);
+                    // Do not erase the vector here: read_file may hold an Image&.
+                }
+            }
         }
         std::vector<std::byte*> pages(free_pages_.end() - std::ptrdiff_t(count), free_pages_.end());
         free_pages_.resize(free_pages_.size() - count);
@@ -667,7 +706,7 @@ private:
     // cannot hold `bytes` at all. Images may be dropped, so indices change.
     bool make_room(std::uint64_t bytes) {
         if (bytes > host_budget_) { return false; }
-        while (host_used_ + bytes > host_budget_) {
+        while (bytes > host_budget_ - host_used_) {
             std::optional<std::size_t> oldest;
             for (std::size_t i = 0; i < images_.size(); ++i) {
                 if (!images_[i].pages.empty() &&
@@ -805,14 +844,14 @@ private:
 
     // Writes an image held in host pages to the disk tier, making room by deleting the least
     // recently used files; an image left with neither copy is dropped by the caller.
-    void write_file(Image& image) {
+    void write_file(Image& image, const Image* protected_image = nullptr) {
         if (disk_dir_.empty() || !image.file.empty() || image.pages.empty()) { return; }
         const std::uint64_t size = record_bytes(image);
         if (size > disk_budget_) { return; }
-        while (disk_used_ + size > disk_budget_) {
+        while (disk_used_ > disk_budget_ - size) {
             Image* oldest = nullptr;
             for (Image& other : images_) {
-                if (!other.file.empty() &&
+                if (&other != protected_image && !other.file.empty() &&
                     (oldest == nullptr || other.last_used < oldest->last_used)) {
                     oldest = &other;
                 }
@@ -850,7 +889,7 @@ private:
 
     // Reads an image only on disk into host pages, for which the caller has made room.
     bool read_file(Image& image) {
-        image.pages = take_pages(image.bytes);
+        image.pages = take_pages(image.bytes, true, &image);
         if (image.pages.empty()) { return false; }
         if (sync_) { sync_(); }
         std::ifstream in(image.file, std::ios::binary);
