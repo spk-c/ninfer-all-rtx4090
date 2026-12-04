@@ -1154,7 +1154,7 @@ int main(int argc, char** argv) {
         for (const auto& c : cases()) {
             if (2048 % gguf_block_shape(c.qtype).elements != 0) { continue; }
             for (const std::int32_t rows : {32, 200}) {
-                const int f = run_type(c, seed++, 2048, rows);
+                const int f = run_type(c, seed++, 2048, kWidths, rows);
                 std::cout << (f == 0 ? "OK   " : "FAIL ") << "gguf " << c.name << " K=2048 rows "
                           << rows << '\n';
                 failures += f;
