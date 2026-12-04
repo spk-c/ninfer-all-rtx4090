@@ -472,10 +472,22 @@ measurements at that scope.
 
 Routine pull requests and pushes use independent SM89 Linux CUDA builds with both
 CUDA 12.9.2 and 13.4.3. Windows MSVC still checks every original architecture
-configuration with both toolkits, using one complete host-compile shard per toolkit.
-The expensive jobs therefore require four runner allocations instead of sixteen.
-CUDA jobs are limited to four concurrent matrix entries and Windows jobs to two,
-per workflow run. Other path-scoped checks continue unchanged.
+configuration with both toolkits, split across three disjoint shards each.
+Routine CI therefore uses eight expensive jobs, with up to six Windows host jobs
+and four Linux CUDA jobs in parallel per run. Other path-scoped checks are unchanged.
+
+The private HF bucket already used by the release workflows also stores CI compiler
+objects. Each CUDA toolkit and architecture owns an independent
+`rtx4090-ci-linux-cuda<version>-sm<arch>-v1` family. SM89 restores the fork's
+release family first, then any available native snapshot, then the CI snapshot
+(including the PR head or merged branch). CI writes only objects outside the
+release/native baseline and never changes the release families. The build supervisor
+checkpoints every ten minutes; the final save also runs after ordinary cancellation.
+Restores and saves degrade gracefully if the bucket is unavailable; an unsuccessful
+restore disables writes for that job. External fork PRs get no bucket token.
+Master's active CI families survive unrelated release-cache retention. See CI
+job summaries for actual cache-hit rates and build time. Cold builds still need
+to compile missing units; the benefit is expected on subsequent builds.
 
 Manual dispatch of CI, the weekly Sunday 03:37 UTC scheduled run, and pushes to
 `ci/full/**` force all check scopes and the original ten CUDA/architecture pairs

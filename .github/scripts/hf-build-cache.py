@@ -309,6 +309,10 @@ def active_rtx4090_slot(root, key, name):
     if key != ref_key(MASTER) or name is None:
         return False
     if root == ROOT:
+        ci = re.fullmatch(r'rtx4090-ci-linux-cuda(12\.9\.2|13\.4\.3)-sm(70|75|80|86|89|120a)-v1', name)
+        if ci and not (ci[1] == '12.9.2' and ci[2] == '120a' or
+                       ci[1] == '13.4.3' and ci[2] == '70'):
+            return True
         return re.fullmatch(r'rtx4090-linux-debian13-cuda(?:12\.9\.2|13\.4\.3)-sm89-v1', name) is not None or \
             re.fullmatch(r'rtx4090-windows-cuda(?:12\.9\.2|13\.4\.3)-sm89-v1-(?:shard-[0-3]|package|vcpkg)', name) is not None
     return root == AREAS['native-artifacts'] and re.fullmatch(
@@ -439,6 +443,21 @@ def require_cache_writer(family, ref):
                                'rtx4090-linux-debian13-cuda12.9.2-sm89-v1') or
                 not os.environ.get('GITHUB_RUN_ID', '').isdecimal()):
             raise ValueError('Invalid RTX 4090 cache writer')
+        return
+    if workflow == 'spk-c/ninfer-all-rtx4090/.github/workflows/ci.yml':
+        cuda, arch = os.environ.get('CUDA_VERSION', ''), os.environ.get('ARCHS', '')
+        supported = {'12.9.2': ('70', '75', '80', '86', '89'),
+                     '13.4.3': ('75', '80', '86', '89', '120a')}
+        event = os.environ.get('GITHUB_EVENT_NAME')
+        actual_ref = os.environ.get('GITHUB_REF', '')
+        target = MASTER if event in ('schedule', 'workflow_dispatch') and actual_ref == MASTER else ci_target_ref()
+        if (os.environ.get('GITHUB_REPOSITORY') != 'spk-c/ninfer-all-rtx4090' or
+                target is None or ref != target or os.environ.get('GITHUB_JOB') != 'cuda' or
+                (event == 'pull_request' and os.environ.get('CI_CACHE_SAVES') != 'true') or
+                arch not in supported.get(cuda, ()) or
+                family != f'rtx4090-ci-linux-cuda{cuda}-sm{arch}-v1' or
+                not os.environ.get('GITHUB_RUN_ID', '').isdecimal()):
+            raise ValueError('Invalid RTX 4090 CI cache writer')
         return
     if workflow == 'iamwavecut/ninfer-all/.github/workflows/ci.yml':
         if (ref != ci_target_ref() or os.environ.get('GITHUB_JOB') != 'cuda' or
