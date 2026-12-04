@@ -1,0 +1,164 @@
+# Adapted from Neroued/ninfer 85ccbb83 (Apache-2.0) for RTX 4090.
+# See docs/neroued-sm89-roadmap.md for server settings and limits.
+schema_version: 1
+
+targets:
+  qwen4_text_c2:
+    protocol: openai_chat
+    base_url: http://127.0.0.1:8080/v1
+    model: qwen4-35b-a3b
+    max_concurrency: 2
+    request:
+      timeout_seconds: 86400
+      retries: 2
+      retry_interval_seconds: 10
+
+  qwen4_vision_c1:
+    protocol: openai_chat
+    base_url: http://127.0.0.1:8080/v1
+    model: qwen4-35b-a3b
+    max_concurrency: 1
+    request:
+      timeout_seconds: 86400
+      retries: 2
+      retry_interval_seconds: 10
+
+  qwen4_long_c1:
+    protocol: openai_chat
+    base_url: http://127.0.0.1:8080/v1
+    model: qwen4-35b-a3b
+    max_concurrency: 1
+    request:
+      timeout_seconds: 86400
+      retries: 2
+      retry_interval_seconds: 10
+
+suites:
+  gpqa_quick:
+    jobs:
+      - id: gpqa_diamond_quick
+        backend: evalscope
+        dataset: gpqa_diamond
+        target: qwen4_text_c2
+        repeats: 1
+        generation: &official_thinking_seeded
+          temperature: 1.0
+          top_p: 0.95
+          top_k: 20
+          presence_penalty: 0.0
+          frequency_penalty: 0.0
+          max_tokens: 16384
+          seed: 42
+          extra_body:
+            enable_thinking: true
+            min_p: 0.0
+        backend_args: &backend
+          seed: 42
+          few_shot_num: 0
+          judge_strategy: rule
+          dataset_hub: modelscope
+
+  text_full:
+    jobs:
+      - id: gpqa_diamond
+        backend: evalscope
+        dataset: gpqa_diamond
+        target: qwen4_text_c2
+        repeats: 4
+        generation: &official_thinking_independent
+          temperature: 1.0
+          top_p: 0.95
+          top_k: 20
+          presence_penalty: 0.0
+          frequency_penalty: 0.0
+          max_tokens: 16384
+          extra_body:
+            enable_thinking: true
+            min_p: 0.0
+        backend_args: *backend
+
+      - id: aime26
+        backend: evalscope
+        dataset: aime26
+        target: qwen4_text_c2
+        repeats: 3
+        generation: *official_thinking_independent
+        backend_args: *backend
+
+      - id: aime25
+        backend: evalscope
+        dataset: aime25
+        target: qwen4_text_c2
+        repeats: 3
+        generation: *official_thinking_independent
+        backend_args: *backend
+
+      - id: ifbench
+        backend: evalscope
+        dataset: ifbench
+        target: qwen4_text_c2
+        repeats: 1
+        generation:
+          <<: *official_thinking_seeded
+          max_tokens: 16384
+        backend_args: *backend
+
+  multimodal_full:
+    jobs:
+      - id: mmmu_pro
+        backend: evalscope
+        dataset: mmmu_pro
+        target: qwen4_vision_c1
+        repeats: 1
+        generation: &official_vision
+          <<: *official_thinking_seeded
+          max_tokens: 16384
+        backend_args:
+          <<: *backend
+          dataset_args:
+            extra_params:
+              dataset_format: standard (10 options)
+
+      - id: erqa
+        backend: evalscope
+        dataset: erqa
+        target: qwen4_vision_c1
+        repeats: 1
+        generation: *official_vision
+        backend_args: *backend
+
+      - id: real_world_qa
+        backend: evalscope
+        dataset: real_world_qa
+        target: qwen4_vision_c1
+        repeats: 1
+        generation: *official_vision
+        backend_args: *backend
+
+  long_context:
+    jobs:
+      - id: openai_mrcr
+        backend: evalscope
+        dataset: openai_mrcr
+        target: qwen4_long_c1
+        repeats: 1
+        generation:
+          <<: *official_thinking_seeded
+          max_tokens: 16384
+        backend_args:
+          <<: *backend
+          dataset_args:
+            extra_params:
+              needle_count: [8]
+              min_context_size: 32768
+              max_context_size: 98304
+
+runtime:
+  max_parallel_jobs: 1
+  runs_dir: eval/runs/qwen4-a3b
+  progress:
+    enabled: true
+    refresh_seconds: 2
+    heartbeat_seconds: 60
+  samples:
+    retention: all

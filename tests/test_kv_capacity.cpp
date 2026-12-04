@@ -146,6 +146,17 @@ int main() {
                           "every device"),
                       "missing free memory for a device was accepted");
 
+    auto fixed_split = split;
+    fixed_split.maximum_main_page_groups = fixed_split.minimum_main_page_groups;
+    const std::size_t below_headroom[] = {49};
+    failures += check(names_device(
+                          [&] {
+                              (void)ninfer::runtime::resolve_kv_capacity(
+                                  ninfer::KvCapacityPolicy::automatic(50), fixed_split, 2000,
+                                  below_headroom);
+                          }, "device 1"),
+                      "fixed-capacity curve accepted a rank below its headroom");
+
     // What each device keeps beyond the reservation for the KV asked for. Automatic capacity at 4
     // pages: device 0 needs 1000 + 2 * 100 + 50 of 2000, device 1 needs 500 + 2 * 300 + 50 of 1000.
     const std::size_t tight[] = {1000};

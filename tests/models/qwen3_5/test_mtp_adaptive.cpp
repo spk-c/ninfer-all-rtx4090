@@ -47,6 +47,20 @@ void survival_follows_acceptance() {
     require(rejecting.expected_tokens(5, 5) < 1.1F, "no acceptance expects only the bonus token");
 }
 
+void stale_draft_streaks_do_not_revive() {
+    MtpAdaptiveSignal signal;
+    for (int i = 0; i < 20; ++i) { signal.observe(7, 7); }
+    require(signal.confident_tail(7), "fresh tail confidence");
+    require(signal.strong_wide_prefix(), "fresh wide prefix");
+    for (int i = 0; i < 4; ++i) { signal.observe(1, 1); }
+    require(!signal.confident_tail(7), "expired tail confidence");
+    require(!signal.strong_wide_prefix(), "expired wide prefix");
+    signal.observe(7, 7);
+    require(!signal.confident_tail(7), "single sample revived an old streak");
+    for (int i = 0; i < 5; ++i) { signal.observe(7, 7); }
+    require(signal.confident_tail(7), "fresh evidence did not recover tail confidence");
+}
+
 void costs_are_measured_then_scaled() {
     MtpRoundCostModel costs;
     const float shape_one   = costs.cost(1, 1);
@@ -374,6 +388,7 @@ void the_gate_runs_the_faster_mode() {
 int main() {
     try {
         survival_follows_acceptance();
+        stale_draft_streaks_do_not_revive();
         costs_are_measured_then_scaled();
         the_controller_widens_and_narrows();
         the_masked_width_follows_survival_and_cost();

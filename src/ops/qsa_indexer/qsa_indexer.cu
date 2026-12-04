@@ -114,15 +114,28 @@ __device__ void norm_rope_row(float* values, DirectWeight weight, float eps, boo
 // One 128-thread CTA per block completing in the call: mean of its four raw keys (from the tail
 // or the projection), norm, rope at the block's first position. The grid covers every block a call
 // of `tokens` can complete; a CTA past the call's completed blocks has nothing to do.
-template <bool Yarn>
+template <bool Yarn, bool Single = false>
 __global__ void __launch_bounds__(kHeadDim)
     qsa_pool_kernel(const __nv_bfloat16* __restrict__ projection, const int* __restrict__ first,
                     int tokens, DirectWeight key_norm, float eps, bool unit_offset,
-                    const float* __restrict__ tail, int capacity, float* __restrict__ pooled,
+                    float* __restrict__ tail, int capacity, float* __restrict__ pooled,
                     const QsaRope rope) {
     __shared__ float row[kHeadDim];
     __shared__ float reduce[4];
     const int first_position = *first;
+    if constexpr (Single) {
+        // For one token, the two updates are mutually exclusive: either retain
+        // its raw key in the incomplete block, or finish and normalize the block.
+        // Never run this fused path for multiple tokens (the tail may alias the
+        // raw keys a simultaneously executing pooling CTA still needs).
+        const int slot = first_position % kBlock;
+        if (slot != kBlock - 1) {
+            const int d = threadIdx.x;
+            tail[slot * kHeadDim + d] =
+                __bfloat162float(projection[kHeads * kHeadDim + d]);
+            return;
+        }
+    }
     const int block          = first_position / kBlock + static_cast<int>(blockIdx.x);
     if (block >= (first_position + tokens) / kBlock || block >= capacity) { return; }
     const int d     = threadIdx.x;
@@ -751,12 +764,22 @@ void qsa_indexer_append(const Tensor& projection, const Tensor& first_position,
             "tail must be contiguous FP32 [128, 3]");
     const QsaRope rope        = make_rope(yarn);
     const std::int32_t tokens = projection.ne[1];
+    if (tokens == 1) {
+        auto* const append_kernel =
+            rope.scaled ? qsa_pool_kernel<true, true> : qsa_pool_kernel<false, true>;
+        append_kernel<<<1, kHeadDim, 0, stream>>>(
+            static_cast<const __nv_bfloat16*>(projection.data), first, tokens,
+            direct_weight(*weights.key_norm), eps, weights.unit_offset,
+            static_cast<float*>(tail.data), pooled.ne[1], static_cast<float*>(pooled.data), rope);
+        CUDA_CHECK(cudaGetLastError());
+        return;
+    }
     // A call of `tokens` positions completes at most tokens / 4 + 1 blocks, wherever it starts.
     auto* const pool_kernel = rope.scaled ? qsa_pool_kernel<true> : qsa_pool_kernel<false>;
     pool_kernel<<<tokens / kBlock + 1, kHeadDim, 0, stream>>>(
         static_cast<const __nv_bfloat16*>(projection.data), first, tokens,
         direct_weight(*weights.key_norm), eps, weights.unit_offset,
-        static_cast<const float*>(tail.data), pooled.ne[1], static_cast<float*>(pooled.data), rope);
+        static_cast<float*>(tail.data), pooled.ne[1], static_cast<float*>(pooled.data), rope);
     CUDA_CHECK(cudaGetLastError());
     qsa_tail_kernel<<<1, kHeadDim, 0, stream>>>(static_cast<const __nv_bfloat16*>(projection.data),
                                                 first, tokens, static_cast<float*>(tail.data));

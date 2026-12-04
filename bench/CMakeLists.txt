@@ -22,3 +22,25 @@ ninfer_stage_runtime_dlls(ninfer_gdn_replay_probe)
 add_executable(ninfer_causal_attention_probe EXCLUDE_FROM_ALL ops/causal_attention_probe_main.cpp)
 target_link_libraries(ninfer_causal_attention_probe PRIVATE ninfer_causal_softmax_attention_bench ninfer_ops)
 ninfer_stage_runtime_dlls(ninfer_causal_attention_probe)
+
+# Focused Qwen4 PLE and QSA microbenchmarks, build without the full benchmark bundle.
+add_executable(ninfer_ngram_ram_gather_probe EXCLUDE_FROM_ALL models/qwen4_exp/ngram_ram_gather.cpp)
+ninfer_internal_includes(ninfer_ngram_ram_gather_probe)
+target_link_libraries(ninfer_ngram_ram_gather_probe PRIVATE ninfer_model_loading)
+ninfer_stage_runtime_dlls(ninfer_ngram_ram_gather_probe)
+
+add_executable(ninfer_qsa_append_probe EXCLUDE_FROM_ALL models/qwen4_exp/qsa_append_graph.cpp)
+ninfer_internal_includes(ninfer_qsa_append_probe)
+target_link_libraries(ninfer_qsa_append_probe PRIVATE ninfer_ops)
+ninfer_stage_runtime_dlls(ninfer_qsa_append_probe)
+
+add_executable(ninfer_sampling_graph_probe EXCLUDE_FROM_ALL models/qwen4_exp/sampling_graph.cpp)
+ninfer_internal_includes(ninfer_sampling_graph_probe)
+target_link_libraries(ninfer_sampling_graph_probe PRIVATE ninfer_ops)
+ninfer_stage_runtime_dlls(ninfer_sampling_graph_probe)
+
+# Internal recurrent-route A/B probe; the public GDN benchmark remains the primary qualification.
+add_executable(ninfer_gdn_recurrent_graph_probe EXCLUDE_FROM_ALL models/qwen4_exp/gdn_recurrent_graph.cpp)
+ninfer_internal_includes(ninfer_gdn_recurrent_graph_probe)
+target_link_libraries(ninfer_gdn_recurrent_graph_probe PRIVATE ninfer_ops)
+ninfer_stage_runtime_dlls(ninfer_gdn_recurrent_graph_probe)

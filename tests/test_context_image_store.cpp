@@ -112,6 +112,24 @@ std::size_t on_disk(const std::filesystem::path& dir) {
     return n;
 }
 
+void check_physical_pressure_reclaim() {
+    Store store;
+    configure(store, 16, {}, false);
+    const auto a = prompt(100), b = prompt(200), c = prompt(300);
+    check(store.put(a, {}, PrefixReusePath::PrivateEndpoint, 100, save(100, 1)).has_value(),
+          "physical pressure initial image");
+    check(store.put(b, {}, PrefixReusePath::PrivateEndpoint, 200, save(200, 2)).has_value(),
+          "physical pressure second image");
+    const auto pinned = store.host_pinned();
+    store.stop_pinning_ahead(); // simulate a refused idle registration
+    check(store.put(c, {}, PrefixReusePath::PrivateEndpoint, 300, save(300, 3)).has_value(),
+          "cold resident reclaimed under physical pressure");
+    check(store.host_pinned() == pinned && store.host_used() == 8 * kPage,
+          "pressure reclaim did not grow pinned memory");
+    check(!loads(store, a, 100, 1) && loads(store, b, 200, 2) && loads(store, c, 300, 3),
+          "pressure reclaim preserved newest two images");
+}
+
 void check_host_budget() {
     // Two images fit in eight pages; a third drops the least recently used without a disk tier.
     Store store;
@@ -191,6 +209,27 @@ void check_disk_tier(const std::filesystem::path& root) {
         configure(store, 8, dir, true, "test-image2-other");
         check(store.images().empty(), "another profile's files are not indexed");
     }
+}
+
+void check_pressure_disk_restore(const std::filesystem::path& root) {
+    const auto dir = root / "pressure-disk";
+    const auto a = prompt(100), b = prompt(200);
+    Store store;
+    ContextImageStoreOptions options;
+    options.host_budget = 8 * kPage;
+    options.host_reserve = 4 * kPage;
+    options.disk_dir = dir;
+    options.disk_budget = 4 * kPage; // one image, not two
+    options.disk_restore = true;
+    store.configure(options, "pressure-disk", image_bytes, {});
+    store.pin_reserve();
+    (void)store.put(a, {}, PrefixReusePath::PrivateEndpoint, 100, save(100, 1));
+    store.stop_pinning_ahead();
+    (void)store.put(b, {}, PrefixReusePath::PrivateEndpoint, 200, save(200, 2));
+    check(on_disk(dir) == 1, "cold image spilled on physical pressure");
+    check(loads(store, a, 100, 1), "pressure restore protected its own disk file");
+    check(store.host_pinned() == 4 * kPage && store.host_used() == 4 * kPage,
+          "pressure restore reused existing pages");
 }
 
 void check_records(const std::filesystem::path& root) {
@@ -420,8 +459,10 @@ int main() {
         check_message_checkpoint();
         check_steps();
         check_host_budget();
+        check_physical_pressure_reclaim();
         check_pin_ahead();
         check_disk_tier(root);
+        check_pressure_disk_restore(root);
         check_records(root);
         check_cache_file(root);
     } catch (const std::exception& error) {

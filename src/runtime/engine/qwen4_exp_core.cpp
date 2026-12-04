@@ -1009,8 +1009,9 @@ struct Qwen4ExpCore::Impl {
             // its sequence ended, what a new request stores first), within a quarter of the
             // budget, pinned now rather than while the request that displaces them waits. Without
             // the memory, the store pins its pages as it needs them.
-            const std::uint64_t reserve = std::min<std::uint64_t>(
-                budget / 4, 2 * Store::page_rounded(i.executor->image_bytes(max_context)));
+            const std::uint64_t image_reserve =
+                Store::page_rounded(i.executor->image_bytes(max_context));
+            const std::uint64_t reserve = 2 * std::min(image_reserve, budget / 8);
             const std::string profile = profile_name(options);
             auto* executor            = i.executor.get();
             store.configure(
