@@ -47,6 +47,8 @@ ninfer setup
 | [Chocolatey](https://community.chocolatey.org/packages/ninfer-rtx4090) | `choco install ninfer-rtx4090` (after approval) | Windows |
 | [WinGet](https://github.com/microsoft/winget-pkgs/pull/496911) | `winget install --id SPKC.NInferRTX4090 --exact` (after approval) | Windows |
 
+For Docker, pull the current stable CUDA 13.4 image with `docker pull ghcr.io/spk-c/ninfer-all-rtx4090:latest`. Use `:cuda12.9` for the CUDA 12.9 runtime, or a versioned tag for reproducible deployments.
+
 **[Full installation and update guide →](docs/package-managers.md)** · [Driver and CUDA requirements](docs/package-managers.md#requirements) · [Manual downloads](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)
 
 npm requires Node.js 22+ and `tar`; PyPI requires Python 3.12+. Both select CUDA 12.9 or 13.4 automatically. Chocolatey and WinGet are subject to registry approval. The four portable release variants and their individual qualification levels are documented below.
