@@ -5,6 +5,28 @@ Neroued targets SM120a/SM121a and has diverged from our runtime. Port contracts 
 measured improvements, not entire commits. Preserve Windows and Linux, CUDA 12.9/13.4,
 GGUF/IQ and legacy v3 artifacts.
 
+## Follow-up sync: Neroued cbe31803
+
+Wavecut `083884f5` is merged, including the upstream RTX PRO 6000 Qwen4
+1M-context measurements (not RTX 4090 measurements).
+
+[Original context CPU optimization](https://github.com/Neroued/ninfer/commit/cbe31803add9fce93f6caab99389356713a5ba00):
+adapt the repeated victim-selection improvement to our independent image store.
+Build a single LRU heap for each reclaim operation (O(n + k log n) victim
+selection for k victims, instead of O(n*k)), retain original tie-breaking,
+and compact the image vector only once after logical reclaim. Apply the same
+heap selection to physical host pressure and disk-budget eviction. Keep the
+requested disk image protected throughout logical room-making as well as
+physical pin recovery. Multiple separate disk spills can still require
+separate disk heaps; no claim that the entire reclaim path is linear.
+
+Native Windows/CUDA host-cache tests pass, including multiple victims,
+physical pressure, and logical disk restore/export with only one disk image
+fitting. Neroued's history-directory, recovery scoring, session planner and
+reclaim-selection changes target a different runtime contract and are not
+directly imported. Their RTX 5090 latency measurements do not establish
+speedups for our store. Full-model long-context benchmarking remains pending.
+
 ## Phase 1: memory and CPU
 
 - [x] Audit PLE placement: our Qwen4 already supports `--ngram-residency ram|ram-hot|disk`.

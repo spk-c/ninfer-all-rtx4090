@@ -398,7 +398,8 @@ public:
         auto at = index(tokens, media);
         if (!at) { return std::nullopt; }
         if (images_[*at].pages.empty()) {
-            if (!make_room(page_rounded(images_[*at].bytes)) || !(at = index(tokens, media))) {
+            if (!make_room(page_rounded(images_[*at].bytes), &images_[*at]) ||
+                !(at = index(tokens, media))) {
                 return std::nullopt;
             }
             if (!read_file(images_[*at])) { return std::nullopt; }
@@ -489,7 +490,8 @@ public:
         auto at = index(tokens, media);
         if (!at) { throw std::invalid_argument("the host cache cannot hold the session"); }
         if (images_[*at].pages.empty() &&
-            (!make_room(page_rounded(images_[*at].bytes)) || !(at = index(tokens, media)) ||
+            (!make_room(page_rounded(images_[*at].bytes), &images_[*at]) ||
+             !(at = index(tokens, media)) ||
              !read_file(images_[*at]))) {
             throw std::invalid_argument("the session's image file is unreadable");
         }
@@ -674,19 +676,11 @@ private:
             }
             if (free_pages_.size() < count) {
                 if (!reclaim_on_pressure || host_pinned() < rounded) { return {}; }
-                while (free_pages_.size() < count) {
-                    Image* oldest = nullptr;
-                    for (auto& image : images_) {
-                        if (!image.pages.empty() &&
-                            (!oldest || image.last_used < oldest->last_used)) {
-                            oldest = &image;
-                        }
-                    }
-                    if (!oldest) { return {}; }
-                    write_file(*oldest, protected_image);
-                    give_back(*oldest);
-                    // Do not erase the vector here: read_file may hold an Image&.
+                if (!reclaim_host_pages(
+                        [&] { return free_pages_.size() >= count; }, protected_image)) {
+                    return {};
                 }
+                // Do not erase the vector here: read_file may hold an Image&.
             }
         }
         std::vector<std::byte*> pages(free_pages_.end() - std::ptrdiff_t(count), free_pages_.end());
@@ -704,23 +698,50 @@ private:
     // Brings the images in host pages within the budget with `bytes` more (whole pages): the
     // least recently used go to the disk tier, or are dropped without one. False when the budget
     // cannot hold `bytes` at all. Images may be dropped, so indices change.
-    bool make_room(std::uint64_t bytes) {
+    bool make_room(std::uint64_t bytes, const Image* protected_image = nullptr) {
         if (bytes > host_budget_) { return false; }
-        while (bytes > host_budget_ - host_used_) {
-            std::optional<std::size_t> oldest;
-            for (std::size_t i = 0; i < images_.size(); ++i) {
-                if (!images_[i].pages.empty() &&
-                    (!oldest || images_[i].last_used < images_[*oldest].last_used)) {
-                    oldest = i;
-                }
-            }
-            if (!oldest) { return false; }
-            write_file(images_[*oldest]);
-            give_back(images_[*oldest]);
-            drop_dead();
-        }
+        const bool fit = reclaim_host_pages(
+            [&] { return bytes <= host_budget_ - host_used_; }, protected_image);
+        // Compact once, after all victims are processed. No Image* survives compaction.
         drop_dead();
-        return true;
+        return fit;
+    }
+
+    // Heap ordering retains the original LRU tie-break (first vector entry).
+    // Building once is O(n); each next victim is O(log n), instead of rescanning
+    // all entries and moving the vector after each eviction. Pointers remain
+    // valid until the caller compacts the vector.
+    static bool newer_image(const Image* a, const Image* b) noexcept {
+        if (a->last_used != b->last_used) { return a->last_used > b->last_used; }
+        return a > b; // both refer to elements of images_
+    }
+
+    template <class Eligible, class Done, class Release>
+    bool reclaim_oldest(Eligible&& eligible, Done&& done, Release&& release) {
+        if (done()) { return true; }
+        std::vector<Image*> candidates;
+        for (auto& image : images_) {
+            if (eligible(image)) { candidates.push_back(&image); }
+        }
+        std::make_heap(candidates.begin(), candidates.end(), newer_image);
+        while (!done() && !candidates.empty()) {
+            std::pop_heap(candidates.begin(), candidates.end(), newer_image);
+            Image* oldest = candidates.back();
+            candidates.pop_back();
+            release(*oldest);
+        }
+        return done();
+    }
+
+    template <class Done>
+    bool reclaim_host_pages(Done&& done, const Image* protected_image) {
+        return reclaim_oldest(
+            [&](const Image& image) {
+                return &image != protected_image && !image.pages.empty();
+            }, std::forward<Done>(done), [&](Image& image) {
+                write_file(image, protected_image);
+                give_back(image);
+            });
     }
 
     void drop_dead() {
@@ -848,16 +869,13 @@ private:
         if (disk_dir_.empty() || !image.file.empty() || image.pages.empty()) { return; }
         const std::uint64_t size = record_bytes(image);
         if (size > disk_budget_) { return; }
-        while (disk_used_ > disk_budget_ - size) {
-            Image* oldest = nullptr;
-            for (Image& other : images_) {
-                if (&other != protected_image && !other.file.empty() &&
-                    (oldest == nullptr || other.last_used < oldest->last_used)) {
-                    oldest = &other;
-                }
-            }
-            if (oldest == nullptr) { return; }
-            remove_file(*oldest);
+        if (!reclaim_oldest(
+                [&](const Image& other) {
+                    return &other != protected_image && !other.file.empty();
+                },
+                [&] { return disk_used_ <= disk_budget_ - size; },
+                [&](Image& oldest) { remove_file(oldest); })) {
+            return;
         }
         if (sync_) { sync_(); }
         const auto path      = disk_dir_ / file_name(image);
