@@ -1,86 +1,242 @@
-# Package-manager distribution (RTX 4090)
+<div align="center">
 
-All distributions use the same verified SM89 native binaries from stable
-RTX4090 releases; no compilation and no bundled model weights. A compatible
-NVIDIA driver is required; Windows also requires the VC++ 2022 runtime.
-Linux native installs require the Debian runtime dependencies recorded in
-packages/multi.txt. See the [native release guide](release-archive-linux.md).
+# Install NInfer RTX 4090
+
+**Native CUDA inference · Windows & Linux · Six distribution channels**
+
+[![Release](https://img.shields.io/github/v/release/spk-c/ninfer-all-rtx4090?label=Release&color=76B900)](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)
+[![npm](https://img.shields.io/npm/v/ninfer-rtx4090?logo=npm&label=npm&color=CB3837)](https://www.npmjs.com/package/ninfer-rtx4090)
+[![PyPI](https://img.shields.io/pypi/v/ninfer-rtx4090?logo=pypi&label=PyPI&color=3775A9)](https://pypi.org/project/ninfer-rtx4090/)
+[![Distribution](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/package-distribution.yml/badge.svg)](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/package-distribution.yml)
+
+[Quick install](#installation) · [First run](#first-run) · [CUDA variants](#cuda-variants) · [Docker](#docker--ghcr) · [Troubleshooting](#troubleshooting) · [Publishing](#maintainer-publishing)
+
+</div>
+
+---
+
+## Choose your package manager
+
+Every channel uses the same verified **SM89 native release binaries**, optimized for the NVIDIA RTX 4090. No local compilation. Model weights are downloaded separately.
+
+| Distribution | Platform | CUDA | Availability |
+| :--- | :--- | :--- | :--- |
+| [![npm](https://img.shields.io/badge/npm-CB3837?logo=npm&logoColor=white&style=flat-square)](https://www.npmjs.com/package/ninfer-rtx4090) | Windows / Linux | Auto-select | Public |
+| [![PyPI](https://img.shields.io/badge/PyPI-3775A9?logo=pypi&logoColor=white&style=flat-square)](https://pypi.org/project/ninfer-rtx4090/) | Windows / Linux | Auto-select | Public |
+| [![Docker](https://img.shields.io/badge/Docker%20%2F%20GHCR-2496ED?logo=docker&logoColor=white&style=flat-square)](https://github.com/spk-c/ninfer-all-rtx4090/pkgs/container/ninfer-all-rtx4090) | Linux containers | 12.9 / 13.4 | Public |
+| [![Scoop](https://img.shields.io/badge/Scoop-3949AB?logo=windows&logoColor=white&style=flat-square)](#scoop) | Windows | 12.9 / 13.4 | Direct manifests |
+| [![Chocolatey](https://img.shields.io/badge/Chocolatey-80B5E3?logo=chocolatey&logoColor=white&style=flat-square)](https://community.chocolatey.org/packages/ninfer-rtx4090) | Windows | 12.9 | [Community review](https://community.chocolatey.org/packages/ninfer-rtx4090) |
+| [![WinGet](https://img.shields.io/badge/WinGet-0078D4?logo=windows&logoColor=white&style=flat-square)](https://github.com/microsoft/winget-pkgs/pull/496911) | Windows | 12.9 | [Catalog submission](https://github.com/microsoft/winget-pkgs/pull/496911) |
+
+> [!NOTE]
+> Chocolatey and WinGet require registry approval before normal installation. Follow the linked package or submission for the current status. Use npm, PyPI or [GitHub Releases](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) in the meantime.
+
+### Requirements
+
+- NVIDIA RTX 4090 (SM89), x64 Windows or Linux, and a compatible NVIDIA driver.
+- Windows: Microsoft Visual C++ 2022 runtime. Linux: runtime libraries listed in [`packages/multi.txt`](../packages/multi.txt); see the [native Linux release guide](release-archive-linux.md).
+- npm: Node.js 22+ and `tar`. PyPI: Python 3.12+.
+- Enough free disk space for the native binaries and your models.
 
 ## Installation
 
-The registry commands below become available only after the package has
-actually been published and approved by the relevant registry. Until then,
-use [GitHub Releases](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest).
+### npm
 
-| Channel | Command after publication |
-| --- | --- |
-| npm (Node 22+) | npm install -g ninfer-rtx4090 |
-| PyPI (Python 3.12+) | pip install ninfer-rtx4090 |
-| WinGet | winget install --id SPKC.NInferRTX4090 --exact |
-| Chocolatey | choco install ninfer-rtx4090 |
-| Scoop (CUDA 12.9) | scoop install https://github.com/spk-c/ninfer-all-rtx4090/releases/latest/download/ninfer-rtx4090.json |
-| Scoop (CUDA 13.4) | scoop install https://github.com/spk-c/ninfer-all-rtx4090/releases/latest/download/ninfer-rtx4090-cuda13.json |
+Recommended for Node.js developers and coding-agent environments.
 
-npm and pip provide the same launcher:
-- ninfer doctor: display GPU/driver and selected CUDA variant.
-- ninfer setup: download and verify the native archive.
-- ninfer serve [native server arguments]: run the native server.
-- ninfer benchmark / calibrate / perplexity [arguments]: run native commands.
-- ninfer --package-version: show the launcher package's pinned release.
-- ninfer update: show the appropriate package upgrade command and install the pinned version.
+```sh
+npm install -g ninfer-rtx4090
+ninfer doctor
+ninfer setup
+```
 
-They select CUDA 13.4 when nvidia-smi reports CUDA major 13 or later, else
-CUDA 12.9. Set NINFER_CUDA_VARIANT=12.9 or 13.4 to override the choice.
-The two wrappers share ~/.cache/ninfer-rtx4090 (NINFER_RTX4090_HOME overrides it);
-uninstalling a wrapper does not delete the native cache or downloaded models.
-The npm launcher requires tar (built into supported Windows releases and most Linux distributions).
-Do not install both npm and pip shims into the same PATH unless you intend to
-choose which one runs. WinGet and Chocolatey use CUDA 12.9; Scoop has both variants.
-Keep model data outside the package manager's installation directory.
+Upgrade with `npm install -g ninfer-rtx4090@latest`. Try without a global install: `npx ninfer-rtx4090 doctor`.
+
+### PyPI
+
+Recommended for Python and virtual environments.
+
+```sh
+python -m pip install ninfer-rtx4090
+ninfer doctor
+ninfer setup
+```
+
+Upgrade with `python -m pip install --upgrade ninfer-rtx4090`. Make sure `python` resolves to Python 3.12 or newer.
+
+### Scoop
+
+Install directly from the latest stable GitHub release. No custom bucket is required.
+
+**CUDA 12.9**
+
+```powershell
+scoop install https://github.com/spk-c/ninfer-all-rtx4090/releases/latest/download/ninfer-rtx4090.json
+```
+
+**CUDA 13.4**
+
+```powershell
+scoop install https://github.com/spk-c/ninfer-all-rtx4090/releases/latest/download/ninfer-rtx4090-cuda13.json
+```
+
+For direct manifests, uninstall the installed package and reinstall from the latest URL to upgrade. A managed Scoop bucket can provide normal bucket-based updates.
+
+### Chocolatey
+
+Available through the community repository after moderation:
+
+```powershell
+choco install ninfer-rtx4090 -y
+```
+
+Upgrade with `choco upgrade ninfer-rtx4090 -y`. [Package status](https://community.chocolatey.org/packages/ninfer-rtx4090).
+
+### WinGet
+
+Available through the Windows Package Manager catalog after approval:
+
+```powershell
+winget install --id SPKC.NInferRTX4090 --exact
+```
+
+Upgrade with `winget upgrade --id SPKC.NInferRTX4090 --exact`. [Initial catalog submission](https://github.com/microsoft/winget-pkgs/pull/496911).
+
+## First run
+
+The npm and PyPI packages are lightweight launchers. They select a native build, download its version-pinned archive, verify its size and SHA-256 checksum, and extract it to a shared cache. Native execution is local.
+
+| Command | Purpose |
+| :--- | :--- |
+| `ninfer doctor` | Inspect GPU/driver and selected CUDA variant |
+| `ninfer setup` | Download and verify the native build |
+| `ninfer --package-version` | Show the pinned launcher release |
+| `ninfer serve [args]` | Start the native inference server |
+| `ninfer benchmark [args]` | Run the native benchmark |
+| `ninfer calibrate [args]` | Run native calibration |
+| `ninfer perplexity [args]` | Run native perplexity evaluation |
+| `ninfer update` | Print the package upgrade command and prepare the currently pinned native build |
+
+Portable Windows packages expose the native executable names directly, such as `ninfer-serve` and `ninfer_bench`. Launcher-specific commands in this table apply to npm and PyPI.
+
+## CUDA variants
+
+| Native build | Windows x64 | Linux x64 |
+| :--- | :---: | :---: |
+| CUDA 12.9 / SM89 | Yes | Yes |
+| CUDA 13.4 / SM89 | Yes | Yes |
+
+npm and PyPI automatically select CUDA 13.4 if `nvidia-smi` reports CUDA major version 13 or later; otherwise they select CUDA 12.9. Ensure your driver supports the exact selected runtime. WinGet and Chocolatey use CUDA 12.9. Scoop and Docker let you choose explicitly.
+
+<details>
+<summary><strong>Override the CUDA selection or cache directory</strong></summary>
+
+**PowerShell**
+
+```powershell
+$env:NINFER_CUDA_VARIANT = "12.9"
+$env:NINFER_RTX4090_HOME = "D:\NInfer\cache"
+ninfer setup
+```
+
+**Linux shell**
+
+```bash
+export NINFER_CUDA_VARIANT=12.9
+export NINFER_RTX4090_HOME="$HOME/ninfer-cache"
+ninfer setup
+```
+
+Without an override, both launchers use `~/.cache/ninfer-rtx4090`. Uninstalling a launcher does not delete the native cache or downloaded models. Keep model data outside package-managed installation directories.
+
+</details>
 
 ## Docker / GHCR
 
-Versioned tags are vX.Y.Z-cuda12.9 and vX.Y.Z-cuda13.4. For example, after
-publishing v0.1.10:
+[![GHCR](https://img.shields.io/badge/Container%20registry-GHCR-181717?logo=github&logoColor=white)](https://github.com/spk-c/ninfer-all-rtx4090/pkgs/container/ninfer-all-rtx4090)
 
-~~~sh
+Use the NVIDIA Container Toolkit or Docker Desktop with GPU support. Images contain the SM89 build and native runtime, but no model weights.
+
+| Image tag | Runtime |
+| :--- | :--- |
+| `vX.Y.Z-cuda12.9` | CUDA 12.9 |
+| `vX.Y.Z-cuda13.4` | CUDA 13.4 |
+
+Example using release `v0.1.10`:
+
+```bash
+docker pull ghcr.io/spk-c/ninfer-all-rtx4090:v0.1.10-cuda13.4
+```
+
+Download a model into a persistent volume:
+
+```bash
 docker run --rm --gpus all -v ninfer-models:/models ghcr.io/spk-c/ninfer-all-rtx4090:v0.1.10-cuda13.4 download qwen38-27b
-docker run --rm --gpus all -p 127.0.0.1:8080:8080 -v ninfer-models:/models ghcr.io/spk-c/ninfer-all-rtx4090:v0.1.10-cuda13.4 run qwen38-27b
-~~~
+```
 
-Install NVIDIA Container Toolkit or configure Docker Desktop GPU access first.
-The images contain only the SM89 build and native runtime, not model weights.
+Start inference with the same model volume and a localhost-only port:
+
+```bash
+docker run --rm --gpus all -p 127.0.0.1:8080:8080 -v ninfer-models:/models ghcr.io/spk-c/ninfer-all-rtx4090:v0.1.10-cuda13.4 run qwen38-27b
+```
+
+## Troubleshooting
+
+| Symptom | What to check |
+| :--- | :--- |
+| GPU or driver not detected | Run `nvidia-smi` and, for launchers, `ninfer doctor` |
+| CUDA runtime mismatch | Update the NVIDIA driver or select CUDA 12.9 explicitly |
+| Windows DLL error | Install the VC++ 2022 runtime |
+| Linux missing library | See the [native release guide](release-archive-linux.md) |
+| Wrong `ninfer` on PATH | Use `Get-Command ninfer -All` on PowerShell or `type -a ninfer` on Linux |
+| Download or checksum failure | Check network connectivity and free disk space; use official release assets |
+| Package not found | Check registry approval, runtime prerequisites and package name |
+
+> [!TIP]
+> Install only one launcher into the same PATH unless you intentionally want to switch between them. The npm and PyPI caches can be shared.
 
 ## Maintainer publishing
 
-Run the **RTX 4090 package distribution** workflow from master with the stable
-tag and publish=true. A human release promotion triggers it; a daily fallback checks the latest stable release for missing distribution metadata. Explicit dispatch can backfill a release or retry registry publishing.
+<details>
+<summary><strong>Release pipeline, registry authorization and targeted backfills</strong></summary>
 
-The prepare job checks GitHub asset digests, original SHA256 manifests,
-BUILD-INFO identity and internal checksums for all four builds, creates
-Windows ZIPs for portable package managers and publishes versioned GHCR images.
-It uploads Scoop manifests as release assets; the package-distribution workflow
-artifact includes npm, Python, WinGet, Scoop and Chocolatey packaging sources.
-It refuses to overwrite an existing different release asset.
+### Release pipeline
 
-The first publication needs registry-side authorization:
-- npm: register/claim ninfer-rtx4090 under the maintainer account; configure
-  Trusted Publishing for repository spk-c/ninfer-all-rtx4090,
-  workflow package-distribution.yml, environment npm; set repository variable
-  NINFER_PUBLISH_NPM=true after setup. Initial package publication may require
-  an authenticated manual npm publish.
-- PyPI: configure pending/existing Trusted Publisher for the same repository
-  and workflow, environment pypi; set NINFER_PUBLISH_PYPI=true.
-- Chocolatey: configure secret CHOCO_API_KEY in environment chocolatey;
-  set NINFER_PUBLISH_CHOCO=true. Community moderation still applies.
-- WinGet: submit the generated three YAML files as a PR to
-  microsoft/winget-pkgs under manifests/s/SPKC/NInferRTX4090/X.Y.Z,
-  after running winget validate on the files. Each update needs registry approval.
-- Scoop: use the direct release manifest URLs; optional community bucket
-  inclusion requires separate approval. Update with scoop uninstall/install
-  or a managed bucket carrying the new manifest.
-- GHCR: set package visibility to public after the initial push if not already
-  public. Test pulling anonymously and running on a real RTX 4090.
+Stable RTX4090 releases trigger the [RTX 4090 package distribution workflow](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/package-distribution.yml). A daily fallback checks for missing distribution metadata. The prepare job validates GitHub asset digests, original SHA-256 manifests, BUILD-INFO identity and internal checksums for all four builds. It creates portable Windows ZIPs, publishes versioned GHCR images and uploads Scoop manifests. Existing different release assets are not overwritten.
 
-No registry token belongs in Git. Keep publishing disabled until the
-corresponding identity and package name have been confirmed.
+The `package-distribution` artifact contains npm, Python, WinGet, Scoop and Chocolatey packaging sources.
+
+### Registry configuration
+
+| Channel | Authorization | Release behavior |
+| :--- | :--- | :--- |
+| npm | Trusted Publishing; environment `npm`; `NINFER_PUBLISH_NPM=true` | Automated publish; first claim may require manual authentication |
+| PyPI | Trusted Publisher; environment `pypi`; `NINFER_PUBLISH_PYPI=true` | Automated publish |
+| Chocolatey | `CHOCO_API_KEY` environment secret; environment `chocolatey`; `NINFER_PUBLISH_CHOCO=true` | Automated submission; moderation applies |
+| GHCR | GitHub Actions package permissions; public visibility | Versioned container images |
+| Scoop | GitHub release assets | Generated manifests; community bucket inclusion is separate |
+| WinGet | PR to `microsoft/winget-pkgs` | Each version requires catalog approval |
+
+For npm and PyPI, the trusted workflow is `package-distribution.yml` in `spk-c/ninfer-all-rtx4090`. Never commit registry credentials to Git. Enable publishing only after confirming the registry identity and package name.
+
+### Manual dispatch
+
+Run from `master` with a stable release tag:
+
+```bash
+gh workflow run package-distribution.yml --ref master -f tag=rtx4090-v0.1.10 -f publish=true
+```
+
+For a targeted registry backfill, set `registry` to `npm`, `pypi` or `chocolatey` and optionally `reuse_run` to a successful master distribution run ID with an unexpired artifact. The workflow compares the artifact metadata against the published release before reuse. Only dispatch a publication for a version not yet present in the target registry.
+
+For WinGet, validate the generated YAML files with `winget validate --manifest <path>`, use the current required schema, test installation, then submit the three files under `manifests/s/SPKC/NInferRTX4090/X.Y.Z`. Test anonymous GHCR pulls and GPU execution on a real RTX 4090.
+
+</details>
+
+---
+
+<div align="center">
+
+**[Back to NInfer](../README.md) · [Latest release](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) · [Report an issue](https://github.com/spk-c/ninfer-all-rtx4090/issues)**
+
+</div>
