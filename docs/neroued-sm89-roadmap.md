@@ -38,8 +38,10 @@ GGUF/IQ and legacy v3 artifacts.
   compare existing fused control path, implement only missing Ada-compatible logic.
 - [ ] [Fused execution](https://github.com/Neroued/ninfer/commit/b6d18d47):
   measure HC/GDN/PLE/QSA kernel launch and memory costs before porting; preserve numerical oracle.
-- [ ] [Sparse QSA](https://github.com/Neroued/ninfer/commit/2d1eba3c):
-  implement and test Ada block-union/split routes, including long-context, short batches and fallback.
+- [x] QSA single-token append fusion: one CUDA graph node instead of two; existing FP64
+  oracle and graph replay test passed on SM89.
+- [ ] [Sparse QSA block-union](https://github.com/Neroued/ninfer/commit/2d1eba3c):
+  additional Ada block-union/split routes require a separate algorithm port and benchmarks.
 - [ ] [Vocabulary sampling](https://github.com/Neroued/ninfer/commit/afeab9fc9):
   profile scratch use and top-k, retain greedy/token acceptance and seeded sampling contracts.
 - [ ] Benchmark DSpark/DFlash2/MTP against unchanged baseline on each applicable model.
@@ -65,6 +67,25 @@ Reproduce with `bench/models/qwen4_exp/ngram_ram_gather.cpp` linked to
 `src` and `include`, build with C++20 and optimizations. Compare baseline and
 changed ngram_table.cpp with the same compiler, using an identical 75,497,472-byte
 file (e.g. Python `bytes(range(256)) * (72 * 4096)`).
+
+## Measured QSA single-token append
+
+RTX 4090, Windows, CUDA 13.4, sm_89. Two alternating before/after runs, each
+capturing 256 append calls in one graph; ten warmups and 33 timed replays.
+The existing FP64 oracle and changed-position graph replay suite passed.
+
+| Position mod 4 | Baseline median us | Fused median us | CUDA nodes |
+| --- | --- | --- | --- |
+| 0 | 1.7960 / 1.6440 | 0.8600 / 0.8600 | 2 -> 1 |
+| 1 | 1.7960 / 1.6436 | 0.8600 / 0.8600 | 2 -> 1 |
+| 2 | 1.7960 / 1.6439 | 0.8600 / 0.8600 | 2 -> 1 |
+| 3 | 2.5960 / 2.3753 | 1.6600 / 1.6626 | 2 -> 1 |
+
+A single append either retains a raw key or completes a pooled block, never
+both. Multi-token prefill/verification retains the existing two-kernel order
+to avoid overwriting keys before a pooling CTA reads them.
+Reproduce with `bench/models/qwen4_exp/qsa_append_graph.cpp` linked to the
+SM89 ops and core libraries. These are isolated append times, not model tok/s.
 
 ## Evaluation
 
