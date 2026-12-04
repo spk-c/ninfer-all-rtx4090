@@ -9,6 +9,8 @@
 
 #include "ops/kernel/sampling_device.cuh"
 
+#include <type_traits>
+
 namespace ninfer::ops {
 
 template <typename Logit>
@@ -115,7 +117,13 @@ __launch_bounds__(kSamplerBlock) __global__
     const SamplingConfig cfg = cfg_ptr[col];
     if (partial == 0 && threadIdx.x == 0) { workspace.group_done[col] = 0; }
 
-    __shared__ typename SamplingPartialSort::TempStorage sort_storage;
+    // Reuse the compact BF16 candidate selector used by speculative sampling.
+    // The full-width sort is retained for FP32 and adjusted logits.
+    union PartialStorage {
+        typename SamplingPartialSort::TempStorage full;
+        SamplingBf16TileTopKStorage compact;
+    };
+    __shared__ PartialStorage sort_storage;
     __shared__ unsigned long long greedy_warp_keys[kSamplerBlock / 32];
     unsigned long long keys[kSamplerItemsPerThread];
 
@@ -125,6 +133,24 @@ __launch_bounds__(kSamplerBlock) __global__
     const int cap           = greedy ? 1 : sampling_candidate_cap(cfg, token_domain);
     const std::int64_t base = static_cast<std::int64_t>(col) * physical_rows;
     const int tile_start    = partial * kSamplerPartialTileItems;
+    if constexpr (std::is_same_v<Logit, __nv_bfloat16>) {
+        // The compact warp merge wins at small caps; the original block sort
+        // is faster at large caps (measured on SM89).
+        if (!greedy && !penalties && cap > 1 && cap <= 20) {
+            unsigned int compact[kSamplerItemsPerThread];
+#pragma unroll
+            for (int item = 0; item < kSamplerItemsPerThread; ++item) {
+                const int tile_index = item * blockDim.x + threadIdx.x;
+                const int v = tile_start + tile_index;
+                compact[item] = v < token_domain
+                    ? sampling_bf16_tile_sort_key(logits[base + v], tile_index)
+                    : 0u;
+            }
+            sampling_store_bf16_tile_topk(compact, cap, tile_start, workspace, col, partial,
+                                          sort_storage.compact);
+            return;
+        }
+    }
 #pragma unroll
     for (int item = 0; item < kSamplerItemsPerThread; ++item) {
         const int v = tile_start + item * blockDim.x + threadIdx.x;
@@ -136,7 +162,7 @@ __launch_bounds__(kSamplerBlock) __global__
             keys[item] = 0ull;
         }
     }
-    if (greedy) {
+    if (cap == 1) {
         unsigned long long best = keys[0];
 #pragma unroll
         for (int item = 1; item < kSamplerItemsPerThread; ++item) {
@@ -149,7 +175,7 @@ __launch_bounds__(kSamplerBlock) __global__
         }
         return;
     }
-    SamplingPartialSort(sort_storage).Sort(keys, SamplingKeyGreater{});
+    SamplingPartialSort(sort_storage.full).Sort(keys, SamplingKeyGreater{});
 
 #pragma unroll
     for (int item = 0; item < kSamplerItemsPerThread; ++item) {

@@ -33,3 +33,8 @@ add_executable(ninfer_qsa_append_probe EXCLUDE_FROM_ALL models/qwen4_exp/qsa_app
 ninfer_internal_includes(ninfer_qsa_append_probe)
 target_link_libraries(ninfer_qsa_append_probe PRIVATE ninfer_ops)
 ninfer_stage_runtime_dlls(ninfer_qsa_append_probe)
+
+add_executable(ninfer_sampling_graph_probe EXCLUDE_FROM_ALL models/qwen4_exp/sampling_graph.cpp)
+ninfer_internal_includes(ninfer_sampling_graph_probe)
+target_link_libraries(ninfer_sampling_graph_probe PRIVATE ninfer_ops)
+ninfer_stage_runtime_dlls(ninfer_sampling_graph_probe)

@@ -35,15 +35,20 @@ GGUF/IQ and legacy v3 artifacts.
 ## Phase 2: SM89 performance
 
 - [ ] [GDN register recurrence](https://github.com/Neroued/ninfer/commit/65676ce0):
-  compare existing fused control path, implement only missing Ada-compatible logic.
+  reviewed: current recurrent.cuh already keeps decode state in registers; Neroued's
+  remaining chunked recurrence rewrite has different layout/precision contracts and
+  is not a drop-in Ada optimization. Separate prefill qualification required.
 - [ ] [Fused execution](https://github.com/Neroued/ninfer/commit/b6d18d47):
   measure HC/GDN/PLE/QSA kernel launch and memory costs before porting; preserve numerical oracle.
 - [x] QSA single-token append fusion: one CUDA graph node instead of two; existing FP64
   oracle and graph replay test passed on SM89.
 - [ ] [Sparse QSA block-union](https://github.com/Neroued/ninfer/commit/2d1eba3c):
   additional Ada block-union/split routes require a separate algorithm port and benchmarks.
-- [ ] [Vocabulary sampling](https://github.com/Neroued/ninfer/commit/afeab9fc9):
-  profile scratch use and top-k, retain greedy/token acceptance and seeded sampling contracts.
+- [x] [Vocabulary sampling](https://github.com/Neroued/ninfer/commit/afeab9fc9):
+  reuse the speculative compact BF16 partial selector for unpenalized ordinary sampling
+  at caps 2-20, use a reduction instead of a sort at cap 1, retain the original large-cap
+  and adjusted-logit routes. Full BF16/FP32 sampling oracle passed on SM89. The upstream
+  cross-model vocabulary API rewrite and workspace redesign remain outside this patch.
 - [ ] Benchmark DSpark/DFlash2/MTP against unchanged baseline on each applicable model.
 - [x] Avoid native NVFP4/TMA/SM120-only code on SM89. No architecture-specific code imported.
 
@@ -88,6 +93,32 @@ to avoid overwriting keys before a pooling CTA reads them.
 Build the opt-in target `ninfer_qsa_append_probe` with benchmarks enabled,
 or reproduce with `bench/models/qwen4_exp/qsa_append_graph.cpp` linked to the
 SM89 ops and core libraries. These are isolated append times, not model tok/s.
+
+## Measured ordinary vocabulary sampling
+
+RTX 4090, Windows, CUDA 13.4, sm_89; BF16 logits with 248077 vocabulary
+entries (physical stride 248320), temperature 0.6, no penalties. Fixed random
+inputs and seeds. Each graph contains 32 sample calls, ten warmups and 33
+timed replays. Values below are medians from two alternating A/B runs
+(microseconds per sample call). Returned token IDs were identical.
+
+| Batch | Top-k | Baseline us | Optimized us |
+| --- | --- | --- | --- |
+| 1 | 1 | 10.112 / 9.309 | 4.704 / 4.732 |
+| 2 | 1 | 14.907 / 13.664 | 5.472 / 5.495 |
+| 8 | 1 | 38.528 / 38.496 | 9.342 / 9.280 |
+| 1 | 20 | 15.104 / 13.823 | 13.312 / 13.344 |
+| 2 | 20 | 18.240 / 18.334 | 17.214 / 17.152 |
+| 8 | 20 | 43.584 / 43.776 | 31.744 / 31.742 |
+| 1 | 64 | 26.463 / 24.160 | 24.118 / 24.192 |
+| 2 | 64 | 28.576 / 28.576 | 28.573 / 28.672 |
+| 8 | 64 | 54.617 / 54.688 | 54.650 / 54.523 |
+
+The compact selector was slower at cap 64 in the initial screen, so that
+route still uses the original full sort. Small-cap measurements are not
+end-to-end model speedups. The test includes BF16/FP32 numerical oracles,
+masks, token counts and stochastic draws. Reproduce via the opt-in target
+`ninfer_sampling_graph_probe`. No change to speculative acceptance contracts.
 
 ## Evaluation
 
