@@ -183,6 +183,24 @@ int run() {
             }
     if (direct_skipped) { std::cout << "SKIP direct I/O: the file system has none\n"; }
 
+    // Fully resident batches bypass the I/O workers after startup. Empty
+    // batches and rejected submissions must leave the next gather usable.
+    {
+        NgramTableReader reader(split_layout, {.residency = NgramResidency::Ram, .depth = 8});
+        reader.submit({}, {});
+        refused<std::logic_error>([&] { reader.submit({}, {}); }, "empty batch in flight");
+        reader.wait();
+        std::vector<std::uint8_t> out(expected.size());
+        refused<std::invalid_argument>([&] { reader.submit(ids, std::span(out).first(1)); },
+                                       "wrong resident output size");
+        reader.read_rows(ids, out);
+        require(out == expected, "resident fast path changed rows");
+        auto stats = reader.counters();
+        require(stats.batches == 2 && stats.rows == ids.size() &&
+                    stats.resident_rows == ids.size(), "resident fast path counters");
+    }
+
+
     // A small budget forces eviction rather than relying on enough room for the table. Exercise
     // duplicate reads, the split row, concurrent misses, and reuse after the files served them.
     for (const auto io : {NgramIo::Buffered, NgramIo::Direct, NgramIo::Mapped}) {

@@ -45,6 +45,7 @@ public:
                 stale_rounds_[position] = 0;
             } else if (stale_rounds_[position] != UINT8_MAX) {
                 ++stale_rounds_[position];
+                if (stale_rounds_[position] >= kStaleRounds) { success_streak_[position] = 0; }
             }
         }
     }
@@ -61,7 +62,7 @@ public:
             float estimate = kPriorSurvival[position] +
                              evidence * (0.75F * fast_[position] + 0.25F * slow_[position] -
                                          kPriorSurvival[position]);
-            if ((observations_[position] == 0 || stale_rounds_[position] >= 4) && position != 0) {
+            if ((observations_[position] == 0 || stale_rounds_[position] >= kStaleRounds) && position != 0) {
                 const float continuation = success_streak_[position - 1U] >= 2 ? 0.85F : 0.60F;
                 estimate                 = std::max(estimate, previous * continuation);
             }
@@ -74,13 +75,14 @@ public:
 
     [[nodiscard]] bool confident_tail(std::uint32_t window) const noexcept {
         return window != 0 && window <= kAdaptiveMtpMaximumDrafts &&
+               stale_rounds_[window - 1U] < kStaleRounds &&
                success_streak_[window - 1U] >= kWideningSuccessStreak;
     }
 
     [[nodiscard]] bool strong_wide_prefix() const noexcept {
         constexpr std::array<float, 3> thresholds{0.75F, 0.60F, 0.45F};
         for (std::size_t position = 0; position < thresholds.size(); ++position) {
-            if (observations_[position] < 4 ||
+            if (observations_[position] < 4 || stale_rounds_[position] >= kStaleRounds ||
                 0.75F * fast_[position] + 0.25F * slow_[position] < thresholds[position]) {
                 return false;
             }
@@ -89,6 +91,7 @@ public:
     }
 
 private:
+    static constexpr std::uint8_t kStaleRounds = 4;
     static constexpr float kFastAlpha                    = 0.375F;
     static constexpr float kSlowAlpha                    = 0.125F;
     static constexpr std::uint8_t kWideningSuccessStreak = 6;

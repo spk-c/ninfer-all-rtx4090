@@ -46,6 +46,16 @@ class ConfigTest(unittest.TestCase):
                 config.suite("test").jobs[0].generation["parallel_tool_calls"]
             )
 
+    def test_rtx4090_qwen4_profile(self):
+        path = Path(__file__).resolve().parents[1] / "configs" / "qwen4_35b_a3b_rtx4090.yaml"
+        config = load_config(path)
+        self.assertEqual(config.target("qwen4_text_c2").max_concurrency, 2)
+        self.assertEqual(config.target("qwen4_vision_c1").max_concurrency, 1)
+        self.assertEqual(config.target("qwen4_long_c1").max_concurrency, 1)
+        for suite_name in ("gpqa_quick", "text_full", "multimodal_full", "long_context"):
+            for job in config.suite(suite_name).jobs:
+                self.assertLessEqual(job.generation["max_tokens"], 16384)
+
     def test_rejects_literal_api_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

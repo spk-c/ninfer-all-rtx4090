@@ -44,6 +44,8 @@ The 260K profile uses the exact local 35B tokenizer and leaves more than 2K nati
 for chat framing and its bounded 512-token answer. All profiles use rule scoring and explicitly
 disable thinking so the observable answer is the retrieved needle.
 
+The [RTX 4090 Qwen4 profile](configs/qwen4_35b_a3b_rtx4090.yaml) adds text, vision and long-context suites with conservative concurrency and output budgets; see the [SM89 backport roadmap](../docs/neroued-sm89-roadmap.md) for capacity and validation requirements.
+
 A target defines the model service:
 
 ```yaml

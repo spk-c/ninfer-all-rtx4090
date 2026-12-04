@@ -722,6 +722,8 @@ NgramTableReader::NgramTableReader(NgramTableLayout layout, const NgramReadOptio
     pool_ = std::make_unique<ReadPool>(options_.depth, "n-gram rows");
     if (options_.residency == NgramResidency::Ram) {
         load_resident();
+        // Startup I/O workers are no longer needed for a fully resident table.
+        pool_.reset();
     } else if (options_.residency == NgramResidency::RamHot) {
         load_hot();
     } else if (options_.budget_bytes != 0) {
@@ -900,7 +902,8 @@ std::int64_t NgramTableReader::hot_slot(std::uint64_t row) const noexcept {
 void NgramTableReader::submit(std::span<const std::uint64_t> row_ids, std::span<std::uint8_t> out) {
     if (pending_) { throw std::logic_error("n-gram table: a batch is in flight"); }
     const std::size_t rb = layout_.row_bytes;
-    if (out.size() != row_ids.size() * rb) {
+    if (row_ids.size() > std::numeric_limits<std::size_t>::max() / rb ||
+        out.size() != row_ids.size() * rb) {
         throw std::invalid_argument("n-gram table: output size mismatch");
     }
     for (const std::uint64_t row : row_ids) {
@@ -910,6 +913,20 @@ void NgramTableReader::submit(std::span<const std::uint64_t> row_ids, std::span<
         }
     }
     batch_start_ = std::chrono::steady_clock::now();
+    if (options_.residency == NgramResidency::Ram) {
+        // Fully resident PLE is an indexed gather, not an I/O job. Avoid cache
+        // bookkeeping and the read-pool mutex on every autoregressive step.
+        const auto* base = resident_->data();
+        for (std::size_t i = 0; i < row_ids.size(); ++i) {
+            std::memcpy(out.data() + i * rb, base + row_ids[i] * rb, rb);
+        }
+        rows_.fetch_add(row_ids.size(), std::memory_order_relaxed);
+        resident_hits_.fetch_add(row_ids.size(), std::memory_order_relaxed);
+        batch_ids_ = row_ids;
+        batch_out_ = out;
+        pending_ = true;
+        return;
+    }
     misses_.clear();
     admissions_.clear();
     copies_.clear();
@@ -927,9 +944,7 @@ void NgramTableReader::submit(std::span<const std::uint64_t> row_ids, std::span<
             continue;
         }
         std::int64_t slot = -1;
-        if (options_.residency == NgramResidency::Ram) {
-            slot = static_cast<std::int64_t>(row_ids[i]);
-        } else if (options_.residency == NgramResidency::RamHot && resident_) {
+        if (options_.residency == NgramResidency::RamHot && resident_) {
             slot = hot_slot(row_ids[i]);
         }
         if (slot < 0) {
@@ -1027,7 +1042,7 @@ void NgramTableReader::wait() {
     pending_ = false;
     std::exception_ptr failure;
     try {
-        pool_->finish();
+        if (pool_) { pool_->finish(); }
     } catch (...) { failure = std::current_exception(); }
     if (!failure) {
         const std::size_t rb = layout_.row_bytes;
