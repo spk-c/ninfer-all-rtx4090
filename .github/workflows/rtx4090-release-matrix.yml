@@ -104,6 +104,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ needs.source.outputs.revision }}
           persist-credentials: false
       - uses: actions/download-artifact@v8
         with:

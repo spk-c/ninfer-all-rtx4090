@@ -46,6 +46,13 @@ def gh(*args):
     return subprocess.check_output(['gh', *args], text=True)
 
 
+def release_highlights(tag, root=Path(".")):
+    if not re.fullmatch(r'rtx4090-v\d+\.\d+\.\d+', tag):
+        raise ValueError('Invalid release notes tag')
+    notes = root / 'docs' / 'releases' / f'{tag}.md'
+    return notes.read_text(encoding='utf-8').strip() if notes.is_file() else ''
+
+
 def main():
     root = Path(sys.argv[1])
     tag, revision = os.environ['RELEASE_TAG'], os.environ['SOURCE_REVISION']
@@ -67,9 +74,12 @@ def main():
              '', '| Platform | CUDA | Archive | SHA-256 manifest |', '| --- | --- | --- | --- |']
     url = f'https://github.com/{repo}/releases/download/{tag}/'
     for platform, cuda, manifest, volumes in groups:
-        parts = ' · '.join(f'[{p.name.rsplit(".", 1)[-1]}]({url}{p.name})' for p in volumes)
+        parts = ' Â· '.join(f'[{p.name.rsplit(".", 1)[-1]}]({url}{p.name})' for p in volumes)
         notes.append(f'| {platform.title()} x64 | {cuda} | {parts} | [SHA-256]({url}{manifest.name}) |')
     notes += ['', 'Linux targets Debian 13 (glibc 2.41 or newer). Download only one variant and all its volumes.']
+    highlights = release_highlights(tag)
+    if highlights:
+        notes.extend(['', highlights])
     Path('matrix-release-notes.md').write_text('\n'.join(notes) + '\n', encoding='utf-8')
     gh('release', 'create', tag, '-R', repo, '--verify-tag', '--draft', '--prerelease',
        '--title', f'NInfer RTX 4090 {tag} - Windows/Linux CUDA 12.9/13.4 (GPU unverified)',

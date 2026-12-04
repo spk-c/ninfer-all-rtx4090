@@ -27,6 +27,17 @@ class ReleaseMatrixTests(unittest.TestCase):
             (root / f'SHA256SUMS-{base}.txt').write_text(
                 f'{hashlib.sha256(volume.read_bytes()).hexdigest()}  {volume.name}\n')
 
+    def test_versioned_release_highlights_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            notes = root / "docs" / "releases"
+            notes.mkdir(parents=True)
+            (notes / "rtx4090-v0.1.11.md").write_text("## Highlights\nQwen4", encoding="utf-8")
+            self.assertEqual(PUB.release_highlights("rtx4090-v0.1.11", root), "## Highlights\nQwen4")
+            self.assertEqual(PUB.release_highlights("rtx4090-v0.1.10", root), "")
+            with self.assertRaises(ValueError):
+                PUB.release_highlights("../README", root)
+
     def test_exact_four_variants_and_checksums(self):
         with tempfile.TemporaryDirectory() as d:
             root = pathlib.Path(d)

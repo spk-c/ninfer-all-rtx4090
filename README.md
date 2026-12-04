@@ -76,7 +76,7 @@ If you use NInfer-all RTX 4090 or want to follow its development, consider starr
 | --- | --- |
 | Native GPU target | Ada Lovelace, compute capability 8.9, native `sm_89`; Windows CUDA 13.4 qualified, Windows/Linux CUDA 12.9 and Linux CUDA 13.4 compatibility packages |
 | Local LLM serving | OpenAI- and Anthropic-compatible APIs, CLI and model-specific launch profiles |
-| Model families | Qwen3.5/3.6/3.8, Flash-Next, Ternary Bonsai 2/2.5, Gemma 4, Flint, DeepSeek-V4.1 and Inkling 2 via upstream |
+| Model families | Qwen3.5/3.6/3.8, Flash-Next, Qwen4-35B-A3B and dense Qwen4 implementation, Ternary Bonsai 2/2.5, Gemma 4, Flint, DeepSeek-V4.1, Hy4-Flash and Inkling 2; model-specific qualification varies |
 | Speculative decoding | DFlash2, DSpark, MTP and other model-dependent draft backends; measured draft-width and prefill tuning |
 | Quantization and memory | GGUF conversion, IQ3_S/IQ4_XS, quantized KV cache, hybrid prefix caching and model-dependent host/disk expert residency |
 | Built-in monitoring | Read-only browser dashboard, live token rates, NVIDIA GPU sensors, DFlash2 acceptance, KV occupancy and request metadata |
@@ -244,6 +244,8 @@ not general serving rates or cross-engine comparisons. Experimental graphs and c
 One observed request per length with 2,048 output tokens; not comparable to the separate Engine or Inkling benchmarks. [Full report](https://huggingface.co/SPK1337/Huihui-Qwen3.8-27B-Swift1.5-Abliterated-IQ3S-DFlash2-NInfer/blob/main/BENCHMARK.md). [Machine-readable chart data](docs/performance/public-benchmarks-v018.json).
 
 ## Release and development status
+
+- **v0.1.11 candidate:** [release highlights](docs/releases/rtx4090-v0.1.11.md): Qwen4-35B-A3B with MTP/DFlash2, dense Qwen4 implementation, Hy4-Flash, SM89 PLE/QSA/sampling and context-cache improvements, and parallel CUDA CI. Four-variant release pipeline; exact-archive RTX 4090 qualification remains separate. v0.1.10 remains the stable download until promotion.
 
 - **v0.1.3:** published portable Windows archive verified on a real RTX 4090 with two successful real-model smoke requests. [Verification evidence](docs/releases/rtx4090-v0.1.3-gpu-verification.md).
 - **v0.1.10:** [latest stable release](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.10), locally GPU-qualified native SM89 CUDA 13.4. 384 native tests passed, 56 historical skips, no failures or new skips; extracted fixed-196K mixed-Vision recovery passed. [Roadmap qualification and limitations](docs/performance/rtx4090-upstream-roadmap-status-2026-12-03.md). Windows CUDA 12.9 and Linux CUDA 12.9/13.4 are published compatibility variants.
