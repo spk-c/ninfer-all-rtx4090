@@ -306,8 +306,33 @@ jobs:
           set -euo pipefail
           test -n "$GH_TOKEN" || { echo "WINGET_PUBLISH_TOKEN missing"; exit 1; }
           python packaging/submit_winget.py --version "$VERSION" --manifests distribution/winget
+  container-tags:
+    needs: prepare
+    if: needs.prepare.outputs.prepared == 'true' && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: master
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Promote and verify stable container aliases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python packaging/promote_container_tags.py --version "$VERSION"
   verify:
-    needs: [prepare, npm, pypi, chocolatey, winget]
+    needs: [prepare, npm, pypi, chocolatey, winget, container-tags]
     if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.prepared == 'true' && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
     runs-on: ubuntu-24.04
     permissions:

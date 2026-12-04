@@ -162,6 +162,21 @@ Use the NVIDIA Container Toolkit or Docker Desktop with GPU support. Images cont
 | `vX.Y.Z-cuda12.9` | CUDA 12.9 |
 | `vX.Y.Z-cuda13.4` | CUDA 13.4 |
 
+For the newest published stable container, use the floating tags:
+
+| Moving tag | Runtime |
+| :--- | :--- |
+| `latest` | CUDA 13.4 (default) |
+| `cuda13.4` | CUDA 13.4 |
+| `cuda12.9` | CUDA 12.9 |
+
+~~~bash
+docker pull ghcr.io/spk-c/ninfer-all-rtx4090:latest
+docker pull ghcr.io/spk-c/ninfer-all-rtx4090:cuda12.9
+~~~
+
+Both versioned images must exist before the workflow promotes these aliases. Backfills of older releases and prereleases do not move the stable tags. Use a versioned tag or an image digest for reproducibility. Running containers do not update automatically.
+
 Example using release `v0.1.10`:
 
 ```bash
