@@ -23,7 +23,7 @@ def select_matrix(event, ref):
         for arch in architectures
         if full or arch == "89"
     ]
-    shards = [1, 2, 3] if full else [1]
+    shards = [1, 2, 3]
     return {"include": rows}, shards
 
 

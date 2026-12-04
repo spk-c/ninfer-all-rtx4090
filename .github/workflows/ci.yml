@@ -30,7 +30,7 @@
 #
 #   * Debian multiarch CUDA 12.9 and 13.4 builds of every target, then CTest. They use the
 #     release toolchains and read the latest available native compiler snapshot without waiting
-#     for its producer. CI never uploads compiler caches.
+#     for its producer. CI also checkpoints its own per-toolkit/architecture HF cache.
 #
 # CUDA/MSVC jobs compare compiled inputs with the PR base or published image revision.
 # Other jobs have individual path scopes; Docker cache checks require a Docker definition change.
@@ -160,10 +160,9 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 2
+      max-parallel: 6
       matrix:
-        # Routine CI uses one complete shard per toolkit, preserving every Windows host input.
-        # Full CI uses three shards per toolkit to retain the original coverage and partitioning.
+        # Three disjoint host shards per toolkit, running concurrently in all CI modes.
         shard: ${{ fromJSON(needs.build-inputs.outputs.windows_shards) }}
         build:
           - label: sm_70;75;80;86;89
@@ -379,6 +378,9 @@ jobs:
       LC_CTYPE: C.UTF-8
       ARCHS: ${{ matrix.archs }}
       CUDA_VERSION: ${{ matrix.cuda }}
+      CI_CACHE_FAMILY: rtx4090-ci-linux-cuda${{ matrix.cuda }}-sm${{ matrix.archs }}-v1
+      CI_CACHE_SAVES: ${{ github.repository == 'spk-c/ninfer-all-rtx4090' && (github.event_name == 'push' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master') }}
+      HF_CACHE_TARGET_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || github.ref }}
     strategy:
       fail-fast: false
       max-parallel: 4
@@ -386,10 +388,14 @@ jobs:
       matrix: ${{ fromJSON(needs.build-inputs.outputs.cuda_matrix) }}
     steps:
       - name: Reserve time for tests and diagnostics
-        run: echo "BUILD_DEADLINE=$(( $(date +%s) + 19800 ))" >> "$GITHUB_ENV"
+        run: |
+          echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+          echo "BUILD_DEADLINE=$(( $(date +%s) + 19800 ))" >> "$GITHUB_ENV"
       - name: Install checkout tools
         run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git
       - uses: actions/checkout@v7
+      - name: Trust checkout for merged-branch cache lookup
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Install Debian build dependencies and official CUDA Toolkit
         run: .github/scripts/install-linux-release-tools.sh
       - name: Clean APT cache and verify disk space
@@ -407,14 +413,30 @@ jobs:
         run: python3.11 .github/scripts/install-compiler-cache.py
       - name: Install cache client and CTest Python dependency
         run: python3.11 -m pip install --disable-pip-version-check huggingface_hub==1.17.0 jinja2
-      - name: Read available native snapshot (optional)
+      - name: Restore HF release and CI compiler objects
+        id: object-cache
         timeout-minutes: 10
         continue-on-error: true
         env:
-          # Reuse the bucket token only for restore. Fork PRs receive no secret.
-          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+          HF_TOKEN: ${{ env.CI_CACHE_SAVES == 'true' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
           CACHE_SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.base_ref) || github.ref }}
-        run: python3.11 .github/scripts/hf-build-cache.py restore --directory .cache/objects --family native-linux-cuda-${{ matrix.cuda }}-shared-v1 --source-ref "$CACHE_SOURCE_REF" --optional
+          ALSO_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$HF_TOKEN" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No trusted HF credential; compiling without remote cache."
+            exit 0
+          fi
+          restore=(python3.11 .github/scripts/hf-build-cache.py restore --directory .cache/objects --source-ref "$CACHE_SOURCE_REF")
+          [[ -z "$ALSO_REF" ]] || restore+=(--also-ref "$ALSO_REF")
+          # The actual fork release family supplies SM89 product objects; CI adds test objects.
+          if [[ "$ARCHS" == 89 ]]; then
+            "${restore[@]}" --merged-branch --family "rtx4090-linux-debian13-cuda$CUDA_VERSION-sm89-v1"
+          fi
+          "${restore[@]}" --merged-branch --family "native-linux-cuda-$CUDA_VERSION-shared-v1" --baseline build-cache-baseline.tsv
+          "${restore[@]}" --merged-branch --family "$CI_CACHE_FAMILY" --over-baseline build-cache-baseline.tsv
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
       - name: Verify object-cache reuse and CUDA invalidation
         timeout-minutes: 10
         run: python3.11 .github/scripts/check-compiler-cache.py
@@ -426,7 +448,13 @@ jobs:
       - name: Build every target
         id: build
         timeout-minutes: 305
-        run: python3.11 .github/scripts/run-cached-build.py --timeout-seconds 18000 --deadline-env BUILD_DEADLINE --log build-release/build.log --cache-stats build-release/cache-progress.jsonl -- cmake --build build-release -j ${{ steps.capacity.outputs.jobs }}
+        env:
+          HF_TOKEN: ${{ steps.object-cache.outputs.enabled == 'true' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+          HF_CACHE_BASELINE: build-cache-baseline.tsv
+          HF_CACHE_FAMILY: ${{ env.CI_CACHE_FAMILY }}
+        run: |
+          ccache --zero-stats
+          python3.11 .github/scripts/run-cached-build.py --timeout-seconds 18000 --deadline-env BUILD_DEADLINE --log build-release/build.log --cache-stats build-release/cache-progress.jsonl --checkpoint-family "$CI_CACHE_FAMILY" --checkpoint-interval 600 -- cmake --build build-release -j ${{ steps.capacity.outputs.jobs }}
       - name: Run CTest
         timeout-minutes: 15
         run: |
@@ -436,14 +464,27 @@ jobs:
           LD_LIBRARY_PATH=/tmp/stub ctest --test-dir build-release --output-on-failure -j
       - name: Record local cache counters
         if: always() && steps.compiler-cache.outcome == 'success'
-        run: python3.11 .github/scripts/finish-compiler-cache.py --stats build-release/cache-stats.json
+        run: >-
+          python3.11 .github/scripts/finish-compiler-cache.py --stats build-release/cache-stats.json
+          ${{ steps.build.outcome == 'success' && '--evict-unused-since "$JOB_START"' || '' }}
+      - name: Save HF CI compiler cache (including interrupted builds)
+        if: always() && steps.object-cache.outputs.enabled == 'true' && steps.build.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: ${{ job.status == 'cancelled' && 3 || 20 }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: >-
+          python3.11 .github/scripts/hf-build-cache.py save --directory .cache/objects
+          --family "$CI_CACHE_FAMILY" --exclude-baseline build-cache-baseline.tsv
       - name: Preserve build diagnostics
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: ci-logs-cuda-${{ matrix.cuda }}-sm_${{ matrix.archs }}
+          include-hidden-files: true
           path: |
             build-release/*.log
+            build-release/.ninja_log
             build-release/cache-stats.json
             build-release/cache-progress.jsonl
             build-release/Testing/Temporary/LastTest.log

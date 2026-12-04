@@ -24,7 +24,7 @@ class CiMatrixTests(unittest.TestCase):
                     {"cuda": "12.9.2", "archs": "89"},
                     {"cuda": "13.4.3", "archs": "89"},
                 ])
-                self.assertEqual(shards, [1])
+                self.assertEqual(shards, [1, 2, 3])
 
     def test_full_runs_keep_all_ten_cuda_pairs_and_three_windows_shards(self):
         expected = {
@@ -51,7 +51,7 @@ class CiMatrixTests(unittest.TestCase):
         self.assertIn("matrix.shard }}/${{ needs.build-inputs.outputs.windows_shard_count }}",
                       workflow)
         self.assertIn("max-parallel: 4", workflow)
-        self.assertIn("max-parallel: 2", workflow)
+        self.assertIn("max-parallel: 6", workflow)
         self.assertIn("schedule:", workflow)
         self.assertIn("refs/heads/ci/full/", workflow)
         self.assertIn("github.event_name == 'schedule'", workflow)

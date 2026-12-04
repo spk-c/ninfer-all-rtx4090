@@ -410,6 +410,9 @@ class RetentionTests(unittest.TestCase):
             families.append(f'rtx4090-linux-debian13-cuda{cuda}-sm89-v1')
             base = f'rtx4090-windows-cuda{cuda}-sm89-v1'
             families.extend([f'{base}-shard-{i}' for i in range(4)] + [f'{base}-package', f'{base}-vcpkg'])
+        for cuda, archs in [('12.9.2', ('70', '75', '80', '86', '89')),
+                            ('13.4.3', ('75', '80', '86', '89', '120a'))]:
+            families.extend(f'rtx4090-ci-linux-cuda{cuda}-sm{arch}-v1' for arch in archs)
         for family in families:
             self.save(family, CACHE.MASTER)
         backups = []
@@ -505,6 +508,36 @@ class CacheOwnershipTests(unittest.TestCase):
                     CACHE.require_cache_writer(family, ref)
         with patch.dict(os.environ, self.env, clear=True), self.assertRaises(ValueError):
             CACHE.require_cache_writer('ci-linux-cuda-13.4.3-v1', 'refs/heads/master')
+
+    def test_fork_ci_writer_isolated_by_toolkit_arch_and_branch(self):
+        env = dict(self.env, GITHUB_JOB='cuda', GITHUB_EVENT_NAME='push',
+                   GITHUB_REPOSITORY='spk-c/ninfer-all-rtx4090', CI_CACHE_SAVES='true',
+                   GITHUB_WORKFLOW_REF='spk-c/ninfer-all-rtx4090/.github/workflows/ci.yml@refs/heads/master',
+                   CUDA_VERSION='13.4.3', ARCHS='89')
+        family = 'rtx4090-ci-linux-cuda13.4.3-sm89-v1'
+        with patch.dict(os.environ, env, clear=True):
+            CACHE.require_cache_writer(family, CACHE.MASTER)
+            for event in ('workflow_dispatch', 'schedule'):
+                with patch.dict(os.environ, GITHUB_EVENT_NAME=event):
+                    CACHE.require_cache_writer(family, CACHE.MASTER)
+            pull = dict(GITHUB_EVENT_NAME='pull_request', GITHUB_REF='refs/pull/42/merge',
+                        GITHUB_HEAD_REF='dev/test')
+            with patch.dict(os.environ, pull):
+                CACHE.require_cache_writer(family, 'refs/heads/dev/test')
+                with patch.dict(os.environ, CI_CACHE_SAVES='false'), self.assertRaises(ValueError):
+                    CACHE.require_cache_writer(family, 'refs/heads/dev/test')
+                with self.assertRaises(ValueError):
+                    CACHE.require_cache_writer(family, CACHE.MASTER)
+            for other in ('rtx4090-ci-linux-cuda13.4.3-sm86-v1',
+                          'rtx4090-ci-linux-cuda12.9.2-sm89-v1',
+                          'rtx4090-linux-debian13-cuda13.4.3-sm89-v1'):
+                with self.assertRaises(ValueError):
+                    CACHE.require_cache_writer(other, CACHE.MASTER)
+            for override in (dict(GITHUB_JOB='windows-msvc'), dict(ARCHS='70'),
+                             dict(GITHUB_REPOSITORY='someone/fork'),
+                             dict(GITHUB_REF='refs/heads/untrusted')):
+                with patch.dict(os.environ, override), self.assertRaises(ValueError):
+                    CACHE.require_cache_writer(family, CACHE.MASTER)
 
     def test_native_writers_write_only_their_own_branch(self):
         env = dict(self.env, GITHUB_JOB='linux',
