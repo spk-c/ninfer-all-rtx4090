@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ninfer-rtx4090"
+version = "0.0.0"
+description = "Native SM89 NInfer release launcher for RTX 4090"
+readme = "README.md"
+requires-python = ">=3.12"
+license = {text = "Apache-2.0"}
+keywords = ["ninfer", "cuda", "rtx4090", "inference"]
+
+[project.urls]
+Repository = "https://github.com/spk-c/ninfer-all-rtx4090"
+
+[project.scripts]
+ninfer = "ninfer_rtx4090:main"
+ninfer-serve = "ninfer_rtx4090:serve"
+ninfer-rtx4090 = "ninfer_rtx4090:main"
+
+[tool.setuptools.package-data]
+ninfer_rtx4090 = ["release.json"]

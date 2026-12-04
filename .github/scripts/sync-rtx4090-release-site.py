@@ -58,6 +58,8 @@ def render(releases, de=False):
         content.append(f'</tbody></table></div><p><a href="{REPO}/releases/tag/{tag}">{"Release-Notes und Prüfungsumfang" if de else "Release notes and verification scope"}</a></p>')
     if not any(chosen):
         raise ValueError('No complete release found; preserve website')
+    guide = 'Paketmanager (npm, PyPI, WinGet, Scoop, Chocolatey, Docker/GHCR)' if de else 'Package managers (npm, PyPI, WinGet, Scoop, Chocolatey, Docker/GHCR)'
+    content.append(f'<p><a href="{REPO}/blob/master/docs/package-managers.md">{guide}</a></p>')
     content.append('</section>' + END)
     return '\n'.join(content)
 

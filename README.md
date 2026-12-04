@@ -108,6 +108,10 @@ Replace `8080` with your configured `--port` (for example `8099`). If API-key au
 
 [Technical documentation](docs/monitor-dashboard.md) · [English feature page](https://spk-c.github.io/ninfer-all-rtx4090/monitor.html) · [Deutsche Funktionsseite](https://spk-c.github.io/ninfer-all-rtx4090/monitor-de.html) · [Optional Python monitor](tools/monitor/README.md)
 
+## Package managers
+
+[Distribution and installation guide](docs/package-managers.md) for npm, PyPI, WinGet, Scoop, Chocolatey and versioned GHCR images. Registry availability depends on publication and approval.
+
 ## Get started on Windows
 
 1. Download the **[latest stable Windows release](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)** (CUDA 13.4 / SM89). Prereleases are listed separately on the [releases page](https://github.com/spk-c/ninfer-all-rtx4090/releases).
