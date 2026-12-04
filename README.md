@@ -1,9 +1,10 @@
-# NInfer-all RTX 4090 — Local LLM Inference Engine for Windows, Linux & CUDA
+# NInfer-all RTX 4090 - Qwen4 & Local LLM Inference on Windows, Linux and CUDA
 
-**Run local large language models on NVIDIA GeForce RTX 4090 (24 GB) with native Ada Lovelace SM89 CUDA kernels, portable Windows and Linux builds, and OpenAI-compatible serving.** An independently maintained C++/CUDA inference project derived from [NInfer-all](https://github.com/iamwavecut/ninfer-all), focused on reproducible inference performance, numerical correctness and long-context stability.
+**Run Qwen4-35B-A3B and other local large language models on NVIDIA GeForce RTX 4090 (24 GB) with native Ada Lovelace SM89 CUDA kernels, portable Windows/Linux builds and OpenAI-compatible serving.** Qwen4 support is in the v0.1.11 source, with MTP, DFlash2 and vision. An independently maintained C++/CUDA inference project derived from [NInfer-all](https://github.com/iamwavecut/ninfer-all), focused on reproducible inference performance, numerical correctness and long-context stability.
 
 [![Latest stable release](https://img.shields.io/github/v/release/spk-c/ninfer-all-rtx4090?label=stable%20release)](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)
 [![Windows release pipeline](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/rtx4090-auto-release.yml/badge.svg)](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/rtx4090-auto-release.yml)
+[![Qwen4](https://img.shields.io/badge/Qwen4-35B--A3B-615fff)](docs/qwen4-35b-a3b.md)
 [![CUDA 12.9](https://img.shields.io/badge/CUDA-12.9-76B900)](docs/rtx4090-linux-release.md)
 [![CUDA 13.4](https://img.shields.io/badge/CUDA-13.4-76B900)](docs/rtx4090.md)
 [![Ada SM89](https://img.shields.io/badge/RTX%204090-SM89-76B900)](docs/rtx4090.md)
@@ -14,6 +15,21 @@
 **[Hugging Face model collection](https://huggingface.co/collections/SPK1337/ninfer-rtx-4090-local-llm-models-6b0aa2a573427605f5acb6f8)** · **[Project website](https://spk-c.github.io/ninfer-all-rtx4090/)** · **[Download release binaries](https://github.com/spk-c/ninfer-all-rtx4090/releases)** · **[Install / package managers](#install-with-your-package-manager)** · [RTX 4090 guide](docs/rtx4090.md) · [Built-in Monitor](#built-in-live-monitoring-dashboard) · [Model artifacts](#supported-models) · [Benchmarks](#rtx-4090-benchmarks) · [Build from source](#build-from-source-windows) · [FAQ](#rtx-4090-local-llm-faq) · [Upstream documentation](docs/README.md)
 
 **Start with the [stable v0.1.10 portable Windows build](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.10), no local CUDA compilation needed.** [Windows CUDA 13.4 archive](https://github.com/spk-c/ninfer-all-rtx4090/releases/download/rtx4090-v0.1.10/ninfer-windows-x64-cuda13.4-sm89-a50caa5c0ebe.7z.001) · [SHA-256 manifest](https://github.com/spk-c/ninfer-all-rtx4090/releases/download/rtx4090-v0.1.10/SHA256SUMS-ninfer-windows-x64-cuda13.4-sm89-a50caa5c0ebe.txt)
+
+## Qwen4-35B-A3B - native NInfer support
+
+Qwen4 (Qwen 4) is supported in **v0.1.11 source** with native GGUF-to-NInfer conversion, MTP speculative decoding, optional RadixArk DFlash2 drafting, vision and a separate n-gram/PLE table. Dense Qwen4 support is implemented for the documented geometry; public dense checkpoints still require qualification. Check [release availability](https://github.com/spk-c/ninfer-all-rtx4090/releases) before installing: v0.1.10 predates Qwen4 support.
+
+| Upstream Qwen4-35B-A3B artifact | Model size | Notes |
+| --- | ---: | --- |
+| [UD-IQ1_S](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ1_S-NInfer-v3) | 10.10 GiB | Lower-memory starting point |
+| [UD-IQ4_XS](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-v3) | 20.15 GiB | Tight VRAM budget on a 24 GB card |
+| [UD-Q4_K_M](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-Q4_K_M-NInfer-v3) | 23.11 GiB | May need expert offloading |
+| [IQ4_NL / Q8_0 n-gram tables](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3) | 10.73 / 20.27 GiB | Separate required table; choose residency according to available memory |
+
+The model sizes exclude the n-gram table, KV cache, runtime buffers and optional DFlash2 weights. Start with a conservative context size and measure actual memory use. MTP is included in the listed artifacts; DFlash2 requires a compatible attached drafter. These are upstream artifacts, not newly GPU-qualified RTX 4090 release packages.
+
+[Qwen4 RTX 4090 guide](https://spk-c.github.io/ninfer-all-rtx4090/qwen4.html) | [Qwen4 conversion and launch instructions](docs/qwen4-35b-a3b.md) | [Dense Qwen4](docs/qwen4-dense.md) | [v0.1.11 highlights](docs/releases/rtx4090-v0.1.11.md).
 
 ## Install with your package manager
 
@@ -64,7 +80,7 @@ npm requires Node.js 22+ and `tar`; PyPI requires Python 3.12+. Both select CUDA
 
 [All release assets](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.10) · [Linux and CUDA compatibility guide](docs/rtx4090-linux-release.md). All four variants are published. Only Windows CUDA 13.4 has the documented local RTX 4090 GPU smoke qualification; the other three are build/package/loader verified. Linux targets Debian 13 (glibc 2.41 or newer).
 
-**What's new:** improved exact-capacity hybrid KV-cache admission and Vision recovery, faster n-gram proposal preparation and ASCII NFC normalization, hardened adaptive draft feedback and DirectStorage fallback. The extracted Windows CUDA 13.4 archive passed the fixed 196,608-token Huihui mixed-Vision smoke test (up to 4K), including near-limit cache recovery. No general agent-coding speedup or multi-hour stability guarantee is claimed.
+**v0.1.10 changes:** improved exact-capacity hybrid KV-cache admission and Vision recovery, faster n-gram proposal preparation and ASCII NFC normalization, hardened adaptive draft feedback and DirectStorage fallback. The extracted Windows CUDA 13.4 archive passed the fixed 196,608-token Huihui mixed-Vision smoke test (up to 4K), including near-limit cache recovery. No general agent-coding speedup or multi-hour stability guarantee is claimed.
 
 Historical measurement: Recorded serving throughput for a Qwen3.8-27B IQ3_S model with DFlash2 on one RTX 4090: **146.6 tok/s median, 215.5 tok/s P90** across 1,831 completed requests. These are workload-specific observations, not guaranteed rates or a comparison with other inference engines. [Measurement details](#real-world-serving).
 
