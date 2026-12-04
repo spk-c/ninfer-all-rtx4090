@@ -15,6 +15,11 @@ import xml.etree.ElementTree as ET
 REPO = "spk-c/ninfer-all-rtx4090"
 NAME = "ninfer-rtx4090"
 CHANNELS = ("npm", "pypi", "ghcr", "scoop", "chocolatey", "winget")
+# First community submission. Chocolatey forbids additional submissions while
+# the first package is in moderation and no version has been approved.
+CHOCO_INITIAL_VERSION = "0.1.10"
+CHOCO_DEFERRED = "deferred-initial-review"
+CHOCO_FEED = "https://community.chocolatey.org/api/v2/"
 
 
 def request(url, headers=None):
@@ -47,6 +52,28 @@ def github(path):
                         {"Authorization": f"Bearer {token}"} if token else {})
 
 
+def chocolatey_exact(version):
+    data = request(CHOCO_FEED + f"Packages(Id='{NAME}',Version='{version}')")
+    if data is None:
+        return "missing"
+    fields = {n.tag.split("}")[-1]: n.text for n in ET.fromstring(data).iter()}
+    if fields.get("Version") != version:
+        raise ValueError("Unexpected Chocolatey package identity")
+    if (fields.get("IsApproved") or "").lower() == "true":
+        return "public"
+    state = (fields.get("PackageStatus") or "").lower()
+    if state in ("rejected", "failed", "withdrawn", "disabled"):
+        return "review-" + state
+    if state == "submitted":
+        return "submitted"
+    return "review-unknown"
+
+
+def accepted_status(channel, result):
+    return result in {"public", "submitted", "catalog-merged"} or (
+        channel == "chocolatey" and result == CHOCO_DEFERRED)
+
+
 def status(channel, version):
     if not re.fullmatch(r"\d+\.\d+\.\d+", version):
         raise ValueError("Expected stable version")
@@ -68,18 +95,21 @@ def status(channel, version):
             return "incomplete"
         return "public"
     if channel == "chocolatey":
-        data = request(f"https://community.chocolatey.org/api/v2/Packages(Id='{NAME}',Version='{version}')")
-        if data is None:
-            return "missing"
-        fields = {n.tag.split("}")[-1]: n.text for n in ET.fromstring(data).iter()}
-        if fields.get("Version") != version:
-            raise ValueError("Unexpected Chocolatey package identity")
-        if fields.get("IsApproved", "").lower() == "true":
-            return "public"
-        state = (fields.get("PackageStatus") or "").lower()
-        if state in ("rejected", "failed", "withdrawn", "disabled"):
-            return "review-" + state
-        return "submitted"
+        result = chocolatey_exact(version)
+        if result == "missing" and version != CHOCO_INITIAL_VERSION:
+            # Only defer on affirmative evidence of the original submission
+            # and an empty approved-version feed. Never mask API/auth failures.
+            if chocolatey_exact(CHOCO_INITIAL_VERSION) == "submitted":
+                data = request(CHOCO_FEED + f"FindPackagesById()?id='{NAME}'")
+                if data is not None:
+                    root = ET.fromstring(data)
+                    atom = "{http://www.w3.org/2005/Atom}"
+                    if root.tag != atom + "feed":
+                        raise ValueError("Unexpected Chocolatey version feed")
+                    if not root.findall(atom + "entry") and not any(
+                            link.get("rel") == "next" for link in root.findall(atom + "link")):
+                        return CHOCO_DEFERRED
+        return result
     if channel == "ghcr":
         token = json_request(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{REPO}:pull")
         if token is None:
@@ -160,9 +190,8 @@ def main():
             f.write(f"## Distribution status — v{args.version}\n\n| Channel | Exact-version status |\n| --- | --- |\n")
             for channel, result in results.items():
                 f.write(f"| {channel} | {result} |\n")
-            f.write("\nCommunity moderation and catalog propagation are external. Public status is not GPU qualification.\n")
-    accepted = {"public", "submitted", "catalog-merged"}
-    if any(results[c] not in accepted for c in args.require):
+            f.write("\nCommunity moderation and catalog propagation are external. deferred-initial-review means the requested Chocolatey version has not been submitted; the first submission still awaits approval. Public status is not GPU qualification.\n")
+    if any(not accepted_status(c, results[c]) for c in args.require):
         sys.exit(1)
 
 

@@ -44,6 +44,28 @@ class RegistryTests(unittest.TestCase):
         with patch.object(registry, "request", return_value=xml.replace(b"Submitted",b"Rejected")):
             self.assertEqual(registry.status("chocolatey", "1.2.3"), "review-rejected")
 
+    def test_chocolatey_initial_review_defers_only_missing_new_version(self):
+        initial = b"<entry><Version>0.1.10</Version><IsApproved>false</IsApproved><PackageStatus>Submitted</PackageStatus></entry>"
+        empty = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
+        approved = b'<feed xmlns="http://www.w3.org/2005/Atom"><entry/></feed>'
+        with patch.object(registry, "request", side_effect=[None, initial, empty]):
+            self.assertEqual(registry.status("chocolatey", "0.1.12"), registry.CHOCO_DEFERRED)
+        with patch.object(registry, "request", side_effect=[None, initial, approved]):
+            self.assertEqual(registry.status("chocolatey", "0.1.12"), "missing")
+        with patch.object(registry, "request", side_effect=[None, initial.replace(b"Submitted", b"Rejected")]):
+            self.assertEqual(registry.status("chocolatey", "0.1.12"), "missing")
+        with patch.object(registry, "request", return_value=None):
+            self.assertEqual(registry.status("chocolatey", "0.1.10"), "missing")
+        with patch.object(registry, "request", side_effect=[None, initial, None]):
+            self.assertEqual(registry.status("chocolatey", "0.1.12"), "missing")
+        with patch.object(registry, "request", side_effect=[None, initial, b"<unexpected/>"]):
+            with self.assertRaises(ValueError):
+                registry.status("chocolatey", "0.1.12")
+        self.assertTrue(registry.accepted_status("chocolatey", registry.CHOCO_DEFERRED))
+        self.assertFalse(registry.accepted_status("npm", registry.CHOCO_DEFERRED))
+        self.assertFalse(registry.accepted_status("chocolatey", "missing"))
+        self.assertFalse(registry.accepted_status("chocolatey", "review-rejected"))
+
     def test_winget_existing(self):
         with patch.object(registry, "github", side_effect=[None,[{"state":"open"}]]):
             self.assertEqual(registry.status("winget", "1.2.3"), "submitted")
