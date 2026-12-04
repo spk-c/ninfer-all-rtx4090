@@ -62,7 +62,8 @@ median per process. Two alternating baseline/optimized runs; same checksums.
 | 16384 | 263.221 / 266.707 | 181.985 / 179.865 | 31.7% |
 
 These are CPU row-gather timings, **not** end-to-end inference speedups.
-Reproduce with `bench/models/qwen4_exp/ngram_ram_gather.cpp` linked to
+Build the opt-in target `ninfer_ngram_ram_gather_probe` with benchmarks enabled,
+or reproduce with `bench/models/qwen4_exp/ngram_ram_gather.cpp` linked to
 `ngram_table.cpp`, `read_pool.cpp`, and `file_read_queue.cpp`, include
 `src` and `include`, build with C++20 and optimizations. Compare baseline and
 changed ngram_table.cpp with the same compiler, using an identical 75,497,472-byte
@@ -84,7 +85,8 @@ The existing FP64 oracle and changed-position graph replay suite passed.
 A single append either retains a raw key or completes a pooled block, never
 both. Multi-token prefill/verification retains the existing two-kernel order
 to avoid overwriting keys before a pooling CTA reads them.
-Reproduce with `bench/models/qwen4_exp/qsa_append_graph.cpp` linked to the
+Build the opt-in target `ninfer_qsa_append_probe` with benchmarks enabled,
+or reproduce with `bench/models/qwen4_exp/qsa_append_graph.cpp` linked to the
 SM89 ops and core libraries. These are isolated append times, not model tok/s.
 
 ## Evaluation
