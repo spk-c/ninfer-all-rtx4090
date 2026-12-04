@@ -216,7 +216,7 @@ One observed request per length with 2,048 output tokens; not comparable to the 
 
 ## Release infrastructure
 
-Maintainer builds use an isolated private Hugging Face compiler cache with ten-minute checkpoints and verified release backups. The first Windows CUDA 12.9 and both Linux CUDA builds completed successfully with the new cache. See [Linux and CUDA releases](docs/rtx4090-linux-release.md) and [Windows build cache](docs/rtx4090-windows-hf-cache.md). No Hugging Face token is required to download public release packages or run local inference.
+Maintainer builds use an isolated private Hugging Face compiler cache with ten-minute checkpoints and verified release backups. The first Windows CUDA 12.9 and both Linux CUDA builds completed successfully with the new cache. A single release tag now dispatches all four variants; publication waits for all verified archives and refreshes the website automatically. See [release matrix and warm-cache measurements](docs/rtx4090-release-matrix.md), [Linux and CUDA releases](docs/rtx4090-linux-release.md) and [Windows build cache](docs/rtx4090-windows-hf-cache.md). No Hugging Face token is required to download public release packages or run local inference.
 
 ## Build from source (Windows)
 
