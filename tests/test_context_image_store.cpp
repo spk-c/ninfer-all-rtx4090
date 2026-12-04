@@ -232,6 +232,55 @@ void check_pressure_disk_restore(const std::filesystem::path& root) {
           "pressure restore reused existing pages");
 }
 
+void check_logical_pressure_disk_restore(const std::filesystem::path& root) {
+    for (bool export_record : {false, true}) {
+        Store store;
+        ContextImageStoreOptions options;
+        options.host_budget = 4 * kPage;
+        options.host_reserve = 4 * kPage;
+        options.disk_dir = root / (export_record ? "logical-record" : "logical-load");
+        options.disk_budget = 4 * kPage; // only the requested disk file fits
+        options.disk_restore = true;
+        store.configure(options, "logical-pressure", image_bytes, {});
+        store.pin_reserve();
+        const auto a = prompt(100), b = prompt(200);
+        (void)store.put(a, {}, PrefixReusePath::PrivateEndpoint, 100, save(100, 1));
+        (void)store.put(b, {}, PrefixReusePath::PrivateEndpoint, 200, save(200, 2));
+        if (export_record) {
+            check(!store.record(a, {}).empty(), "record protects its own disk file");
+        } else {
+            check(loads(store, a, 100, 1), "logical restore protects its own disk file");
+        }
+        check(store.index(a, {}).has_value() && !store.index(b, {}).has_value() &&
+                  store.host_used() == 4 * kPage && on_disk(options.disk_dir) == 1,
+              "only the requested image remains under logical pressure");
+    }
+}
+
+void check_multi_victim_order() {
+    // Variable-sized images: make room for three pages at once. Touch one of
+    // four single-page images and check the three oldest are the victims.
+    Store store;
+    ContextImageStoreOptions options;
+    options.host_budget = options.host_reserve = 4 * kPage;
+    const auto bytes = [](std::uint32_t position) {
+        return position == 5 ? 3 * kPage : kPage;
+    };
+    store.configure(options, "multi-victim", bytes, {});
+    store.pin_reserve();
+    for (std::uint32_t i = 1; i <= 4; ++i) {
+        (void)store.put({TokenId(i)}, {}, PrefixReusePath::PrivateEndpoint, i,
+                        [i](auto, auto) { return Header{.position = i}; });
+    }
+    const std::vector<TokenId> second{2};
+    store.touch(*store.index(second, {}));
+    (void)store.put({5}, {}, PrefixReusePath::PrivateEndpoint, 5,
+                    [](auto, auto) { return Header{.position = 5}; });
+    check(store.images().size() == 2 && store.host_used() == 4 * kPage &&
+              store.index(second, {}).has_value() && store.images().back().header.position == 5,
+          "multi-victim reclaim keeps the most recently touched image");
+}
+
 void check_records(const std::filesystem::path& root) {
     const auto a = prompt(150, 7);
     const std::vector<ContextMediaMark> media{{.begin = 10, .count = 20, .key = 0x1234}};
@@ -463,6 +512,8 @@ int main() {
         check_pin_ahead();
         check_disk_tier(root);
         check_pressure_disk_restore(root);
+        check_logical_pressure_disk_restore(root);
+        check_multi_victim_order();
         check_records(root);
         check_cache_file(root);
     } catch (const std::exception& error) {
