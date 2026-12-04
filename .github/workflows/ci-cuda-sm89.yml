@@ -1,0 +1,306 @@
+# Four weighted default-graph CUDA object workers per SM89 toolkit; independent final CTest.
+# The workflow is called by CI for both toolkits. Non-SM89 coverage remains in ci.yml.
+name: SM89 CUDA sharded CI
+on:
+  workflow_call:
+    inputs:
+      cuda:
+        type: string
+        required: true
+    secrets:
+      HF_BUILD_CACHE_TOKEN:
+        required: false
+permissions:
+  contents: read
+jobs:
+  objects:
+    name: CUDA ${{ inputs.cuda }} SM89 objects ${{ matrix.shard }}
+    runs-on: ubuntu-24.04
+    container: debian:13-slim
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 1800Mi
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: "true"
+      CCACHE_COMPRESSLEVEL: "5"
+      DEBIAN_FRONTEND: noninteractive
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      LC_CTYPE: C.UTF-8
+      ARCHS: "89"
+      CUDA_VERSION: ${{ inputs.cuda }}
+      CI_CACHE_AGGREGATE: rtx4090-ci-linux-cuda${{ inputs.cuda }}-sm89-v1
+      CI_CACHE_FAMILY: rtx4090-ci-linux-cuda${{ inputs.cuda }}-sm89-v1-shard-${{ matrix.shard }}
+      HF_CI_SHARD: '${{ matrix.shard }}'
+      CI_CACHE_SAVES: ${{ github.repository == 'spk-c/ninfer-all-rtx4090' && (github.event_name == 'push' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master') }}
+      HF_CACHE_TARGET_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || github.ref }}
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3]
+    steps:
+      - name: Reserve time for tests and diagnostics
+        run: |
+          echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+          echo "BUILD_DEADLINE=$(( $(date +%s) + 19800 ))" >> "$GITHUB_ENV"
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git
+      - uses: actions/checkout@v7
+      - name: Trust checkout for merged-branch cache lookup
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install Debian build dependencies and official CUDA Toolkit
+        run: .github/scripts/install-linux-release-tools.sh
+      - name: Clean APT cache and verify disk space
+        run: |
+          apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/cuda-keyring.deb
+          free_gb=$(df --output=avail -B1 "$GITHUB_WORKSPACE" | tail -1 | tr -d ' ')
+          echo "Available disk: $(( free_gb / 1024 / 1024 / 1024 )) GiB"
+          if (( free_gb < 25 * 1024 * 1024 * 1024 )); then
+            echo "::error::Only $(( free_gb / 1024 / 1024 / 1024 )) GiB free; need at least 25 GiB for a 5-arch build with ccache"
+            df -h
+            exit 1
+          fi
+      - id: compiler-cache
+        name: Install pinned object cache
+        run: python3.11 .github/scripts/install-compiler-cache.py
+      - name: Install cache client and CTest Python dependency
+        run: python3.11 -m pip install --disable-pip-version-check huggingface_hub==1.17.0 jinja2
+      - name: Restore HF release and CI compiler objects
+        id: object-cache
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          HF_TOKEN: ${{ env.CI_CACHE_SAVES == 'true' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+          CACHE_SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.base_ref) || github.ref }}
+          ALSO_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$HF_TOKEN" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No trusted HF credential; compiling without remote cache."
+            exit 0
+          fi
+          restore=(python3.11 .github/scripts/hf-build-cache.py restore --directory .cache/objects --source-ref "$CACHE_SOURCE_REF")
+          [[ -z "$ALSO_REF" ]] || restore+=(--also-ref "$ALSO_REF")
+          # The actual fork release family supplies SM89 product objects; CI adds test objects.
+          if [[ "$ARCHS" == 89 ]]; then
+            "${restore[@]}" --merged-branch --family "rtx4090-linux-debian13-cuda$CUDA_VERSION-sm89-v1"
+          fi
+          "${restore[@]}" --merged-branch --family "native-linux-cuda-$CUDA_VERSION-shared-v1" --baseline build-cache-baseline.tsv
+          "${restore[@]}" --merged-branch --family "$CI_CACHE_AGGREGATE" --over-baseline build-cache-baseline.tsv
+          "${restore[@]}" --merged-branch --family "$CI_CACHE_FAMILY" --over-baseline build-cache-baseline.tsv
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - name: Verify object-cache reuse and CUDA invalidation
+        timeout-minutes: 10
+        run: python3.11 .github/scripts/check-compiler-cache.py
+      - name: Configure release products and tests
+        run: .github/scripts/configure-linux-build.sh ON
+      - name: Check compiler resource budget
+        id: capacity
+        run: python3.11 .github/scripts/check-build-capacity.py --jobs 4
+      - name: Build weighted object shard
+        id: build
+        timeout-minutes: 305
+        env:
+          HF_TOKEN: ${{ steps.object-cache.outputs.enabled == 'true' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+          HF_CACHE_BASELINE: build-cache-baseline.tsv
+          HF_CACHE_FAMILY: ${{ env.CI_CACHE_FAMILY }}
+        run: |
+          ccache --zero-stats
+          python3.11 .github/scripts/run-cached-build.py --timeout-seconds 18000 --deadline-env BUILD_DEADLINE --log build-release/build.log --cache-stats build-release/cache-progress.jsonl --checkpoint-family "$CI_CACHE_FAMILY" --checkpoint-interval 600 -- python3.11 .github/scripts/build-object-shard.py --ci --shard ${{ matrix.shard }} --count 4 --jobs ${{ steps.capacity.outputs.jobs }}
+      - name: Record local cache counters
+        if: always() && steps.compiler-cache.outcome == 'success'
+        run: >-
+          python3.11 .github/scripts/finish-compiler-cache.py --stats build-release/cache-stats.json
+          ${{ steps.build.outcome == 'success' && '--evict-unused-since "$JOB_START"' || '' }}
+      - name: Save HF shard checkpoint
+        if: always() && steps.object-cache.outputs.enabled == 'true' && steps.build.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: ${{ job.status == 'cancelled' && 3 || 20 }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: >-
+          python3.11 .github/scripts/hf-build-cache.py save --directory .cache/objects
+          --family "$CI_CACHE_FAMILY" --exclude-baseline build-cache-baseline.tsv
+      - name: Pack exact-revision shard handoff
+        run: >-
+          python3.11 .github/scripts/rtx4090-shard-cache.py pack --ci --source .cache/objects
+          --objects build-release/object-shard.json --output ci-handoff/cache.zip
+          --revision "$(git rev-parse HEAD)" --shard ${{ matrix.shard }} --count 4
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-sm89-${{ inputs.cuda }}-objects-${{ matrix.shard }}
+          path: ci-handoff/cache.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+      - name: Preserve build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-logs-cuda-${{ inputs.cuda }}-sm89-shard-${{ matrix.shard }}
+          include-hidden-files: true
+          path: |
+            build-release/*.log
+            build-release/.ninja_log
+            build-release/object-shard.json
+            build-release/cache-stats.json
+            build-release/cache-progress.jsonl
+            build-release/Testing/Temporary/LastTest.log
+            build-cache-check/cache-stats.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  link:
+    name: CUDA ${{ inputs.cuda }} SM89 link and CTest
+    needs: objects
+    runs-on: ubuntu-24.04
+    container: debian:13-slim
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      HF_HUB_DISABLE_TELEMETRY: '1'
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 8Gi
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: "true"
+      CCACHE_COMPRESSLEVEL: "5"
+      DEBIAN_FRONTEND: noninteractive
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+      LC_CTYPE: C.UTF-8
+      ARCHS: "89"
+      CUDA_VERSION: ${{ inputs.cuda }}
+      CI_CACHE_FAMILY: rtx4090-ci-linux-cuda${{ inputs.cuda }}-sm89-v1
+      CI_CACHE_SAVES: ${{ github.repository == 'spk-c/ninfer-all-rtx4090' && (github.event_name == 'push' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master') }}
+      HF_CACHE_TARGET_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || github.ref }}
+    steps:
+      - name: Reserve time for tests and diagnostics
+        run: |
+          echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+          echo "BUILD_DEADLINE=$(( $(date +%s) + 19800 ))" >> "$GITHUB_ENV"
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git
+      - uses: actions/checkout@v7
+      - name: Trust checkout for merged-branch cache lookup
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Install Debian build dependencies and official CUDA Toolkit
+        run: .github/scripts/install-linux-release-tools.sh
+      - name: Clean APT cache and verify disk space
+        run: |
+          apt-get clean && rm -rf /var/lib/apt/lists/* /tmp/cuda-keyring.deb
+          free_gb=$(df --output=avail -B1 "$GITHUB_WORKSPACE" | tail -1 | tr -d ' ')
+          echo "Available disk: $(( free_gb / 1024 / 1024 / 1024 )) GiB"
+          if (( free_gb < 25 * 1024 * 1024 * 1024 )); then
+            echo "::error::Only $(( free_gb / 1024 / 1024 / 1024 )) GiB free; need at least 25 GiB for a 5-arch build with ccache"
+            df -h
+            exit 1
+          fi
+      - id: compiler-cache
+        name: Install pinned object cache
+        run: python3.11 .github/scripts/install-compiler-cache.py
+      - name: Install cache client and CTest Python dependency
+        run: python3.11 -m pip install --disable-pip-version-check huggingface_hub==1.17.0 jinja2
+      - name: Restore HF release and CI compiler objects
+        id: object-cache
+        timeout-minutes: 10
+        continue-on-error: true
+        env:
+          HF_TOKEN: ${{ env.CI_CACHE_SAVES == 'true' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+          CACHE_SOURCE_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.base_ref) || github.ref }}
+          ALSO_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || '' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$HF_TOKEN" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::No trusted HF credential; compiling without remote cache."
+            exit 0
+          fi
+          restore=(python3.11 .github/scripts/hf-build-cache.py restore --directory .cache/objects --source-ref "$CACHE_SOURCE_REF")
+          [[ -z "$ALSO_REF" ]] || restore+=(--also-ref "$ALSO_REF")
+          # The actual fork release family supplies SM89 product objects; CI adds test objects.
+          if [[ "$ARCHS" == 89 ]]; then
+            "${restore[@]}" --merged-branch --family "rtx4090-linux-debian13-cuda$CUDA_VERSION-sm89-v1"
+          fi
+          "${restore[@]}" --merged-branch --family "native-linux-cuda-$CUDA_VERSION-shared-v1" --baseline build-cache-baseline.tsv
+          "${restore[@]}" --merged-branch --family "$CI_CACHE_FAMILY" --over-baseline build-cache-baseline.tsv
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+      - name: Verify object-cache reuse and CUDA invalidation
+        timeout-minutes: 10
+        run: python3.11 .github/scripts/check-compiler-cache.py
+      - name: Configure release products and tests
+        run: .github/scripts/configure-linux-build.sh ON
+      - name: Check compiler resource budget
+        id: capacity
+        run: python3.11 .github/scripts/check-build-capacity.py --jobs 4
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: ci-sm89-${{ inputs.cuda }}-objects-*
+          path: incoming-shards
+      - name: Verify source revision, weighted graph coverage and cache checksums
+        run: |
+          for i in 0 1 2 3; do
+            mv "incoming-shards/ci-sm89-$CUDA_VERSION-objects-$i" "incoming-shards/rtx4090-objects-$i"
+          done
+          python3.11 .github/scripts/rtx4090-shard-cache.py restore --ci --input incoming-shards --dest .cache/objects --build build-release --revision "$(git rev-parse HEAD)" --count 4
+          rm -rf incoming-shards
+      - name: Link and build any remaining targets
+        id: build
+        timeout-minutes: 60
+        env:
+          HF_TOKEN: ${{ steps.object-cache.outputs.enabled == 'true' && secrets.HF_BUILD_CACHE_TOKEN || '' }}
+          HF_CACHE_BASELINE: build-cache-baseline.tsv
+          HF_CACHE_FAMILY: ${{ env.CI_CACHE_FAMILY }}
+        run: |
+          ccache --zero-stats
+          python3.11 .github/scripts/run-cached-build.py --timeout-seconds 3300 --deadline-env BUILD_DEADLINE --log build-release/build.log --cache-stats build-release/cache-progress.jsonl --checkpoint-family "$CI_CACHE_FAMILY" --checkpoint-interval 600 -- cmake --build build-release -j ${{ steps.capacity.outputs.jobs }}
+      - name: Verify shard cache hit rate
+        run: python3.11 .github/scripts/rtx4090-shard-cache.py check-hits --minimum 40 --min-ratio 0.6
+      - name: Run CTest
+        timeout-minutes: 15
+        run: |
+          # The stub lets binaries load without a driver; GPU tests skip with exit 77.
+          mkdir -p /tmp/stub
+          ln -s "$CUDA_PATH/lib64/stubs/libcuda.so" /tmp/stub/libcuda.so.1
+          LD_LIBRARY_PATH=/tmp/stub ctest --test-dir build-release --output-on-failure -j
+      - name: Record local cache counters
+        if: always() && steps.compiler-cache.outcome == 'success'
+        run: >-
+          python3.11 .github/scripts/finish-compiler-cache.py --stats build-release/cache-stats.json
+          ${{ steps.build.outcome == 'success' && '--evict-unused-since "$JOB_START"' || '' }}
+      - name: Save HF CI compiler cache (including interrupted builds)
+        if: always() && steps.object-cache.outputs.enabled == 'true' && steps.build.outcome != 'skipped'
+        continue-on-error: true
+        timeout-minutes: ${{ job.status == 'cancelled' && 3 || 20 }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: >-
+          python3.11 .github/scripts/hf-build-cache.py save --directory .cache/objects
+          --family "$CI_CACHE_FAMILY" --exclude-baseline build-cache-baseline.tsv
+      - name: Preserve build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-logs-cuda-${{ inputs.cuda }}-sm89-link
+          include-hidden-files: true
+          path: |
+            build-release/*.log
+            build-release/.ninja_log
+            build-release/cache-stats.json
+            build-release/cache-progress.jsonl
+            build-release/Testing/Temporary/LastTest.log
+            build-cache-check/cache-stats.json
+          if-no-files-found: ignore
+          retention-days: 7

@@ -46,7 +46,15 @@ class CiMatrixTests(unittest.TestCase):
 
     def test_workflow_uses_matrix_and_shard_count(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        self.assertIn("fromJSON(needs.build-inputs.outputs.cuda_matrix)", workflow)
+        self.assertIn("fromJSON(needs.build-inputs.outputs.cuda_sm89_matrix)", workflow)
+        self.assertIn("fromJSON(needs.build-inputs.outputs.cuda_other_matrix)", workflow)
+        self.assertIn("needs.build-inputs.outputs.cuda_other_enabled", workflow)
+        shard_workflow = (ROOT / ".github/workflows/ci-cuda-sm89.yml").read_text()
+        self.assertIn("shard: [0, 1, 2, 3]", shard_workflow)
+        self.assertIn("needs: objects", shard_workflow)
+        self.assertIn("--ci --source", shard_workflow)
+        self.assertIn("restore --ci", shard_workflow)
+        self.assertIn("ctest --test-dir", shard_workflow)
         self.assertIn("fromJSON(needs.build-inputs.outputs.windows_shards)", workflow)
         self.assertIn("matrix.shard }}/${{ needs.build-inputs.outputs.windows_shard_count }}",
                       workflow)

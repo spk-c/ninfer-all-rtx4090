@@ -95,6 +95,19 @@ class ReleaseCommandsTest(unittest.TestCase):
                 self.assertEqual(sorted(item["output"] for item in targets), outputs)
 
 
+    def test_ci_default_graph_excludes_opt_in_targets(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory)
+            (build / "build.ninja").write_text(
+                "rule cc\n  command = cc -c $in -o $out\n"
+                "rule link\n  command = ld $in -o $out\n"
+                "build a.o: cc a.c\nbuild test.o: cc test.c\nbuild opt.o: cc opt.c\n"
+                "build app: link a.o\nbuild tests: link test.o\nbuild probe: link opt.o\n"
+                "default app tests\n")
+            self.assertEqual(SHARDS.select_objects(SHARDS.release_commands(build, ()), 0, 1),
+                             ["a.o", "test.o"])
+
+
 class ObjectWeightsTest(unittest.TestCase):
     def test_longest_cold_time_over_toolkits_without_suffix_or_short_objects(self):
         spec = importlib.util.spec_from_file_location(

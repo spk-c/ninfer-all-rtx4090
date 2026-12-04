@@ -473,8 +473,18 @@ measurements at that scope.
 Routine pull requests and pushes use independent SM89 Linux CUDA builds with both
 CUDA 12.9.2 and 13.4.3. Windows MSVC still checks every original architecture
 configuration with both toolkits, split across three disjoint shards each.
-Routine CI therefore uses eight expensive jobs, with up to six Windows host jobs
-and four Linux CUDA jobs in parallel per run. Other path-scoped checks are unchanged.
+Routine CI uses four weighted object workers per SM89 toolkit, followed by one
+verified link/CTest job per toolkit, plus six parallel Windows host jobs. The
+non-SM89 full-coverage jobs remain independent. Other path-scoped checks are unchanged.
+
+Each SM89 object worker uses the unchanged release compiler flags and the default
+Ninja graph (including tests, excluding opt-in probes). Historical compile weights
+balance long units; requested ownership is disjoint. The link job verifies
+revision, object coverage and checksums from all four same-run artifacts, checks
+cache hits, then runs the full CTest suite. External fork runs use same-run artifacts
+even without HF access. Each worker checkpoints its own bucket family and the link
+job maintains the existing aggregate. No split-compile flag is changed: qualify it
+separately before invalidating warm caches.
 
 The private HF bucket already used by the release workflows also stores CI compiler
 objects. Each CUDA toolkit and architecture owns an independent

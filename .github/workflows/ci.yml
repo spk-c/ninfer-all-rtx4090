@@ -75,6 +75,9 @@ jobs:
       docker: ${{ steps.compare.outputs.docker }}
       release_tools: ${{ steps.compare.outputs.release_tools }}
       cuda_matrix: ${{ steps.matrix.outputs.cuda_matrix }}
+      cuda_sm89_matrix: ${{ steps.matrix.outputs.cuda_sm89_matrix }}
+      cuda_other_matrix: ${{ steps.matrix.outputs.cuda_other_matrix }}
+      cuda_other_enabled: ${{ steps.matrix.outputs.cuda_other_enabled }}
       windows_shards: ${{ steps.matrix.outputs.windows_shards }}
       windows_shard_count: ${{ steps.matrix.outputs.windows_shard_count }}
     steps:
@@ -353,10 +356,23 @@ jobs:
           NINFER_TOOLCHAIN_IMAGE: ${{ steps.toolchain.outputs.ref }}
         run: bash tests/test_docker_build_cache.sh docker
 
+  cuda-sm89:
+    name: CUDA ${{ matrix.cuda }} SM89 sharded CI
+    needs: build-inputs
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.build-inputs.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.build-inputs.outputs.cuda_sm89_matrix) }}
+    uses: ./.github/workflows/ci-cuda-sm89.yml
+    with:
+      cuda: ${{ matrix.cuda }}
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+
   cuda:
     name: CUDA ${{ matrix.cuda }} sm_${{ matrix.archs }} build and tests (no GPU)
     needs: build-inputs
-    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.build-inputs.outputs.changed == 'true'
+    if: (github.event_name != 'pull_request' || !github.event.pull_request.draft) && needs.build-inputs.outputs.changed == 'true' && needs.build-inputs.outputs.cuda_other_enabled == 'true'
     runs-on: ubuntu-24.04
     container: debian:13-slim
     timeout-minutes: 350
@@ -385,7 +401,7 @@ jobs:
       fail-fast: false
       max-parallel: 4
       # Independent per-architecture compile and CTest, selected by the change detector.
-      matrix: ${{ fromJSON(needs.build-inputs.outputs.cuda_matrix) }}
+      matrix: ${{ fromJSON(needs.build-inputs.outputs.cuda_other_matrix) }}
     steps:
       - name: Reserve time for tests and diagnostics
         run: |

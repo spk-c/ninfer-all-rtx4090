@@ -84,12 +84,15 @@ def main():
     parser.add_argument("--shard", type=int, required=True)
     parser.add_argument("--count", type=int, required=True)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--ci", action="store_true", help="Weighted partition of the default Ninja graph")
     args = parser.parse_args()
     # Standard Ninja supports -t compdb (but not upstream's custom compdb-targets).
     # Include every compile object, including test targets, so the final job mainly links.
-    commands = json.loads(subprocess.check_output(
-        ["ninja", "-C", str(args.build), "-t", "compdb"], text=True))
-    objects = select_objects(commands, args.shard, args.count)
+    commands = (release_commands(args.build, ()) if args.ci else
+                json.loads(subprocess.check_output(
+                    ["ninja", "-C", str(args.build), "-t", "compdb"], text=True)))
+    objects = select_objects(commands, args.shard, args.count,
+                             platform_weights() if args.ci else None)
     if not objects:
         raise ValueError("The release object shard is empty")
     (args.build / "object-shard.json").write_text(json.dumps(objects, indent=2) + "\n")
@@ -108,7 +111,10 @@ def main():
         subprocess.run(["cmake", "--build", str(args.build), "-j", str(args.jobs),
                         "--target", *batch], check=True)
     foreign = foreign_objects(args.build, objects)
-    if foreign:
+    if foreign and args.ci:
+        print(f"Generated dependencies compiled {len(foreign)} extra objects; "
+              "requested ownership remains disjoint.", flush=True)
+    elif foreign:
         raise SystemExit(f"The shard compiled {len(foreign)} objects of other shards, among them "
                          + ", ".join(foreign[:5]))
 

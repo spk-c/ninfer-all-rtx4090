@@ -539,6 +539,24 @@ class CacheOwnershipTests(unittest.TestCase):
                 with patch.dict(os.environ, override), self.assertRaises(ValueError):
                     CACHE.require_cache_writer(family, CACHE.MASTER)
 
+    def test_fork_ci_shard_writer_cannot_overwrite_other_shards_or_aggregate(self):
+        env = dict(self.env, GITHUB_JOB='objects', GITHUB_EVENT_NAME='push',
+                   GITHUB_REPOSITORY='spk-c/ninfer-all-rtx4090', CI_CACHE_SAVES='true',
+                   GITHUB_WORKFLOW_REF='spk-c/ninfer-all-rtx4090/.github/workflows/ci.yml@refs/heads/master',
+                   CUDA_VERSION='13.4.3', ARCHS='89', HF_CI_SHARD='2')
+        base = 'rtx4090-ci-linux-cuda13.4.3-sm89-v1'
+        with patch.dict(os.environ, env, clear=True):
+            CACHE.require_cache_writer(base + '-shard-2', CACHE.MASTER)
+            for family in (base, base + '-shard-0', base + '-shard-3'):
+                with self.assertRaises(ValueError):
+                    CACHE.require_cache_writer(family, CACHE.MASTER)
+            with patch.dict(os.environ, GITHUB_JOB='link'):
+                CACHE.require_cache_writer(base, CACHE.MASTER)
+                with self.assertRaises(ValueError):
+                    CACHE.require_cache_writer(base + '-shard-2', CACHE.MASTER)
+        self.assertTrue(CACHE.active_rtx4090_slot(CACHE.ROOT, CACHE.ref_key(CACHE.MASTER),
+                                                 base + '-shard-2'))
+
     def test_native_writers_write_only_their_own_branch(self):
         env = dict(self.env, GITHUB_JOB='linux',
                    GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/native-release.yml@refs/heads/master')

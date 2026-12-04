@@ -1,6 +1,7 @@
 """Unit tests for GitHub-hosted RTX 4090 shard artifact integrity and coverage."""
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -120,6 +121,40 @@ class ShardCacheTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
                     SHARDS.safe_name(value)
+
+
+@unittest.skipUnless(shutil.which("ninja"), "needs ninja")
+class WeightedCiHandoffTest(unittest.TestCase):
+    def test_default_graph_and_weighted_ci_artifacts_round_trip(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            build = root / "build"
+            build.mkdir()
+            sources = ["src/ops/CMakeFiles/ninfer_ggml_quants.dir/linear/gguf/ggml_vec_q4_k.cu.o",
+                       "src/ops/CMakeFiles/ninfer_ggml_quants.dir/linear/gguf/ggml_vec_iq3_s.cu.o",
+                       *[f"test{i}.o" for i in range(12)]]
+            (build / "build.ninja").write_text(
+                "rule cc\n  command = cc -c $in -o $out\n"
+                "rule link\n  command = ld $in -o $out\n" +
+                "".join(f"build {obj}: cc {obj}.c\n" for obj in sources) +
+                "build opt-in.o: cc opt-in.c\n"
+                "build app: link " + " ".join(sources) + "\n"
+                "build optional: link opt-in.o\ndefault app\n")
+            commands, select = SHARDS.build_objects(build, True)
+            parts = [select(commands, i, 4) for i in range(4)]
+            self.assertEqual(sorted(o for part in parts for o in part), sorted(sources))
+            for i, part in enumerate(parts):
+                cache = root / f"cache-{i}"
+                cache.mkdir()
+                (cache / f"entry-{i}").write_bytes(f"cache-{i}".encode())
+                objects = build / "object-shard.json"
+                objects.write_text(json.dumps(part))
+                SHARDS.pack(cache, objects, root / "incoming" / f"rtx4090-objects-{i}" / "cache.zip",
+                            REVISION, i, 4, ci=True)
+            SHARDS.restore(root / "incoming", root / "merged", build, REVISION, 4, ci=True)
+            self.assertEqual(len(list((root / "merged").iterdir())), 4)
+            with self.assertRaises(ValueError):
+                SHARDS.restore(root / "incoming", root / "wrong-mode", build, REVISION, 4)
 
 
 if __name__ == "__main__":
