@@ -53,6 +53,7 @@
 #include "ninfer/ops/sigmoid_mul.h"
 #include "ninfer/ops/silu_mul.h"
 #include "ninfer/ops/sparse_attention.h"
+#include "ninfer/ops/speculative_round.h"
 #include "ninfer/ops/weight_input.h"
 #include "ops/linear/gguf/gguf_linear.h"
 
@@ -1014,13 +1015,18 @@ struct Executor::Impl {
     // The MTP block's operands on the head rank: its input norms and projections, its layer and
     // final mixer, and the head as its final mixer's output reads it.
     // Under tensor parallelism `head` is rank 0's rows of the head, and each rank after the first
-    // projects its rows of a draft with rank_heads[rank - 1] (run_divided_mtp_head).
+    // projects its rows of a draft with rank_heads[rank - 1] (run_divided_mtp_head). With a
+    // proposal head the drafts project through `proposal` instead, whole on the head rank, whose
+    // row i is the public token proposal_ids[i].
     struct MtpPlan {
         Tensor embedding_norm, hidden_norm;
         Projection fc_embedding, fc_hidden, head;
         LayerPlan layer;
         HcPlan final_mixer;
         std::vector<Projection> rank_heads;
+        std::optional<Projection> proposal;
+        const std::int32_t* proposal_ids = nullptr;
+        std::int32_t proposal_rows       = 0;
     };
 
     // One sequence's cells of an MTP pass: `count` consecutive cells from position `first`, at
@@ -1153,7 +1159,11 @@ struct Executor::Impl {
     Projection dflash2_head;
     DeviceBuffer dspine_table;
     std::vector<std::int32_t> tap_of;
-    // What a pass leaves at the taps: the mean of a tapped layer's four streams of the pass
+    // Whether the drafter's features are the next visit's attention read of a tapped layer's
+    // streams (the drafter's target_feature attention_read) rather than their mean.
+    bool tap_reads = false;
+
+    // What a pass leaves at the taps: a tapped layer's features (capture_tap) of the pass
     // columns [first, first + count), at feature columns from `column` (BF16 [taps * hidden,
     // feature_columns]); count 0 takes none. feature_rows regroups a verification's kept columns
     // sequence by sequence for the ring.
@@ -2021,6 +2031,13 @@ struct Executor::Impl {
             plan.rank_heads.push_back(make_projection(
                 std::vector{model.input(weights.head_shares[r], "mtp/final_hidden")}));
         }
+        if (w.proposal) {
+            plan.proposal_rows = static_cast<std::int32_t>(w.proposal->rows);
+            plan.proposal      = make_projection(
+                std::vector{model.input(w.proposal->head, "mtp/final_hidden")});
+            plan.proposal_ids = static_cast<const std::int32_t*>(
+                direct(model, w.proposal->token_ids, {plan.proposal_rows}, DType::I32).data);
+        }
         plan.layer = make_layer_plan(w.layer, model.head_rank(), model.mtp_config()->num_experts);
         plan.final_mixer = make_hc(model, w.final_mixer, config);
         mtp              = std::move(plan);
@@ -2077,11 +2094,12 @@ struct Executor::Impl {
         dflash2_head = make_projection(
             std::vector{model.input(model.weights().output_head, "dflash2/final_hidden")});
         assign_taps(c.target_layer_ids);
+        tap_reads        = c.dflash2->feature == qwen3_5::DFlash2Config::Feature::AttentionRead;
         dflash2_operands = std::move(p);
     }
 
     // The standalone DSpine drafter's head (the text's own use of the whole head on the head
-    // rank) and the text layers it taps: the mean of a tapped layer's streams, as DFlash2's.
+    // rank) and the text layers it taps: the mean of a tapped layer's streams.
     void plan_dspine() {
         const dspine::Config& c = model.dspine()->config();
         RankBinding bind(device, model.head_rank());
@@ -2370,12 +2388,19 @@ struct Executor::Impl {
                  projection_workspace(mtp->fc_hidden,
                                       t * static_cast<std::int32_t>(config.hc_count)),
                  projection_workspace(mtp->head, static_cast<std::int32_t>(max_logit_rows)),
-                 // A sampled draft step's sampler, beside the step's argmax pair for the prefetch.
+                 mtp->proposal ? projection_workspace(*mtp->proposal,
+                                                      static_cast<std::int32_t>(max_logit_rows))
+                               : 0,
+                 // A sampled draft step's sampler, beside the step's argmax pair for the prefetch;
+                 // with a proposal head, beside its logits spread over the public tokens.
                  options.sampled_drafts
                      ? ops::sampling_workspace_capacity_bytes(
                            static_cast<std::int32_t>(model.resources().public_token_count), 1,
                            static_cast<std::int32_t>(options.sequences)) +
-                           round_up(std::uint64_t(options.sequences) * 4)
+                           2 * round_up(std::uint64_t(options.sequences) * 4) +
+                           (mtp->proposal ? round_up(std::uint64_t(options.sequences) *
+                                                     model.resources().public_token_count * 4)
+                                          : 0)
                      : 0});
         }
         for (const LayerPlan* layer : planned) {
@@ -2489,6 +2514,17 @@ struct Executor::Impl {
                                         static_cast<std::int32_t>(planned_feature_columns()),
                                         options.max_context,
                                         projection_workspace(dflash2_head, masks)));
+            if (tap_reads) {
+                // A tap's attention read of its feature columns and their mixed input
+                // (capture_tap).
+                const auto columns = static_cast<std::int32_t>(planned_feature_columns());
+                bytes              = std::max<std::size_t>(
+                    bytes, ops::hyper_connection_read_workspace_bytes(
+                               static_cast<std::int32_t>(config.hc_count),
+                               static_cast<std::int32_t>(config.hidden_size),
+                               static_cast<std::int32_t>(config.hc_lowrank), columns) +
+                               round_up(std::uint64_t(config.hidden_size) * columns * 2));
+            }
         }
         return bytes + (16U << 20);
     }
@@ -3876,7 +3912,7 @@ struct Executor::Impl {
         NgramContext context = sequence.context;
         std::vector<std::uint64_t> rows(next.size() * config.ngram_heads());
         ngram_row_ids(ngram, next, config.eos_token_id, config.vocab_size, context, rows);
-        table->prefetch(rows);
+        table->prefetch_deferred(rows);
     }
 
     // The RoPE position of the sequence's position `at` on `axis`: within a media prompt the
@@ -4286,7 +4322,11 @@ struct Executor::Impl {
             loop ? loop->update(LoopLoraRole::GdnA) : nullptr,
             loop ? loop->update(LoopLoraRole::GdnB) : nullptr};
         if (std::all_of(updates.begin(), updates.end(), [](const LoraPlan* u) { return !u; })) {
-            ops::gdn_gating(ga, gb, g.a_log, g.dt_bias, gate, beta, s, config.gdn_a_is_log);
+            // Without a loop update of the gate inputs the gates join each part's convolution
+            // (gdn_part).
+            if (!gates_in_convolution(loop)) {
+                ops::gdn_gating(ga, gb, g.a_log, g.dt_bias, gate, beta, s, config.gdn_a_is_log);
+            }
             return;
         }
         if (!config.gdn_a_is_log) {
@@ -4318,6 +4358,17 @@ struct Executor::Impl {
         };
         ops::lowrank_gdn_gating(ga, gb, u, control(2), control(3), g.a_log, g.dt_bias, gate, beta,
                                 s);
+    }
+
+    // Whether a pass's plain gates (no loop update of q/k/v, z, a or b) are computed by each part's
+    // convolution launch rather than by gdn_gating over every column.
+    static bool gates_in_convolution(const VisitPlan* loop) {
+        if (loop == nullptr) { return true; }
+        for (const LoopLoraRole role :
+             {LoopLoraRole::GdnQkv, LoopLoraRole::GdnZ, LoopLoraRole::GdnA, LoopLoraRole::GdnB}) {
+            if (loop->update(role) != nullptr) { return false; }
+        }
+        return true;
     }
 
     // A loop visit's update of a mixer's output projection: of its input `x` (BF16 [K, count]
@@ -4371,9 +4422,23 @@ struct Executor::Impl {
         Tensor conv_state(state.conv.data, DType::BF16, {g.qkv.rows, window});
         Tensor conv_next =
             record ? Tensor(rank.conv_scratch.p, DType::BF16, {g.qkv.rows, window}) : conv_state;
-        ops::causal_conv1d_silu_split(qkv, g.convolution, conv_state, conv_next, q, k, v, s);
-        const Tensor gate(p.gate + std::size_t(nv) * std::size_t(column), DType::FP32, {nv, n});
-        const Tensor beta(p.beta + std::size_t(nv) * std::size_t(column), DType::FP32, {nv, n});
+        Tensor gate(p.gate + std::size_t(nv) * std::size_t(column), DType::FP32, {nv, n});
+        Tensor beta(p.beta + std::size_t(nv) * std::size_t(column), DType::FP32, {nv, n});
+        if (gates_in_convolution(plan.loop ? &*plan.loop : nullptr)) {
+            const Tensor ga(columns(p.a, nv, column, 2), DType::BF16, {nv, n}),
+                gb(columns(p.b, nv, column, 2), DType::BF16, {nv, n});
+            const ops::GdnGatingOperands gating{.a        = &ga,
+                                                .b        = &gb,
+                                                .A_log    = &g.a_log,
+                                                .dt_bias  = &g.dt_bias,
+                                                .g        = &gate,
+                                                .beta     = &beta,
+                                                .a_is_log = config.gdn_a_is_log};
+            ops::causal_conv1d_silu_split(qkv, g.convolution, conv_state, conv_next, q, k, v, s,
+                                          &gating);
+        } else {
+            ops::causal_conv1d_silu_split(qkv, g.convolution, conv_state, conv_next, q, k, v, s);
+        }
         Tensor q3(q.data, DType::BF16, {dh, nk, n}), k3(k.data, DType::BF16, {dh, nk, n});
         Tensor v3(v.data, DType::BF16, {dh, nv, n});
         Tensor o(columns(p.o, vd, column, 2), DType::BF16, {dh, nv, n});
@@ -5161,6 +5226,15 @@ struct Executor::Impl {
         const Tensor* const with_shared = plan.own_shared() ? nullptr : &shared;
         // The experts' layer: the stored layer of a visit, the MTP block's after the text's.
         const std::size_t layer = expert_of(index);
+        // A decode-form call prepares its inputs and sum on the side stream before the routing,
+        // so they run beside the router (moe_experts_gguf_decode_open).
+        auto call_scope = ws.scope();
+        std::optional<ops::GgufMoeDecode> opened;
+        if (!m.native && !m.latent && t <= kVectorTokens &&
+            ops::moe_experts_gguf_decode_supported(m.banks(), t)) {
+            opened = ops::moe_experts_gguf_decode_open(mixed, m.banks(), ws, s, rank.side);
+        }
+        const ops::GgufMoeDecode* const open = opened ? &*opened : nullptr;
         route(plan, rank, t, index);
         if (m.native) {
             Tensor y(rank.y, DType::FP32, {h, t});
@@ -5205,7 +5279,7 @@ struct Executor::Impl {
             }
             if (ops::moe_experts_gguf_decode_supported(m.banks(), t)) {
                 const auto state = ops::moe_experts_gguf_decode_begin(
-                    mixed, call.cached_ids, with_shared, m.banks(), ws, s, &rank.side);
+                    mixed, call.cached_ids, with_shared, m.banks(), ws, s, &rank.side, open);
                 misses->await(layer, s);
                 ops::moe_experts_gguf_decode_missing(state, mixed, call.missing_ids,
                                                      call.missing_banks, s);
@@ -5256,8 +5330,8 @@ struct Executor::Impl {
         }
         if (ops::moe_experts_gguf_decode_supported(m.banks(), t)) {
             // The shared expert on the side stream beside the routed pairs, as with staged misses.
-            const auto state = ops::moe_experts_gguf_decode_begin(mixed, ids, with_shared, m.banks(),
-                                                                  ws, s, &rank.side);
+            const auto state = ops::moe_experts_gguf_decode_begin(
+                mixed, ids, with_shared, m.banks(), ws, s, &rank.side, open);
             ops::moe_experts_gguf_decode_finish(state, ids, nullptr, weights, m.banks(), nullptr,
                                                 nullptr, nullptr, nullptr, y, s);
             return;
@@ -5386,21 +5460,37 @@ struct Executor::Impl {
     }
 
     // Layer i's DFlash2 features of the pass columns `capture` names, from the completed stack at
-    // `stack` (FP32 [hidden, hc_count, columns]): the mean of each column's four streams, into the
-    // tap's rows of the feature columns from capture.column.
+    // `stack` (FP32 [hidden, hc_count, columns]), into the tap's rows of the feature columns from
+    // capture.column: the mean of each column's streams, or for a drafter of the attention_read
+    // feature the next visit's attention read of them (the final mixer's after the last visit).
     void capture_tap(RankState& rank, const float* stack, std::size_t i) {
         const auto h           = static_cast<std::int32_t>(config.hidden_size);
         const auto hc          = static_cast<std::int32_t>(config.hc_count);
         const std::size_t rows = std::size_t(drafter->taps()) * config.hidden_size;
         const Tensor columns(const_cast<float*>(stack) + std::size_t(capture.first) * hc * h,
                              DType::FP32, {h, hc, capture.count});
-        Tensor out(static_cast<std::uint16_t*>(features.p) + std::size_t(capture.column) * rows +
-                       std::size_t(tap_of[i]) * config.hidden_size,
-                   DType::BF16, {h, capture.count});
-        out.nb[1] = std::int64_t(rows) * 2;
-        out.nb[2] = out.nb[1] * capture.count;
-        out.nb[3] = out.nb[2];
-        ops::hyper_connection_stream_mean(columns, out, rank.stream);
+        auto* const out = static_cast<std::uint16_t*>(features.p) +
+                          std::size_t(capture.column) * rows +
+                          std::size_t(tap_of[i]) * config.hidden_size;
+        if (!tap_reads) {
+            Tensor mean(out, DType::BF16, {h, capture.count});
+            mean.nb[1] = std::int64_t(rows) * 2;
+            mean.nb[2] = mean.nb[1] * capture.count;
+            mean.nb[3] = mean.nb[2];
+            ops::hyper_connection_stream_mean(columns, mean, rank.stream);
+            return;
+        }
+        // The read's injection weights serve only the block's own write: it computes none here.
+        const HcPlan& mixer = i + 1 < layers.size() ? layers[i + 1].attn_hc : final_mixer;
+        ops::HyperConnectionWeights weights = mixer.weights();
+        weights.inject                      = {};
+        auto scope                          = rank.workspace->scope();
+        Tensor mixed = rank.workspace->alloc(DType::BF16, {h, capture.count});
+        ops::hyper_connection_read(columns, weights, config.rms_norm_eps, *rank.workspace, mixed,
+                                   nullptr, rank.stream);
+        CUDA_CHECK(cudaMemcpy2DAsync(out, rows * 2, mixed.data, std::size_t(h) * 2,
+                                     std::size_t(h) * 2, std::size_t(capture.count),
+                                     cudaMemcpyDeviceToDevice, rank.stream));
     }
 
     // The logits of the last `logit_rows` columns of the head rank's stack, or of each branch's
@@ -7917,13 +8007,17 @@ struct Executor::Impl {
             ops::hyper_connection_read(stack, mtp->final_mixer.weights(), config.rms_norm_eps, ws,
                                        mixed, nullptr, s);
         }
+        Tensor tokens(out, DType::I32, {n});
+        if (mtp->proposal) {
+            proposal_head(mixed, tokens, second, logprobs, sampled_step);
+            return;
+        }
         Tensor logits(rank.logits, DType::BF16, {static_cast<std::int32_t>(config.vocab_size), n});
         if (tensor()) {
             run_divided_mtp_head(mixed);
         } else {
             project(mtp->head, mixed, logits, ws, s);
         }
-        Tensor tokens(out, DType::I32, {n});
         if (sampled_step >= 0) {
             auto scope = ws.scope();
             if (second) {
@@ -7948,6 +8042,46 @@ struct Executor::Impl {
             Tensor probabilities(logprobs, DType::FP32, {n});
             ops::target_logprobs(logits, tokens, domain, probabilities, s);
         }
+    }
+
+    // mtp_head through the proposal head: its logits of the shortlisted tokens, whose argmax (and
+    // second best) is mapped to public token ids. A sampled row draws over the public tokens from
+    // the shortlist's logits (every other token's -inf), each token's draw keyed by its own id as
+    // the target's is; a greedy row keeps the shortlist's argmax, whose equal maxima select the
+    // lowest shortlist row. `logprobs` is the drafted token's log-probability over the shortlist.
+    void proposal_head(const Tensor& mixed, Tensor& tokens, std::int32_t* second,
+                       float* logprobs, std::int32_t sampled_step) {
+        RankState& rank      = ranks[model.head_rank()];
+        const cudaStream_t s = rank.stream;
+        WorkspaceArena& ws   = *rank.workspace;
+        const std::int32_t n = mixed.ne[1], rows = mtp->proposal_rows;
+        const std::int32_t* ids = mtp->proposal_ids;
+        Tensor subset(rank.logits, DType::BF16, {rows, n});
+        project(*mtp->proposal, mixed, subset, ws, s);
+        auto scope = ws.scope();
+        if (second) {
+            Tensor alternative(second, DType::I32, {n});
+            ops::argmax_top2(subset, tokens, alternative, rows, s);
+            ops::proposal_remap_token_ids(alternative, ids, rows, s);
+        } else {
+            ops::argmax(subset, tokens, rows, s);
+        }
+        Tensor probabilities(logprobs, DType::FP32, {n});
+        if (logprobs && sampled_step < 0) {
+            ops::target_logprobs(subset, tokens, rows, probabilities, s);
+        }
+        ops::proposal_remap_token_ids(tokens, ids, rows, s);
+        if (sampled_step < 0) { return; }
+        const auto* configs = static_cast<const ops::SamplingConfig*>(mtp_draft_configs.p);
+        Tensor expanded     = ws.alloc(DType::FP32, {domain, n});
+        ops::proposal_expand_logits(subset, ids, rows, expanded, s);
+        const Tensor keys(static_cast<std::int32_t*>(mtp_draft_keys.p) +
+                              std::int64_t(sampled_step) * n,
+                          DType::I32, {n});
+        Tensor sampled = ws.alloc(DType::I32, {n});
+        ops::sample(expanded, sampled, domain, configs, keys, ops::kSamplePurposeDecode, ws, s);
+        ops::proposal_select_sampled(tokens, sampled, configs, s);
+        if (logprobs) { ops::target_logprobs(expanded, tokens, domain, probabilities, s); }
     }
 
     // Tensor parallelism: the head of the MTP block's drafts divided over the ranks. Rank 0 sends

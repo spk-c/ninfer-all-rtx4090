@@ -45,6 +45,12 @@
 namespace ninfer::models::qwen3_5::execution {
 namespace {
 
+// A DFlash2 drafter that declares causal attention sees the block rows at or before each row.
+ops::SlidingWindowMask block_mask(const DraftConfig& config) {
+    return config.dflash2 && config.dflash2->causal ? ops::SlidingWindowMask::Causal
+                                                    : ops::SlidingWindowMask::Symmetric;
+}
+
 using detail::DFlashPersistentState;
 
 void require_dflash_state(const PrefillContext& state) {
@@ -409,13 +415,13 @@ void propose_dflash2_batch(DFlashBatchContext& state, qwen3_5::DFlashDecodeState
                          state_slots.data, context.k.data, context.v.data, nullptr, attention.data},
                         [=](ops::ContextBucket bucket, WorkspaceArena& arena, cudaStream_t capture_stream) mutable {
                             ops::sliding_window_attention(query, key, value, positions, valid_columns,
-                                state_slots, geometry, window, ops::SlidingWindowMask::Symmetric,
+                                state_slots, geometry, window, block_mask(config),
                                 scale, context, ops::sliding_window_bucket_envelope(bucket),
                                 arena, attention, capture_stream);
                         });
                 } else {
                     ops::sliding_window_attention(query, key, value, positions, valid_columns,
-                        state_slots, geometry, window, ops::SlidingWindowMask::Symmetric, scale,
+                        state_slots, geometry, window, block_mask(config), scale,
                         context, envelopes.local, work, attention, stream);
                 }
                 const Tensor attended =
@@ -654,14 +660,14 @@ void propose_batch_impl(DFlashBatchContext& state, qwen3_5::DFlashDecodeState& f
                             [=](ops::ContextBucket bucket, WorkspaceArena& arena, cudaStream_t capture_stream) mutable {
                                 ops::sliding_window_attention(query_batch, key_batch, value_batch,
                                     positions, valid_columns, state_destinations, geometry, window,
-                                    ops::SlidingWindowMask::Symmetric, scale, context,
+                                    block_mask(config), scale, context,
                                     ops::sliding_window_bucket_envelope(bucket), arena,
                                     attention_batch, capture_stream);
                             });
                     } else {
                         ops::sliding_window_attention(query_batch, key_batch, value_batch, positions,
                             valid_columns, state_destinations, geometry, window,
-                            ops::SlidingWindowMask::Symmetric, scale, context, envelopes.local,
+                            block_mask(config), scale, context, envelopes.local,
                             work, attention_batch, stream);
                     }
                 } else {
