@@ -31,5 +31,10 @@ if __name__ == "__main__":
     matrix, shards = select_matrix(os.getenv("GITHUB_EVENT_NAME", ""),
                                    os.getenv("GITHUB_REF", ""))
     print("cuda_matrix=" + json.dumps(matrix, separators=(",", ":")))
+    print("cuda_sm89_matrix=" + json.dumps({"include": [r for r in matrix["include"] if r["archs"] == "89"]}, separators=(",", ":")))
+    other = [r for r in matrix["include"] if r["archs"] != "89"]
+    # A nonempty placeholder keeps GitHub's matrix expression valid on skipped routine jobs.
+    print("cuda_other_matrix=" + json.dumps({"include": other or [{"cuda": "12.9.2", "archs": "70"}]}, separators=(",", ":")))
+    print("cuda_other_enabled=" + str(bool(other)).lower())
     print("windows_shards=" + json.dumps(shards))
     print("windows_shard_count=" + str(len(shards)))

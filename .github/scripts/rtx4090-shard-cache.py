@@ -37,7 +37,7 @@ def safe_name(name):
     return part
 
 
-def build_objects(build):
+def build_objects(build, ci=False):
     # The standard Ninja compdb output lists every build edge; the selector
     # keeps only compiled .obj/.o records, including CTest's native targets.
     out = subprocess.check_output(
@@ -46,16 +46,20 @@ def build_objects(build):
         "release_shard_selector", Path(__file__).with_name("build-object-shard.py"))
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if ci:
+        from functools import partial
+        return module.release_commands(build, ()), partial(
+            module.select_objects, weights=module.platform_weights())
     return json.loads(out), module.select_objects
 
 
-def pack(source, objects_json, output, sha, shard, count):
+def pack(source, objects_json, output, sha, shard, count, ci=False):
     if count < 2 or not 0 <= shard < count or len(sha) != 40:
         raise ValueError("Invalid shard parameters")
     objects = json.loads(objects_json.read_text(encoding="utf-8"))
     if not isinstance(objects, list) or not objects or len(objects) != len(set(objects)):
         raise ValueError("Invalid compiled-object list")
-    commands, selector = build_objects(objects_json.parent)
+    commands, selector = build_objects(objects_json.parent, True) if ci else build_objects(objects_json.parent)
     if objects != selector(commands, shard, count):
         raise ValueError("Shard objects do not match the configured build graph")
     if not source.is_dir():
@@ -84,17 +88,17 @@ def pack(source, objects_json, output, sha, shard, count):
             archive.write(path, "cache/" + relative)
         if not files:
             raise ValueError("Refusing to export an empty compiler cache")
-        manifest = {"schema": SCHEMA, "family": FAMILY, "revision": sha,
+        manifest = {"schema": SCHEMA, "family": FAMILY + ("-ci" if ci else ""), "revision": sha,
                     "shard": shard, "count": count, "objects": objects, "files": files}
         archive.writestr("manifest.json", json.dumps(manifest, separators=(",", ":")))
     print(f"Shard {shard}/{count}: {len(objects)} objects, {len(files)} cache files,"
           f" {output.stat().st_size} archive bytes", flush=True)
 
 
-def restore(input_root, destination, build, sha, count):
+def restore(input_root, destination, build, sha, count, ci=False):
     if count < 2 or len(sha) != 40:
         raise ValueError("Invalid restore parameters")
-    commands, selector = build_objects(build)
+    commands, selector = build_objects(build, True) if ci else build_objects(build)
     expected = [selector(commands, i, count) for i in range(count)]
     all_objects = set()
     all_files = {}
@@ -109,7 +113,7 @@ def restore(input_root, destination, build, sha, count):
         with zipfile.ZipFile(archive_file) as archive:
             metadata = json.loads(archive.read("manifest.json"))
             if any((metadata.get("schema") != SCHEMA,
-                    metadata.get("family") != FAMILY,
+                    metadata.get("family") != FAMILY + ("-ci" if ci else ""),
                     metadata.get("revision") != sha,
                     metadata.get("shard") != index,
                     metadata.get("count") != count)):
@@ -210,20 +214,22 @@ def main():
     p.add_argument("--revision", required=True)
     p.add_argument("--shard", type=int, required=True)
     p.add_argument("--count", type=int, required=True)
+    p.add_argument("--ci", action="store_true")
     r = sub.add_parser("restore")
     r.add_argument("--input", type=Path, required=True)
     r.add_argument("--dest", type=Path, required=True)
     r.add_argument("--build", type=Path, required=True)
     r.add_argument("--revision", required=True)
     r.add_argument("--count", type=int, required=True)
+    r.add_argument("--ci", action="store_true")
     q = sub.add_parser("check-hits")
     q.add_argument("--minimum", type=int, default=40)
     q.add_argument("--min-ratio", type=float, default=0.6)
     args = parser.parse_args()
     if args.action == "pack":
-        pack(args.source, args.objects, args.output, args.revision, args.shard, args.count)
+        pack(args.source, args.objects, args.output, args.revision, args.shard, args.count, args.ci)
     elif args.action == "restore":
-        restore(args.input, args.dest, args.build, args.revision, args.count)
+        restore(args.input, args.dest, args.build, args.revision, args.count, args.ci)
     else:
         check_hits(args.minimum, args.min_ratio)
 
