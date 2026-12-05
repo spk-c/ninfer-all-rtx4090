@@ -132,6 +132,9 @@ jobs:
           args=()
           if [[ "$PUBLISH" == true ]]; then args+=(--publish-assets --containers); fi
           python packaging/generate.py --tag "$TAG" --out distribution "${args[@]}"
+      - name: Refresh stable release downloads and consolidated checksums
+        if: steps.resolve.outputs.run == 'true' && env.PUBLISH == 'true'
+        run: python packaging/release_notes.py --tag "$TAG"
       - uses: actions/upload-artifact@v7
         if: steps.resolve.outputs.run == 'true'
         with:

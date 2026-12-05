@@ -71,15 +71,22 @@ def main():
     notes = [f'# NInfer RTX 4090 {tag}', '', f'Source: {revision}. Native SM89.',
              '', '**GPU-unverified prerelease.** Separate real RTX 4090 inference verification is required before stable promotion.',
              '', 'All four variants passed hosted build, package, loader and checksum verification. Windows CUDA 13.4 also ran CPU CTest.',
-             '', '| Platform | CUDA | Archive | SHA-256 manifest |', '| --- | --- | --- | --- |']
+             '', '<!-- rtx4090-downloads:start -->', '## Downloads', '',
+             '| Platform | CUDA | Archive | Total size | SHA-256 manifest |', '| --- | --- | --- | --- | --- |']
     url = f'https://github.com/{repo}/releases/download/{tag}/'
     for platform, cuda, manifest, volumes in groups:
         parts = ' Â· '.join(f'[{p.name.rsplit(".", 1)[-1]}]({url}{p.name})' for p in volumes)
-        notes.append(f'| {platform.title()} x64 | {cuda} | {parts} | [SHA-256]({url}{manifest.name}) |')
-    notes += ['', 'Linux targets Debian 13 (glibc 2.41 or newer). Download only one variant and all its volumes.']
+        size = sum(p.stat().st_size for p in volumes) / 1_000_000
+        notes.append(f'| {platform.title()} x64 | {cuda} | {parts} | {size:,.0f} MB | [SHA-256]({url}{manifest.name}) |')
+    notes += ['', 'Choose one OS/CUDA variant. Prefer CUDA 13.4 with a compatible driver; use 12.9 if needed. Download every numbered part of the selected archive.',
+              '', 'Windows: extract .7z.001 using 7-Zip; install the Visual C++ 2022 x64 runtime. Linux: Debian 13 (glibc 2.41 or newer) plus required system libraries; concatenate parts in order and pipe to tar -xz.',
+              '', 'A compatible NVIDIA driver is required; CUDA runtime libraries are bundled. Model weights are separate. System RAM and VRAM requirements depend on the artifact and context.',
+              '', f'[Installation guide](https://github.com/{repo}/blob/{tag}/docs/package-managers.md)',
+              '<!-- rtx4090-downloads:end -->']
     highlights = release_highlights(tag)
     if highlights:
-        notes.extend(['', highlights])
+        notes.extend(['', highlights.replace(f'https://github.com/{repo}/blob/master/',
+                                              f'https://github.com/{repo}/blob/{tag}/')])
     Path('matrix-release-notes.md').write_text('\n'.join(notes) + '\n', encoding='utf-8')
     gh('release', 'create', tag, '-R', repo, '--verify-tag', '--draft', '--prerelease',
        '--title', f'NInfer RTX 4090 {tag} - Windows/Linux CUDA 12.9/13.4 (GPU unverified)',
