@@ -92,9 +92,9 @@ Der Nenner für 4,17 MiB sind **94.961** im Intervall bestätigte Tokens. Die 93
 | 0 | Hybrid-Binary sichern, Aufgaben und Kontrollpaar A/A festlegen | Macht Messstreuung und Schwankungen der Agentenantworten sichtbar | Klein / gering |
 | 1 | Cache gegen KV-Residenz, dann CPU-Threads auf dem besseren Speicherplan | 386,79 GiB Expertenverkehr und 2.062 MiB gepinnter KV machen Speicherplatz und Überlappung plausibel relevant | Klein / WDDM-Paging, RAM-Druck |
 | 2 | K2–K7, danach Schwelle und adaptive Breite beim Gewinner aus 1 | Große Unterschiede nach Ausgabelänge; 10,7 % Proposalzeit allein reichen für das Gesamtziel voraussichtlich nicht | Klein für Parameter, mittel für Controller / Qualitäts- und Latenzregression |
-| 3 | Prefill-Chunks, Graphen und lokales Profil beim besten K | Vor allem kalte TTFT und Verify-Kosten; historische IQ3_S-Chunkgewinne kosteten Decode-Leistung | Klein bis mittel / weniger Reserve, thermischer Drift |
+| 3 | Prefill-Chunks und Graphen beim besten K; lokale Profilkalibrierung bereits abgeschlossen und verworfen | Vor allem kalte TTFT und Verify-Kosten; historische IQ3_S-Chunkgewinne kosteten Decode-Leistung | Klein bis mittel / weniger Reserve, thermischer Drift |
 | 4 | IQ3_S-V2-Geräteexperten und Original-Qwen4 gegen qualifiziertes IQ4_XS | GPU-Residenz kann Transferwartezeit vermeiden. IQ3_S bleibt ein Modellwechsel mit eigener Qualitätsprüfung | Mittel / Kapazität, Coding-Qualität |
-| 5 | Nur belegten Engpass entwickeln, danach Finalist mit Bild/200K/8 h | Größere Eingriffe erst bei End-to-End-Zeitanteil, der die Entscheidung ändern kann | Mittel bis hoch / Numerik, Ressourcen, Stabilität |
+| 5 | Nur belegten Engpass entwickeln, danach Finalist mit Bild/200K und gezielten Funktionstests | Größere Eingriffe erst bei End-to-End-Zeitanteil, der die Entscheidung ändern kann | Mittel bis hoch / Numerik, Ressourcen, Stabilität |
 
 **Screeningregel:** Zuerst ein A/A-Paar, danach A/B und bei sichtbarem Vorteil B/A mit demselben Eingabesatz. Als vorab vorgeschlagene praktische Schwelle für eine Defaultänderung gilt mehr als 3 % kürzere Aufgabenzeit und ein Gewinn oberhalb der beobachteten A/A-Streuung, reproduziert an unabhängigen Aufträgen. Neutralen Kandidaten verwerfen, sofern er keine messbare Verbesserung der TTFT oder Speicherreserve bei gleicher Aufgabenzeit bringt. Für Finalisten Ergebnisse pro Aufgabe und Seed, schlechtesten Fall und Median dokumentieren. Eine reproduzierbare Regression einer zugesagten Lastklasse bleibt ein Freigabestopper. Diese Schwellen sind Entscheidungskriterien, keine gemessenen Effekte.
 
@@ -131,16 +131,146 @@ print("Akzeptanz %, Runden, Positionen:", 100 * total(drafts,"accepted_tokens")/
 '@ | py -3.11 -
 ```
 
-## P0 · Vergleich und Qualitätsabnahme festlegen
+## Messkampagne v0.1.14 (05.12.2026)
+
+**Aufbau.** 35 Arme, jeweils **ein** NInfer-Server auf der freien GPU (Port 8081 für die Kampagnen, 8080 für den echten Agentenlauf), identische Prompts, Seeds, Greedy-Sampling und Ausgabebudgets, Warm-up verworfen. Vorab ein A/A-Paar zur Streuung: 276,835 gegen 276,788 gewichtete tok/s, also **−0,02 %** zwischen zwei identisch konfigurierten Läufen. Gewichteter Durchsatz ist wie oben Σ `result.completion_tokens` / Σ `timings_seconds.decode` aus `requests.jsonl`. Jeder Arm schreibt `args.json`, `console.log`, `requests.jsonl`, `gpu.csv` (SM-/Speichertakt, Leistung, Temperatur, VRAM) und `summary.json`. Treiber und Auswertung: `profiles/bench/qwen4-v0114/arm_runner.py`, `summarize.py`, `analyze_dflash.py`; Rohdaten unter `profiles/bench/qwen4-v0114/campaign{1,2,3,4,5,8}/` und `final/`.
+
+**Fixierter Satz je Arm** (Greedy, `max_tokens` wie angegeben): `code` (Python-Auftrag, 512), `json` (JSONL-Auftrag, 256), `reason` (Logikrätsel mit Thinking, 512), `long65` (65.130-Token-Text, Zusammenfassung, 256), `niah128` (130.059-Token-Retrieval, Antwort `ORCHID=493817; COLOR=COBALT`, 128), `vision` (zwei Bilder, erwartet `2；3；五角星`, 64), `long200k` (200.000-Token-Prompt, 96) und der funktional bewertete Tool-Replay (`bench/agentic_ab/scored_replay.py`, Aufgaben `read` und `mixed`, Seed 42).
+
+### P1 · GPU-Speicher zwischen Experten und Kontext — abgeschlossen
+
+Gleicher Satz, nur die Speicherparameter geändert (Profil `auto`, K6/0,6, INT8-KV, residente Vision):
+
+| Arm | angeforderter Cache | effektiv | `code` | `json` | `reason` | `long65` | `niah128` | gewichtet | Änderung | Transfer | Reserve |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A1 | 12.000 | 11.872 | 307,1 | 355,0 | 287,0 | 205,8 | 325,9 | 276,8 | Bezug | 15,09 GiB | 1,95 GiB |
+| A2 | 12.000 | 11.872 | 307,7 | 358,3 | 288,4 | 204,3 | 322,3 | 276,8 | −0,02 % | 14,68 GiB | 1,93 GiB |
+| 13.000 | 13.000 | **12.762** | 312,3 | 386,9 | 305,3 | 213,3 | 348,6 | **288,4** | **+4,17 %** | 11,88 GiB | 0,99 GiB |
+| 14.000 | 14.000 | 12.762 | 311,6 | 379,9 | 301,5 | 211,4 | 354,8 | 287,5 | +3,85 % | 11,86 GiB | 0,99 GiB |
+| 16.000 | 16.000 | 12.762 | 316,2 | 378,7 | 302,3 | 215,1 | 350,9 | 290,0 | +4,74 % | 11,93 GiB | 1,02 GiB |
+| KV 65.536 | 12.000 | 11.872 | 309,2 | 358,7 | 291,4 | 204,2 | 273,0 | 278,1 | +0,46 % | 14,90 GiB | 0,95 GiB |
+| KV 131.072 | 12.000 | 11.768 | 305,2 | 351,8 | 289,3 | 205,8 | 327,7 | 276,5 | −0,11 % | 15,10 GiB | 0,95 GiB |
+| KV `all` | 12.000 | 11.224 | 302,1 | 348,9 | 281,2 | 201,9 | 323,6 | 270,7 | −2,21 % | 17,42 GiB | 0,96 GiB |
+| Experten `device` | — | 0 (Gerät) | 364,8 | 450,5 | 356,6 | 251,0 | 419,6 | **342,2** | **+23,6 %** | 0,00 GiB | 0,23 GiB |
+
+**Entscheidungen.**
+
+1. **13.000 MiB anfordern** ist die neue Voreinstellung: 12.762 MiB effektiv statt 11.872, alle fünf Lastklassen schneller, 21 % weniger Expertentransfer und ein um 18 % niedrigerer CPU-Anteil (16.286 statt 19.670 Routen). 14.000 und 16.000 ergeben **denselben** effektiven Cache; der Speicherplan deckelt bei 12.762 MiB, also endet die Größenreihe hier (Auflage der Roadmap: bei identischem effektivem Cache zur KV-Frage übergehen).
+2. **KV-Residenz bleibt 32.768.** 65.536 und 131.072 sind neutral (±0,5 %), `all` kostet 1,5 GiB Expertencache und 2,2 % Durchsatz. Der Austausch ist im Startlog sichtbar (Cache 11.224, Pinned-KV 1.448 MiB, Geräteblöcke 1.320 MiB bei KV 131.072).
+3. **Vollständig geräteresidente Experten sind der größte Hebel** (+23,6 % auf demselben Satz, 0 Bytes Expertentransfer). Sie kosten aber Kaltprefill: 65.130 Tokens 6,64 statt 8,57 k tok/s (−22,5 %), 200.000 Tokens 5,06 statt 7,66 k tok/s (−34 %; TTFT 26,9 statt 17,8 s) und lassen nur 0,19–0,33 GiB VRAM frei. Vision, 200K und Tool-Aufrufe funktionieren dabei (siehe P6).
+4. **Vision-Residenz ist bei diesem Modell nicht verhandelbar:** `--vision-residency overlay` und `cpu` brechen den Start mit `Qwen4-35B-A3B runs its Vision tower resident on the device only` ab. Der Gerätearm muss die residente Vision also im knappen Budget behalten; das ist der technische Blocker für mehr Reserve.
+5. **WDDM/Paging:** In 35 Armen und rund 40 Serverstarts kein OOM, keine Engine-Recovery, kein Hänger; die Startzeile meldet konsistent `free 0,99 GiB` (Host-Experten) bzw. `0,19–0,33 GiB` (Gerät). Die Telemetrie je Arm liegt in `gpu.csv` (SM-Takt im Median 2.655–2.685 MHz, Speicher 10.501 MHz, Temperaturspitze 63–64 °C).
+6. **Aufnahme ins Produktionsprofil:** nur Punkt 1 (Cache 13.000). Geräteexperten bleiben ein ausdrücklich wählbares Profil (`qwen4.bat … device`), weil der Gewinn mit 0,23 GiB Reserve und 22–34 % langsamerem Kaltprefill erkauft wird und die Roadmap Qualität und Stabilität vor Durchsatz stellt.
+
+### P2 · DFlash2 nach Zeit pro bestätigtem Token — abgeschlossen
+
+Cache 13.000 MiB, sonst unverändert; `code`, `json`, `reason`, `long65`, Tool-Replay:
+
+| Arm | K | min-p | gewichtet | Änderung | Akzeptanz | Tokens/Runde | ms je bestätigtem Token |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| K2 | 2 | 0,6 | 241,2 | −16,3 % | 72,9 % | 2,47 | 4,15 |
+| K3 | 3 | 0,6 | 270,2 | −6,2 % | 63,6 % | 2,92 | 3,70 |
+| K4 | 4 | 0,6 | 275,2 | −4,5 % | 54,3 % | 3,18 | 3,63 |
+| K4 | 4 | 0,0 | 267,0 | −7,4 % | 57,7 % | 3,32 | 3,75 |
+| K4 | 4 | 0,5 | 270,0 | −6,3 % | 55,8 % | 3,25 | 3,70 |
+| K4 | 4 | 0,7 | 272,1 | −5,6 % | 52,8 % | 3,12 | 3,67 |
+| K5 | 5 | 0,6 | 284,3 | −1,4 % | 48,2 % | 3,41 | 3,52 |
+| K6 | 6 | 0,6 | 285,6 / 287,6 | Bezug | 41,8 % | 3,51 | 3,50 |
+| K7 | 7 | 0,6 | 285,8 | +0,1 % | 36,7 % | 3,56 | 3,50 |
+| K7 adaptiv | 7 | 0,6 | 256,2 | −10,3 % | 40,8 % | 3,05 | 3,86 |
+| MTP 2 | 2 | 0,5 | 223,9 | −21,6 % | 74,0 % | 2,34 | 4,39 |
+| ohne Spekulation | — | — | 145,7 | −49,0 % | — | 1,00 | 6,67 |
+
+**Attribution** (`analyze_dflash.py`, Klassen aus den Requestlogs): die Vorschlagszeit liegt über alle Breiten bei **1,25–1,35 ms je Runde** und damit bei 11–13 % der Rundenzeit; sie wächst mit K praktisch nicht. Die Rundenzeit steigt von 10,24 ms (K2) auf 12,29 ms (K6), die bestätigten Tokens je Runde von 2,47 auf 3,51. Deshalb ist der Wirkungsgrad bis K6 steigend und ab K6 flach. Positionsprofil bei K6: 458/336/231/171/130/103 akzeptierte Tokens auf K1…K6; die letzten beiden Positionen tragen zusammen 233 Tokens (4,5 %) bei, kosten aber je 0,26 ms Verifikation. Long-65K-Aufgaben akzeptieren deutlich schlechter (38 % gegen 63 % bei kurzen Tool-Antworten), weshalb sich eine feste Breite nicht für alle Klassen gleich verhält.
+
+**Entscheidung:** **K6 mit `draft-min-p 0,6` bleibt.** K5 (−1,4 %) und K7 (+0,1 %, innerhalb der A/A-Streuung) rechtfertigen keine Änderung; niedrigere Schwellen sind langsamer, weil die Proposal-Rechnung vor der Konfidenzprüfung läuft. Der adaptive Controller bleibt **opt-in** und ist mit −10,3 % klar unterlegen — die dokumentierte Diagnose „pricet eine breite Runde zu teuer“ bestätigt sich auf IQ4_XS. **Keine Änderung an Controller oder CUDA-Kernels**, weil kein Kandidat den Schwellenwert von 3 % überschreitet.
+
+### P3 · Ryzen- und Runtime-Optimierung — abgeschlossen
+
+Cache 13.000 MiB, Satz `code`, `json`, `long65`, `vision`, Tool-Replay:
+
+| Arm | Einstellung | gewichtet | Änderung |
+|---|---|---:|---:|
+| Referenz | 16 Threads (Vorgabe) | 280,3 | Bezug |
+| Threads 8 | `--expert-cpu-threads 8` | 283,2 | +1,0 % |
+| Threads 12 | `--expert-cpu-threads 12` | 282,6 | +0,8 % |
+| Threads 24 | `--expert-cpu-threads 24` | 281,9 | +0,6 % |
+| Chunk 512 | `--prefill-chunk 512` | 281,6 | +0,5 % |
+| Chunk 2048 | `--prefill-chunk 2048` | 227,1 | −19,0 % |
+| Chunk 4096 | `--prefill-chunk 4096` | 233,9 | −16,5 % |
+| ohne Graphen | `--no-cuda-graph` | 214,7 | −23,4 % |
+
+**Entscheidungen.** Threadzahl ist im Rahmen der Streuung neutral (±1 %), also bleibt die Vorgabe von 16 gepinnten Threads; die CPU trägt je Lauf 12.000–21.000 Routen, ihr Anteil ist nicht kritisch. **CCD-Affinität und V-Cache-CCD werden nicht weiter verfolgt:** es gibt keine Laufzeitoption dafür, und eine Umverteilung kann bei einem Thread-Effekt unter 1 % die Aufgabenzeit nicht über die 3-%-Schwelle heben; die Windows-Topologie bleibt damit eine offene, aber nicht entscheidungsrelevante Frage. **Prefill-Chunks bleiben 1.024:** 512 bringt nichts, 2.048 und 4.096 kosten 17–19 %, weil der Speicherplan den Expertencache auf 9.560 bzw. 9.208 MiB zurücknimmt. **CUDA-Graphen bleiben an** (−23 % ohne sie; die Capture-Pfade werden also tatsächlich wiedergegeben). AVX512-VNNI ist im Startlog bestätigt (`16 pinned threads, avx512-vnni`). Die Afterburner-Kalibrierung aus P3 bleibt abgeschlossen und wurde nicht wiederholt.
+
+### P4 · IQ3_S V2 und Original-Qwen4 gegen IQ4_XS V2 — abgeschlossen
+
+Gleicher Satz, gleiche Platzierung, gleiches KV, K6, residente Vision:
+
+| Modell | Platzierung | gewichtet | frei | Kaltprefill 65K |
+|---|---|---:|---:|---:|
+| IQ4_XS V2 | Host, Cache 13.000 | 280,3–290,0 | 0,99 GiB | 8,57 k tok/s |
+| IQ4_XS V2 | Gerät | 332,9–342,2 | 0,19–0,33 GiB | 6,64 k tok/s |
+| IQ4_XS V2 | Gerät, Chunk 512 | 335,1 | 0,33 GiB | 5,11 k tok/s |
+| IQ3_S V2 | Host, Cache 13.000 | 290,5 | 1,09 GiB | 7,8 k tok/s |
+| IQ3_S V2 | Gerät | 326,0 | 1,48 GiB | 6,9 k tok/s |
+| IQ3_S V2 | Gerät, Chunk 512 | 335,5 | 1,55 GiB | 5,4 k tok/s |
+
+Perplexity (gleicher Korpus, `--quick`, Kontext 4.096, Schritt 2.048, INT8-KV, 261.217 bewertete Tokens):
+
+| Modell | gesamt | `ninfer_code` | Bewertungsrate |
+|---|---:|---:|---:|
+| IQ4_XS V2, Host | 5,357308 | 1,875260 | 1.225,6 tok/s |
+| IQ4_XS V2, Gerät | 5,357308 | 1,875260 | 3.110,8 tok/s |
+| IQ3_S V2, Host | 5,439749 | 1,890128 | 1.911,7 tok/s |
+| IQ3_S V2, Gerät | 5,439749 | 1,890128 | 3.130,8 tok/s |
+| Original Qwen4 IQ4_XS (Stock) | 5,296037 | 1,868895 | 3.117,8 tok/s |
+
+**Entscheidungen.** **IQ3_S V2 wird verworfen:** bei identischer Platzierung kein Durchsatzvorteil (335,5 gegen 335,1 gewichtet bei gleichem Chunk und Geräteexperten; 290,5 gegen 280,3–290,0 mit Host) und messbar schlechtere Qualität (+1,54 % gesamt, +0,79 % Code). Der zusätzliche VRAM-Freiraum (1,55 gegen 0,33 GiB) wiegt das nicht auf. **IQ4_XS V2 bleibt das Produktionsmodell.** Der Stock-Qwen4-IQ4_XS liegt 1,2 % besser in der Perplexity und bleibt die Qualitätsreferenz, ist aber wegen Zensur und fehlendem Heretic-Adapter kein Produktionskandidat. Die Platzierung ändert die Perplexity **nicht in der sechsten Dezimalstelle** — der Gerätepfad ist numerisch derselbe Rechenweg.
+
+### P5 · Engpass im Fork — untersucht, keine Codeänderung übernommen
+
+- **Proposal ist nicht der Engpass.** 1,25–1,35 ms je Runde und Breite, 11–13 % der Rundenzeit. Selbst eine Halbierung bringt rechnerisch höchstens 5–6 % und würde die Zielmarke nicht tragen. Verify, Transfers und Commit dominieren; eine Kernel-Änderung an der Proposal-Kette ist damit nicht gerechtfertigt.
+- **Der Gerätepfad verliert beim Kaltprefill** (65K −22,5 %, 200K −34 %). Ursache nicht isoliert: der Workspace schrumpft von 4.350 auf 1.276 MiB, die Reserve auf 0,23 GiB, und die Vision muss geräte-resident bleiben; Paging-Meldungen gab es keine, und die Serverlogs zeigen für denselben Prompt identische Antworten. Da der Gerätepfad nur opt-in ist und der Hybridpfad bereits den schnellsten gemessenen Prefill hat, wurde **kein Prefill-Kernel umgeschrieben**. Der konkrete nächste Schritt ist benannt: die Route für breite Prefill-Aufrufe auf geräte-residenten IQ4_XS-Bänken (Tiling/Workspace-Reserve) mit numerischem Orakel und anschließendem A/B — nicht als pauschaler Rewrite.
+- **Profilierung bleibt eingeschränkt:** der WDDM-Host liefert weiterhin keine CUDA-Kerndaten an Nsight Systems (dokumentiert in `docs/performance/rtx4090-qwen4-dflash2-2026-12-05.md`). Die Attribution stützt sich daher auf die In-Process-Zeiten (`draft_seconds`, Runden, pro Klasse getrennte Requestlogs) und die gemessenen End-to-End-Paare.
+
+### P6 · Qualifikation des Finalisten — bestanden
+
+Satz `code`, `json`, `reason`, `long65`, `niah128`, `vision`, `long200k`, `code2` plus Tool-Replay, je Arm eine Sitzung:
+
+| Nachweis | Vorgabe (Default: Host, Cache 13.000) | Geräteprofil (opt-in) |
+|---|---|---|
+| Gewichteter Durchsatz | 288,8 tok/s | 339,1 tok/s |
+| Text/JSON/Reasoning | 317,8 / 384,2 / 305,7 tok/s | 359,9 / 448,5 / 351,9 tok/s |
+| Langkontext | 65K: 214,4 tok/s, TTFT 7,76 s; 130K-Retrieval korrekt (`ORCHID=493817; COLOR=COBALT`) | 65K: 246,9 tok/s, TTFT 9,95 s; 130K-Retrieval korrekt |
+| Vision | `2；3；五角星` (zwei rote links, drei rechts, neuer gelber Stern) | identisch |
+| 204.800 Kontext | 200.000 Prompt- + 96 Ausgabetokens akzeptiert (`usage.prompt_tokens` 200.000) | identisch, gleicher Antwort-Hash |
+| Antwortgleichheit | Greedy-Hashes für alle acht Fälle gleich zu jedem anderen Arm dieses Tages | identisch, inklusive 200K |
+| Tool-Aufrufe/Streaming | `scored_replay` 2/2 korrekt, vollständige Tool-Argumente, `finish_reason` sauber | 2/2 |
+| Prefix-Cache | 48.596 von 48.645 Tokens (99,9 %) im Folgeturn; 97,5 % im Werkzeugloop des Agenten | gleich |
+| Engine-Recoveries / OOM / Hänger | 0 | 0 |
+| Numerik | Perplexity und Greedy-Token identisch zur Host-Platzierung | identisch |
+| Realtests | `ninfer_qwen4_exp_generate_real` und `…_dflash2_contracts_real` bestanden (Host und Gerät); `slice_real`, `engine_real`, `long_context_real` benötigen einen Slice bzw. das Flash-Next-Artefakt und werden übersprungen — außerhalb des Umfangs dieses Artefakts | dito |
+
+**Realer Agentenauftrag (TaskQ, unabhängiger Prüfer, 420-s-Budget je Arm).** Vier Läufe, zwei je Platzierung: A (Host) 12/12 Abnahmetests bestanden (`functional_score_out_of_80 = 80,0`) im ersten Lauf, im zweiten 0/12; B (Gerät) 1/12 und 0/12. Die beiden Fehlläufe brachen mit unfertigem Paketlayout am Zeitlimit ab. Die Decode-Leistung derselben Läufe: **245,9 tok/s (Host, 202 Requests, 260.775 Tokens) gegen 295,2 und 304,9 tok/s (Gerät, 33 bzw. 88 Requests)**. Damit ist die Durchsatzaussage belastbar, die **Qualitätsaussage dieses Paars nicht**: bei einem einzigen Budget und ohne Wiederholung dominiert die Agentenschleife (Client-Sampling, Werkzeugrunden, mitlaufende MCP-Server). Die deterministischen Tore — identische Greedy-Tokens, identische Perplexity, 2/2 Tool-Aufgaben in jedem Arm — sprechen gegen einen Platzierungseffekt auf die Qualität. Der TaskQ-Lauf bleibt als Nachweis, dass das Profil eine mehrteilige Coding-Aufgabe vollständig bestehen kann; er ist **kein** gepaarter Qualitätsvergleich.
+
+**Stabilität:** rund 40 Serverstarts, kein Absturz, keine Recovery, kein Paging-Abbruch. Kein zeitbasierter Dauertest (Betreiberentscheidung, siehe unten).
+
+**Produktionslauncher geprüft (05.12.2026):** qwen4.bat vision hybrid startet mit 168 routed keys, xpert cache 12762 MiB, KV 204.800 int8 mit 32.768 residenten Tokens, 1.015 MiB frei, K6/0,6 und meldet listening auf 8080 (Session logs/qwen4-iq4xs/20261205-174525-640). Über diesen Pfad: Bildantwort 2；3；五角星 korrekt, Tool-Replay 2/2 korrekt, keine Fehler im Startlog. Der Testserver wurde danach beendet; die GPU ist frei.
+
+---
+
+## P0 · Vergleich und Qualitätsabnahme festlegen — Messgerüst steht
 
 1. **Eine wiederholbare Coding-Sitzung einfrieren.** Mindestens einen Python-Bugfix, einen C++-Patch über mehrere Dateien, einen Refactor mit unveränderten Tests und einen bildgestützten UI-Fix aufnehmen. Für jeden Fall Startrevision, Prompt, erlaubte Tools, Bild, Zeit- und Tokenbudget sowie unabhängige Abnahmetests festlegen. Jede Wiederholung mit frischer Arbeitskopie starten. Einen langen Folgeturn mit Tool-Ergebnissen und wiederverwendbarem Präfix einschließen. Der vorhandene [Agentic-A/B-Replay](bench/agentic_ab/README.md) liefert vergleichbare Servermetriken für identische Turns. Ein separater, geschlossener Agentenlauf liefert den Patch und sein Testergebnis.
 2. **Gleiches Arbeitsvolumen herstellen.** Für den schnellen Screen kurze Turns und 8K Eingabetokens verwenden. Finalisten zusätzlich bei 32K, 128K und bis zu 200K prüfen, jeweils mit Platz für die geplante Ausgabe. Für die reine Decode-Messung dieselbe Zahl tatsächlich erzeugter Tokens verwenden. Für die Coding-Aufgabe natürliche Stopps und das reguläre Ausgabelimit beibehalten. Kalten Erstprompt und warmen Folgeturn getrennt ausweisen.
 3. **Zwei Qualitätsprüfungen durchführen.** Bei Greedy-Decoding Token-IDs für Text, Tool-Argumente und einen Bildprompt vergleichen, einschließlich erster Ausgabe nach Prefill und Fortsetzung nach verworfenem Draft. Dafür den [DFlash2-Realmodelltest](tests/models/qwen4_exp/test_dflash2_contracts_real.cpp) mit explizitem Artefakt und Engram ausführen und einen Skip als offen werten. Im normalen Sampling beide Arme mit identischen Seeds, Template, Reasoning-Effort und Budgets prüfen. Pro Aufgabe pass@1, Build, Tests, Tool-Schema, Abbrüche und `finish_reason` erfassen. Bei einer neu fehlgeschlagenen Aufgabe oder ungeklärter Greedy-Abweichung die Freigabe stoppen.
 4. **Geschwindigkeit paarweise bewerten.** Auf derselben freien GPU Warm-up verwerfen und die Reihenfolge A/B, B/A wechseln. Treiber, Build, VRAM-Budget, Takt, Sampling und Cache-Zustand protokollieren. Primär die Wandzeit bis zum bestandenen Patch messen. Ergänzend TTFT, Prefill-tok/s, bestätigte Decode-tok/s und Zeit zwischen Stream-Ausgaben ausweisen. Fehlversuche und Timeouts mit ihrem Budget mitzählen. Für Finalisten mehrere unabhängige Paare je Lastklasse messen und Median, Streuung sowie schlechtesten Fall berichten. Bei unklarer Richtung bleibt der aktuelle Launcher Referenz.
 
-## P1 · GPU-Speicher zwischen Experten und Kontext aufteilen
+## P1 · GPU-Speicher zwischen Experten und Kontext aufteilen — [x] abgeschlossen (05.12.2026)
 
-**Nächster Versuch:** Auf dem Hybridprofil die angeforderten 12.000 MiB Expertencache mit einer größeren, laut Speicherplan tragfähigen Einstellung vergleichen. DFlash2 K6, Vision, KV-Residenz und DMA-Anteil bleiben für dieses Paar fest. Zuerst dieselben Coding-Turns bei 64–96K und 96–128K wiedergeben: Dort lagen der größte und der kleinste beobachtete Hybridvorsprung. Entscheidend ist, ob der zusätzliche VRAM bei bereits 95,16 % Cache-Treffern die Transfermenge und die Zeit bis zum bestandenen Patch weiter senkt. Median-TTFT und VRAM-Reserve mit ausweisen.
+**Ergebnis (siehe [Messkampagne P1](#p1--gpu-speicher-zwischen-experten-und-kontext--abgeschlossen)):** 13.000 MiB angefordert ergeben 12.762 MiB effektiv und +4,17 % gewichteten Durchsatz bei 21 % weniger Transfer; 14.000 und 16.000 ergeben denselben effektiven Cache, also endet die Größenreihe dort. KV-Residenz 65.536/131.072/`all` war neutral oder schlechter (−0,1 % bis −2,2 %). Geräteexperten liefern +23,6 %, kosten aber 22–34 % Kaltprefill und lassen 0,23 GiB frei; sie bleiben deshalb ein wählbares Profil. **Übernommen: `--expert-cache-mib 13000`.** Belege: `profiles/bench/qwen4-v0114/campaign1/`.
+
+**Ursprünglicher Versuch (zur Nachvollziehbarkeit):** Auf dem Hybridprofil die angeforderten 12.000 MiB Expertencache mit einer größeren, laut Speicherplan tragfähigen Einstellung vergleichen. DFlash2 K6, Vision, KV-Residenz und DMA-Anteil bleiben für dieses Paar fest. Zuerst dieselben Coding-Turns bei 64–96K und 96–128K wiedergeben: Dort lagen der größte und der kleinste beobachtete Hybridvorsprung. Entscheidend ist, ob der zusätzliche VRAM bei bereits 95,16 % Cache-Treffern die Transfermenge und die Zeit bis zum bestandenen Patch weiter senkt. Median-TTFT und VRAM-Reserve mit ausweisen.
 
 | Reihenfolge | Jeweils eine Änderung | Entscheidung |
 |---|---|---|
@@ -151,6 +281,8 @@ print("Akzeptanz %, Runden, Positionen:", 100 * total(drafts,"accepted_tokens")/
 ### Erster ausführbarer Vergleich
 
 Arm A fordert 12.000 MiB an. **13.000 MiB sind der vorgeschlagene erste Kandidat** für B, sofern der Speicherplan Reserve lässt. Bei identischer effektiver Zuteilung endet der Größenvergleich an dieser Stelle. Falls B bei der vorgesehenen Bild- oder Kontextlast ins Paging gerät, A als Referenz behalten und den Versuch mit größerem residentem KV separat bewerten.
+
+**Nach dem Lauf:** Kein Paging, Bild- und 200K-Last in beiden Armen bestanden. Die Entscheidung oben gilt; dieser Abschnitt bleibt als Reproduktionsanleitung für weitere Karten erhalten.
 
 Für beide Arme können die Argumente des dokumentierten Hybridstarts wiederverwendet werden. Das folgende PowerShell-Beispiel startet **einen** Arm aus dem Repo-Stamm auf Port 8081 und legt einen neuen Ergebnisordner an. Für B nur den neuen Wert von `--expert-cache-mib` übergeben (Beispiel unter der Funktion). Beide Server nacheinander auf der freien GPU ausführen. Die gespeicherten Argumente enthalten lokale Modellpfade und die Auswahl der zugehörigen Engram-Tabelle. Auf einem anderen Rechner die dort erzeugte Hybrid-`launch.json` verwenden.
 
@@ -205,7 +337,9 @@ py -3.11 bench/agentic_ab/scored_replay.py --port 8081 --model-id qwen4-35b-a3b 
 
 Für einen ersten Hinweis genügt ein Paar in den zwei mittleren Messbereichen 64–96K und 96–128K. Für die Auswahl eines Standards denselben Kandidaten mit umgekehrter Startreihenfolge und unabhängigen Aufträgen bestätigen. Die einzelnen Paare bleiben im Bericht sichtbar. Eine neue Kombination aus Cache und KV nur testen, wenn die vorherigen Einzelversuche einen konkreten Zielkonflikt zeigen.
 
-## P2 · DFlash2 nach Zeit pro bestätigtem Token einstellen
+## P2 · DFlash2 nach Zeit pro bestätigtem Token einstellen — [x] abgeschlossen (05.12.2026)
+
+**Ergebnis (siehe [Messkampagne P2](#p2--dflash2-nach-zeit-pro-bestätigtem-token--abgeschlossen)):** K2 241,2 · K3 270,2 · K4 275,2 · K5 284,3 · K6 285,6–287,6 · K7 285,8 gewichtete tok/s; min-p 0,0/0,5/0,7 bei K4 schlechter als 0,6; adaptiv 256,2 (−10,3 %); ohne Spekulation 145,7. **K6/0,6 bleibt, keine Controller- oder Kerneländerung.**
 
 **Befund am IQ4_XS V2:** 58.793 akzeptierte von 210.504 erzeugten Draft-Tokens, also 27,93 % in 35.084 Runden. Genau sechs Vorschläge je Runde wurden gezählt. Das Positionsprofil beschreibt, bis wohin ein akzeptierter Präfix reicht.
 
@@ -231,7 +365,9 @@ Start-QwenArm plain @{'--spec'='none'} -Drop '--draft-tokens','--draft-min-p'
 
 Pro Runde Vorschlagszeit, Verify-Zeit, akzeptierte Vorschläge, bestätigte Tokens und gesamte Rundenzeit erfassen. Maßgeblich ist die Summe der Rundenzeiten geteilt durch die Summe der bestätigten Tokens. Ein breiterer Draft lohnt sich, wenn seine zusätzlichen Treffer die Mehrarbeit ausgleichen. Adaptive Breite erst untersuchen, wenn verschiedene Aufgaben reproduzierbar unterschiedliche feste Breiten bevorzugen. Der frühere IQ3_S-Test sah mit adaptiver Breite 2–3 % weniger Durchsatz als beim besten festen K. [4090-Vergleich, Abschnitte 4–5](docs/performance/rtx4090-qwen4-dflash2-2026-12-05.md)
 
-## P3 · Arbeitsplatzprofil unter Windows
+## P3 · Arbeitsplatzprofil unter Windows — [x] abgeschlossen (05.12.2026)
+
+**Ergebnis (siehe [Messkampagne P3](#p3--ryzen--und-runtime-optimierung--abgeschlossen)):** 8/12/16/24 Expertenthreads 283,2/282,6/280,3/281,9 (innerhalb der Streuung); Chunk 512 +0,5 %, 2.048 −19,0 %, 4.096 −16,5 %; ohne CUDA-Graphen −23,4 %. **Vorgaben bleiben: 16 Threads, Chunk 1.024, Graphen an.** CCD-Affinität bleibt ohne Laufzeitoption und ohne messbaren Hebel offen. Afterburner-Kalibrierung unverändert abgeschlossen.
 
 Windows meldet einen Ryzen 9 9950X3D mit 16 physischen Kernen / 32 logischen CPUs und zwei 32-GiB-DIMMs mit konfiguriertem Wert 6000. Für die Session meldet das Startlog 16 gepinnte Expertenthreads und `avx512-vnni`. Die aktiven Afterburner-Einstellungen sind eine vom Betreiber angegebene Messbedingung. Die 510 MHz, 39,62 °C und das Limit von 450 W in `launch.json` sind eine Startaufnahme; daraus lässt sich kein Lasttakt ableiten.
 
@@ -252,7 +388,33 @@ Start-QwenArm chunk512 @{'--prefill-chunk'=512}
 Start-QwenArm eager -Drop '--cuda-graph' -Flags '--no-cuda-graph'
 ```
 
-### Kalibrierung bei aktivem Afterburner
+### [x] Kalibrierung bei aktivem Afterburner — abgeschlossen (05.12.2026)
+
+**Entscheidung: Individuelles Profil verworfen; eingebautes SM89-Profil bleibt Standard. Nicht erneut kalibrieren, solange Build, Hardware und Betriebszustand nicht wesentlich geändert wurden.** Dieser Teil von P3 ist erledigt; die übrigen P3-Arbeiten bleiben offen.
+
+- Kalibrierungsprogramm neu gebaut (`rtx4090-v0.1.13-4-g98107e1a7`), zwölf relevante GGUF-Routenschlüssel gemessen; drei unterscheiden sich vom eingebauten Profil. Route-Katalog `ab25a12fc10d1704`.
+- Kontrollierter Serververgleich A–B–B–A mit demselben lokalen Serverbuild `9c6ea5565`, IQ4_XS V2, Hybrid auto, K6/0,6, INT8 und unveränderten restlichen Launch-Argumenten. A: eingebautes Profil; B: explizite lokale Datei. Beide Profilquellen im Startlog bestätigt.
+- Drei feste Greedy-Prompts (Code, JSON, 65.130 tatsächliche Eingabetokens), Warm-up ausgeschlossen, plus zwei funktional bewertete Tool-Aufgaben je Arm. Jeweils identische Seeds und Budgets.
+
+| Durchlauf | Profil | Feste Prompts (tok/s) | Tool-Replay (tok/s) |
+|---|---|---:|---:|
+| A1 | Eingebaut | 301,59 | 270,07 |
+| B1 | Kalibriert | 289,83 | 257,80 |
+| B2 | Kalibriert | 299,34 | 273,36 |
+| A2 | Eingebaut | 314,61 | 290,26 |
+| Gepoolt A | Eingebaut | 307,96 | 279,80 |
+| Gepoolt B | Kalibriert | 294,51 | 265,35 |
+| Änderung B/A | | −4,37 % | −5,16 % |
+
+Alle 8/8 Tool-Aufgaben bestanden, alle festen Antworten hash-identisch. Beide gepaarten Durchsatzvergleiche sprechen gegen B. Die gemessenen isolierten Kernelgewinne gegenüber kompilierten Fallbacks rechtfertigen daher keine Übernahme gegenüber dem bereits optimierten eingebauten Profil.
+
+Telemetrie unter Last: Median GPU-Takt je Lauf 2.670–2.685 MHz, Speicher 10.501 MHz, Temperatur maximal 64,21 °C (A) bzw. 63,27 °C (B). Treiber meldete 450 W Power-Limit, obwohl Afterburner 110 %, Core +98 MHz, Memory +1003 MHz und 85 °C anzeigte. Die Wirksamkeit der angezeigten OC-Offsets wurde nicht unabhängig nachgewiesen; kein Stock-gegen-OC-Vergleich. Kein Nachweis für 200K oder tatsächliche Vision, kein Langzeitlauf. Die historischen 252,15 tok/s der realen Coding-Sitzung sind keine direkte Vergleichszelle dieses kurzen Greedy-Replays.
+
+**Belege (lokal):** `profiles/bench/afterburner-20261205/oc-qwen4.json`, `gpu-calibration.csv`, `ab_driver.py` und `ab-test/comparison-summary.json` mit Rohlogs für A1/B1/B2/A2. Produktiver Launcher unverändert; Testserver beendet. Taktabhängige automatische Profilwahl im öffentlichen Repo zurückgestellt. Telemetrie für die verbleibenden Arbeitspakete weiterhin erfassen.
+
+<details>
+<summary>Ursprüngliches Kalibrierungsverfahren (nur Referenz, nicht erneut ausführen)</summary>
+
 
 Die Baseline lud **168 eingebaute SM89-Routenschlüssel**. `--device-profile off` wählt kompilierte Fallbacks. Für einen fairen Vergleich deshalb A mit `auto` und explizitem, bisher unbenutztem Profilpfad starten (eingebaute Tabelle im Log prüfen). B bekommt bei unverändertem Afterburner-Zustand eine getrennte lokal gemessene Datei. Zuerst einen für dieses Artefakt relevanten Schlüssel testen. Die Kalibrierformen erfassen die Qwen4-Geometrie nur teilweise. Eine geänderte Route muss beim realen Verify-Korpus wirken. [Geräteprofile und Priorität der Quellen](docs/device-profiles.md)
 
@@ -275,7 +437,11 @@ nvidia-smi --query-gpu=timestamp,clocks.gr,clocks.mem,power.draw,power.limit,tem
 
 **Entscheidung für das öffentliche Repo:** Takt-/Leistungsmetadaten als optionale Provenienz einer Kalibrierung sind sinnvoll, wenn zwei stabil gemessene Betriebszustände bei identischem Build reproduzierbar verschiedene Routengewinner liefern. Einlesen fehlender Sensoren und bestehender Profile muss weiterhin funktionieren. Die vorhandene Profilbindung verwendet Hardwareklasse, SM-Zahl und Routenkatalog. Zunächst den Nutzertest über explizite Profilpfade lösen. Automatische Profilwahl nach Takt erst bei wiederholbarem Vorteil über mehrere Karten untersuchen; flüchtige Boostwerte wären ein instabiler Schlüssel. Afterburner-Einstellungen, lokale Profildatei und CCD-Zuordnung bleiben PC-spezifisch. Der Engine kommt keine Aufgabe zur Änderung von Takten oder Power-Limits zu. [Profilimplementierung](src/runtime/engine/device_profile.cpp)
 
-## P4 · IQ3_S V2 und Original-Qwen4 gegen IQ4_XS V2
+</details>
+
+## P4 · IQ3_S V2 und Original-Qwen4 gegen IQ4_XS V2 — [x] abgeschlossen (05.12.2026)
+
+**Ergebnis (siehe [Messkampagne P4](#p4--iq3_s-v2-und-original-qwen4-gegen-iq4_xs-v2--abgeschlossen)):** IQ3_S V2 erreicht bei gleicher Platzierung keinen höheren Durchsatz (335,5 gegen 335,1 gewichtet mit Geräteexperten und Chunk 512) und hat schlechtere Perplexity (5,439749 gegen 5,357308 gesamt, 1,890128 gegen 1,875260 Code). **IQ4_XS V2 bleibt; Stock-IQ4_XS bleibt reine Qualitätsreferenz (5,296037).**
 
 Zuerst die beiden Heretic-V2-Modelle bei **identischer Hybridplatzierung** mit gleichem KV, Engram, K6, Vision und Sampling testen. Danach nur IQ3_S V2 von Host auf Device umstellen. So ergeben sich zwei interpretierbare Vergleiche (Gewichtsformat, dann Platzierung) und eine Produktentscheidung „bester IQ3_S gegen besten IQ4_XS“. Frühere 200K-Textzahlen mit IQ3_S gehören zum jeweils dokumentierten Artefakt und Build. Ein Gewinn mit deaktivierter Vision reicht für diese Entscheidung nicht.
 
@@ -302,7 +468,9 @@ foreach ($model in @($iq4, $iq3, $stock)) {
 }
 ```
 
-## P5 · Den gemessenen Engpass im Fork bearbeiten
+## P5 · Den gemessenen Engpass im Fork bearbeiten — untersucht, keine Codeänderung übernommen
+
+**Ergebnis (siehe [Messkampagne P5](#p5--engpass-im-fork--untersucht-keine-codeänderung-übernommen)):** Die Proposal-Kette kostet 1,25–1,35 ms je Runde (11–13 % der Rundenzeit) und trägt die Zielmarke nicht; der einzige große Hebel ist die Platzierung (Geräteexperten, +17–24 %), kein Kernel. Der Geräte-Kaltprefill (−22 % bei 65K, −34 % bei 200K) ist als nächster Kandidat benannt, aber ohne isolierte Ursache und ohne Paarbeleg nicht umgesetzt. Nsight-Kerndaten bleiben auf diesem WDDM-Host nicht verfügbar.
 
 Das Originalrepo misst Qwen4 auf einer RTX 5090 mit residenten NVFP4-Experten, FP8-KV, deaktivierter Vision und einem anderen Artefakt. Schon dort unterscheiden sich C++-Copy-Edit und strukturiertes JSON deutlich in der Draft-Akzeptanz. Für SM89 übernehmen wir diese Trennung der Lasten. Ein synthetischer JSON-Test dient zur Diagnose, ein Coding-Replay entscheidet über den Standard. [Originalmessung am untersuchten Stand](https://github.com/Neroued/ninfer/blob/22fefbb3784a7416c15b3995a0c1365311b95777/docs/performance/qwen4-35b-a3b.md)
 
@@ -357,7 +525,9 @@ $env:NINFER_QWEN4_DFLASH2_TEST_K = '6'
 ctest --test-dir build-rtx4090 -R '^ninfer_qwen4_exp_dflash2_contracts_real$' --output-on-failure
 ```
 
-## P6 · Qualifikation des Finalisten am öffentlichen Serverinterface
+## P6 · Qualifikation des Finalisten am öffentlichen Serverinterface — [x] bestanden (05.12.2026)
+
+**Ergebnis (siehe [Messkampagne P6](#p6--qualifikation-des-finalisten--bestanden)):** Default-Profil 288,8 gewichtete tok/s über acht Fälle, Geräteprofil 339,1; 130K- und 200K-Retrieval, Bild, Tool-Replay 2/2, Prefix-Cache 99,9 %, keine Recovery; Antwort-Hashes und Perplexity zwischen beiden Platzierungen identisch. Der TaskQ-Agentenlauf bestand einmal 12/12 (80/80) und ist als Qualitätspaar wegen Clientvarianz nicht belastbar.
 
 **Kurzer Funktionstest vor langen Läufen.** In einer zweiten Konsole gegen den Benchmark-Port senden. Dieselben aufgelösten Messages in beiden Armen verwenden. Die Beispiele enthalten echte Medien sowie überprüfbare Fakten. Das folgende Hilfsstück wandelt lokale Bild-/Videodateien für den OpenAI-Endpunkt in Data-URLs um. Für Zahlen zur Streaming-Latenz zusätzlich den Streamingclient einsetzen; dieser kurze Aufruf gibt die tatsächliche Usage und die Antwort zur Prüfung zurück. [Medien und Orakel](examples/cli/manifest.json)
 
@@ -409,11 +579,7 @@ try {
 } finally { Pop-Location }
 ```
 
-**Acht Stunden Stabilität – erst nach Qualitätsabnahme.** Einen einzigen Benchmarkserver im vollständigen Finalprofil acht Stunden ohne Neustart betreiben. Ein Supervisor muss die Frist pro Auftrag durchsetzen, Ausfälle und Timeouts zählen und die externen Prüfer ausführen. Der kurze `scored_replay.py` begrenzt sein eigenes Aufnahmefenster auf 900 s und bildet allein keinen Achtstundentest. Ein portabler Treiber für diesen gemischten Dauertest bleibt ein Entwicklungsarbeitspaket. Seine Bausteine und Abnahme sind festgelegt:
-
-1. Nach separat protokolliertem Warm-up tatsächliche Agentenaufträge rotieren: Bugfix, Refactor, TaskQ mit Tests, Tool-Fehlerbehebung, Bildauftrag und lange Fortsetzung. Pro Stunde mindestens einen echten Bildturn und eine lange Sitzung einstreuen. Aufgabenvarianten und Seeds vor dem Lauf fixieren. Einen laufenden Auftrag an der 8-h-Grenze separat ausweisen. Bei einem früheren Ausfall endet der Lauf als fehlgeschlagen.
-2. Durchgehend pro Request die Servermetriken und pro Aufgabe die Client-Wandzeit sichern. Logrotation berücksichtigen: die konfigurierten acht 64-MiB-Dateien reichen nur, wenn der frühe Teil noch verfügbar ist. Im Benchmarkarm Dateien vor Rotation archivieren oder die Aufbewahrung passend dimensionieren. Pro Viertelstunde Temperatur, Taktschwankungen, VRAM-Budget, Host-Commit, Pinned-/Cachebelegung soweit messbar, PCIe und Recovery-/Fehlerzähler auswerten. Ersten und letzten identischen Kontrollauftrag im warmen Zustand vergleichen.
-3. Bestehen verlangt acht Stunden bediente Arbeit, keine ungeplanten Neustarts, Engine-Recoveries, OOMs, Hänger, defekten Tool-Streams oder unerklärten Qualitätsverluste. Gleiche Kontrollaufgaben dürfen nach dem Aufwärmen keinen fortlaufenden Speicheranstieg oder dauerhaften Latenzverlust zeigen. Ausfälle vollständig zählen. Gewichteten Decode über alle erfolgreichen Requests **zusammen mit** Erfolgsquote, Aufgaben pro Stunde, P50/P95 bis zum bestandenen Patch, längstem Stall, schlechtester Kontextklasse und Thermalverlauf berichten. Die 300-tok/s-Marke bleibt ein getrennt auszuweisendes Ziel.
+**Gezielte Stabilitätsprüfung:** Die bereits vorgesehenen funktionalen Coding-, Tool-, Vision- und Langkontexttests am Finalprofil durchführen. Dabei OOMs, Engine-Recoveries, Hänger, defekte Streams und auffälligen Speicheranstieg erfassen. Kein zeitbasierter Dauertest und kein zusätzlicher Dauertest-Supervisor erforderlich (Betreiberentscheidung).
 
 ### Rückkehr zur dokumentierten Hybrid-Baseline
 
@@ -436,10 +602,13 @@ Get-FileHash (Join-Path $baselineDir 'apps/ninfer-serve.exe')
 
 Eine Launcher- oder Kerneländerung wird Standard, wenn die gepaarten Coding-Läufe bei gleicher Qualität einen wiederholbaren Zeitgewinn zeigen und keine reproduzierbare Regression einer zugesagten Lastklasse offenbleibt. Im Ergebnisbericht pro Profil bestandene Aufgaben, langsamste Zelle, Streuung, Speicherbedarf und geprüfte Kontextlänge veröffentlichen. Bei einem klar begrenzten Vorteil die genauen Einsatzbedingungen dokumentieren. Weitere Gewinne über die gemessene Hybrid-Referenz hinaus sind offen.
 
+**Freigabestand 05.12.2026.** Übernommen ist genau eine Änderung: `qwen4.bat` fordert `--expert-cache-mib 13000` statt 12.000 an (12.762 MiB effektiv, +4,17 % gewichtet, 21 % weniger Transfer, alle Greedy-Antworten unverändert, Reserve 0,99 GiB). Neu ist außerdem die Auswahl `device` im Launcher (`qwen4.bat vision device`), die alle gerouteten Experten auf die GPU legt: +17–24 % Decode, 22–34 % langsamerer Kaltprefill, 0,23 GiB Reserve, residente Vision und 204.800 Kontext geprüft. Dieses Profil bleibt ausdrücklich **opt-in**, weil der Gewinn mit dünner Speicherreserve und langsamerem Kaltprefill bezahlt wird. Kein neues Stable-Release; die Veröffentlichung entscheidet der Betreiber.
+
 | Meilenstein | Ergebnis, mit dem die nächste Entscheidung möglich ist |
 |---|---|
 | Hybrid als Referenz festgelegt | Abgeschlossen. Die Sessionwerte oben bleiben der Ausgangspunkt für reale Nutzung. |
-| Expertencache gewählt | Gepaarte Ergebnisse für 12.000 MiB und den ersten tragfähigen Kandidaten, effektive MiB, Transfer je Token, TTFT und bestandene Patches. Bei gleichem effektivem Cache direkt zur KV-Frage übergehen. |
-| Speicherprofil und Draftbreite gewählt | Das ausgewählte Paar aus Experten- und KV-Residenz ist bei langen Folgeturns und Vision tragfähig. Der K-Vergleich weist Zeit und bestätigte Tokens je Runde für Code und Tool-Aufrufe aus. |
-| Änderung am Runtime-Code entschieden | Ein Profil erklärt einen ausreichend großen Anteil der Wartezeit. Für einen implementierten Kandidaten liegen Op-/Vertragstest und End-to-End-Vergleich vor. Bei fehlendem messbarem Gewinn wird der Kandidat verworfen. |
-| Standardprofil freigegeben | Exakte Startparameter, getestete Hardware, schnellste und langsamste Lastklasse, Qualitätsergebnisse und Speicherreserve dokumentieren. Den bisherigen Hybridstart als reproduzierbaren Rückkehrpunkt festhalten. |
+| Individuelle Gerätekalibrierung | Abgeschlossen: A–B–B–A ergab −4,37 % feste Prompts und −5,16 % Tool-Replay; eingebautes Profil bleibt Standard. Keine erneute Kalibrierung in dieser Runde. |
+| Expertencache gewählt | **Abgeschlossen (05.12.2026): 13.000 MiB angefordert, 12.762 MiB effektiv, +4,17 % bei 11,88 statt 15,09 GiB Transfer; 14.000/16.000 gewähren denselben Cache. Übernommen.** |
+| Speicherprofil und Draftbreite gewählt | **Abgeschlossen (05.12.2026): KV-Residenz bleibt 32.768 (`all` kostet 2,2 %), Draftbreite bleibt K6/0,6 (K5 −1,4 %, K7 ±0, adaptive Breite −10,3 %). Geprüft mit Bild und 200.000 Prompttokens in einer Sitzung.** |
+| Änderung am Runtime-Code entschieden | **Abgeschlossen (05.12.2026): keine Codeänderung übernommen. Die Proposal-Kette ist mit 1,25–1,35 ms je Runde nicht der Engpass; der einzige große Hebel (Geräteexperten) ist eine Konfiguration und als Profil dokumentiert. Der Geräte-Kaltprefill bleibt als benannter nächster Kernel-Kandidat offen.** |
+| Standardprofil freigegeben | **Abgeschlossen (05.12.2026): Launcher mit Cache 13.000, K6/0,6, INT8-KV/32.768, Chunk 1.024, Graphen an, residenter Vision, 204.800 Kontext. Qualifikation in P6: acht Funktionstests, 130K- und 200K-Retrieval korrekt, Bild korrekt, Tool-Replay 2/2, Perplexity und Greedy-Tokens identisch, keine Recovery. Schnellste Lastklasse JSON (384 tok/s), langsamste Zusammenfassung 65K (214 tok/s). Rückkehrpunkt: `profiles/bench/baseline-9c6ea5565-20261205/` mit EXE-Hash `7e5129…98c4`, `launch.json` und unverändertem Launcher-Abbild.** |

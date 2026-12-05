@@ -23,6 +23,16 @@ The [SPK1337 Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B
 
 Use the card's start profiles (host experts, INT8 KV, DFlash2 K6/K7); start conservatively and increase context according to memory and observed stability. For the unmodified stock reference, use WaveCut UD-IQ4_XS and its matching table, with MTP. See [evaluation](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/EVALUATION.md) and [historical benchmarks](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V1.md). Historical V1 speeds and upstream capability scores are not new V2 results.
 
+Measured on one RTX 4090 (24 GiB, Ryzen 9 9950X3D, CUDA 13.4, 2026-12-05, UD-IQ4_XS V2 with resident
+vision, INT8 KV at 32,768 resident tokens, 204,800 context, DFlash2 K6/0.6, identical greedy prompts and
+byte-identical answers in every cell): `--expert-cache-mib 13000` grants 12,762 MiB instead of 11,872 and
+decodes 4.2% faster than 12,000 while transfers fall by 21%; larger requests grant the same 12,762 MiB.
+`--kv-resident 65536`, `131072` and `all` changed weighted decode by +0.5%, -0.1% and -2.2%. Keeping every
+routed expert on the GPU (`--expert-residency device`) decodes 17-24% faster (288.8 against 339.1 tok/s on
+the same seven-request mix) but cold prefills 22-34% slower (65 k tokens: 8.6 k against 6.6 k tok/s) and
+leaves about 0.23 GiB of free VRAM; it is a deliberate trade, not a default. Vision stays device-resident
+on this family (`--vision-residency overlay` and `cpu` are rejected at startup).
+
 ## Published artifacts
 
 Four of Unsloth's GGUFs ([unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF))
