@@ -397,7 +397,10 @@ waited for the host reach the device through mapped host memory and a copy kerne
 there would hold back the expert copies that end the wait. The bytes are the same either way. For
 the same reason the staged misses of GGUF host experts reach the device there by a copy kernel
 that reads them in place, not by the copy engine: a decode or verification call's misses and
-admissions, while a replayed layer waits for them; prompt chunks keep the copy engine.
+admissions, while a replayed layer waits for them; prompt chunks keep the copy engine. The service
+only lists such a call's copies: after the call's cached experts a kernel waits on the device until
+the list is published, then copies it, and the call's second stage follows, so the service submits
+no device work there.
 
 ### The CPU share
 
@@ -735,9 +738,9 @@ hold a prompt back no longer.
 On one GPU, a step of a prompt without media or branched reads also takes the next chunks of the
 other such prompts that are prefilling, in the same order, while they fit the span: their chunks
 reach each layer together, so the layer's uncached experts cross the bus once for all of them, and
-with device experts the chunks wider than eight tokens run in one expert call, which reads each
-routed expert's weights once for all of them. A step that does not end its prompt takes whole
-chunks, so each prompt runs the chunks it would run alone and computes the same bits. A prompt that would resume from a
+with device experts the chunks wider than 64 tokens (with IQ1_M experts, wider than their matrix
+kernel's least call: [Execution](#execution)) run in one expert call, which reads each routed
+expert's weights once for all of them. A step that does not end its prompt takes whole chunks, so each prompt runs the chunks it would run alone and computes the same bits. A prompt that would resume from a
 prefix another prompt of the step is about to keep waits for it, and a step that passes a shared
 prefix (below) runs alone. On the RTX 3090 above (host
 experts), eight requests got their last first token after 6.2-6.7 s instead of 19.3-20.9 s
@@ -899,8 +902,11 @@ the proposal head only with `--lm-head-draft`.
 Edge0 artifacts store none.
 
 With `--lookup-ngram N`, a request whose last `N` tokens (the token it feeds next last) appeared
-earlier in its sequence proposes what followed them then, up to the round's width (`--draft-tokens`,
-or with `--adaptive-mtp` the width the controller chose), in place of the MTP block's drafts; the MTP block drafts the other requests of the round, and none when every
+earlier in its sequence proposes what followed them then, up to its own width
+(`--lookup-draft-tokens`, 7 by default and at most 15; a verification wider than eight tokens runs
+other kernels, so its greedy text can differ, see [Context lookup](qwen4-35b-a3b.md#context-lookup))
+whatever the MTP round drafts (`--draft-tokens`, or with
+`--adaptive-mtp` the width the controller chose), in place of the MTP block's drafts; the MTP block drafts the other requests of the round, and none when every
 request has such a proposal. The proposal is verified like any draft, so a wrong one costs speed,
 not tokens. Its rounds are reported with the n-gram proposals (`ngram_rounds`).
 
@@ -1088,13 +1094,18 @@ not.
   outputs are summed in fixed point, so the result does not depend on the order experts finish in.
 - With device experts on one GPU, prompts run in the same spans: each layer runs its attention over
   every chunk of the span, then one expert call over the device banks for each run of the span's
-  chunks wider than eight tokens (a chunk of up to eight tokens runs alone, in the decode form).
-  Every row's products and fixed-point sums are those of its chunk alone, so a span computes the
-  bits its chunks would one by one; several prompts' chunks then read each routed expert's weights
-  once. The span and its call's workspace take memory of their own (1.6 GiB for eight 1,024-token
-  chunks on the IQ1_M Coder): at startup, once the caches and the drafter are in, the span is the
-  widest of eight, four and two chunks whose planes and workspace fit the memory then free less
-  1 GiB or a quarter of it, and with none, every prompt step is one chunk.
+  chunks wider than 64 tokens. A chunk of up to 64 tokens runs alone: an expert call chooses its
+  kernels by its width up to there (the decode form up to eight tokens, then the vector products
+  for the experts with at most eight pairs), while the rows of a wider chunk take the matrix kernel
+  in a call of any width. IQ1_M routed experts take the matrix kernel only in a call that routes
+  more than 16 rows to each expert to their gate and up products and 6 or more to their down
+  products, so with them a chunk runs alone up to that width: 819 tokens with 512 experts and ten a
+  token (the IQ1_M Coder), 512 with 256 and eight. Every row's products and fixed-point sums are
+  then those of its chunk alone, so a span computes the bits its chunks would one by one; several prompts' chunks read each
+  routed expert's weights once. The span and its call's workspace take memory of their own (1.6 GiB
+  for eight 1,024-token chunks on the IQ1_M Coder): at startup, once the caches and the drafter are
+  in, the span is the widest of eight, four and two chunks whose planes and workspace fit the
+  memory then free less 1 GiB or a quarter of it, and with none, every prompt step is one chunk.
 - A prompt chunk whose rows produce no logits (each chunk before the prompt's last, and a scoring
   call's chunks before its first scored position) runs the last layer, a sparse attention layer,
   only up to its key/value and indexer-key appends. In a span, the last layer's expert calls run

@@ -1359,6 +1359,8 @@ struct Executor::Impl {
     static constexpr std::uint64_t kLoneSpanShare  = 24;
     std::uint32_t span_chunks = kSpanChunks;
     std::uint32_t span_tokens = 0;
+    // The widest chunk a span runs in an expert call of its own (widest_lone_chunk).
+    std::int32_t lone_tokens = ops::kGgufMoeSplitTokens;
     struct SpanPlane {
         DeviceBuffer owned;
         void* p = nullptr;
@@ -1442,6 +1444,9 @@ struct Executor::Impl {
         if (masked && options.draft_tokens == 0) {
             throw std::invalid_argument("qwen4_exp: the masked drafter needs draft_tokens");
         }
+        if (options.lookup_tokens != 0 && options.draft_tokens == 0) {
+            throw std::invalid_argument("qwen4_exp: a context lookup drafts beside a drafter");
+        }
         if (options.draft_tokens > 0) {
             if (options.dflash2 && !model.dflash2_weights()) {
                 throw std::invalid_argument("qwen4_exp: DFlash2 drafts need a model loaded with "
@@ -1455,7 +1460,7 @@ struct Executor::Impl {
                 throw std::invalid_argument("qwen4_exp: drafts need a model loaded with its MTP "
                                             "block");
             }
-            if (options.draft_tokens > 15) {
+            if (options.draft_tokens > 15 || options.lookup_tokens > 15) {
                 throw std::invalid_argument("qwen4_exp: a speculative round drafts 1 to 15 tokens");
             }
             if (options.dspine &&
@@ -1468,7 +1473,7 @@ struct Executor::Impl {
                 throw std::invalid_argument("qwen4_exp: the masked drafter runs on one device or "
                                             "under tensor parallelism, not over pipeline stages");
             }
-            verify_width = options.draft_tokens + 1;
+            verify_width = std::max(options.draft_tokens, options.lookup_tokens) + 1;
             if (verify_width * speculative_rows() > options.prefill_chunk) {
                 throw std::invalid_argument(
                     "qwen4_exp: the prefill chunk must hold a verification of every speculative "
@@ -1490,6 +1495,7 @@ struct Executor::Impl {
         memory.ranks.resize(device.size());
         plan_span_chunks();
         plan_weights();
+        lone_tokens = widest_lone_chunk();
         if (verify_width > 0 && options.dflash2) {
             plan_dflash2();
         } else if (verify_width > 0 && options.dspine) {
@@ -1730,6 +1736,11 @@ struct Executor::Impl {
         }
     }
 
+    [[nodiscard]] ops::LoopDeltaScale loop_delta_scale() const noexcept {
+        return config.loop->delta_rms_match ? ops::LoopDeltaScale::RmsMatch
+                                            : ops::LoopDeltaScale::Raw;
+    }
+
     // Whether the adapter works on the stack before visit `plan` reads it, or after its experts.
     [[nodiscard]] static bool loop_enters(const LayerPlan& plan) noexcept {
         return plan.loop && (plan.loop->anchor || plan.loop->entry || plan.loop->mixer);
@@ -1759,7 +1770,7 @@ struct Executor::Impl {
                                   e.state_gate, e.mix_gate,
                                   config.loop->entry_rms_match ? ops::LoopEntryScale::RmsMatch
                                                                : ops::LoopEntryScale::ReferenceRms,
-                                  x, *rank.workspace, s);
+                                  loop_delta_scale(), x, *rank.workspace, s);
             if (!e.mixers.empty()) {
                 Tensor u(planes.u, DType::FP32, {e.mixer_rank, count});
                 Tensor stats = rank.workspace->alloc(DType::FP32, {streams * count});
@@ -1769,7 +1780,8 @@ struct Executor::Impl {
         if (visit.mixer) {
             const VisitPlan::Mixer& m = *visit.mixer;
             const Tensor u(planes.u, DType::FP32, {m.u_rows, count});
-            ops::loop_stack_mix_apply(x, u, m.rank_offset, m.up, m.kappa, m.gamma, s);
+            ops::loop_stack_mix_apply(x, streams, u, m.rank_offset, m.up, m.kappa, m.gamma,
+                                      loop_delta_scale(), *rank.workspace, s);
         }
     }
 
@@ -2597,6 +2609,12 @@ struct Executor::Impl {
                            streams, static_cast<std::int32_t>(config.loop->entry_rank), 1, t) +
                            round_up(std::uint64_t(streams) * t * 4));
         }
+        if (visit.mixer) {
+            bytes = std::max<std::size_t>(
+                bytes, ops::loop_stack_mix_apply_workspace_bytes(
+                           static_cast<std::int32_t>(config.hc_count * config.hidden_size), 1, t,
+                           loop_delta_scale()));
+        }
         if (plan.own_shared()) {
             const SharedExpertPlan& p   = *plan.shared_expert;
             const std::uint64_t planes = 2 * round_up(std::uint64_t(p.gate.rows) * t * 4) +
@@ -3169,7 +3187,7 @@ struct Executor::Impl {
         if (table && options.ngram_read.residency != NgramResidency::Ram) {
             draft_prefetch = std::make_unique<NgramDraftPrefetch>(
                 device.rank(head), *table, ngram, config.eos_token_id, config.vocab_size,
-                options.sequences, options.draft_tokens);
+                options.sequences, verify_width - 1);
             ngram_prefetch_tokens = DeviceBuffer(2 * std::uint64_t(options.sequences) *
                                                   verify_width * sizeof(std::int32_t));
         }
@@ -6461,6 +6479,41 @@ struct Executor::Impl {
         return t <= kVectorTokens || std::uint32_t(t) <= prompt_miss_tokens;
     }
 
+    // Whether a span runs the experts of a chunk of `t` tokens in a call of its own (group_end):
+    // a chunk the staged misses take (narrow_chunk), or one of up to lone_tokens.
+    [[nodiscard]] bool lone_chunk(std::int32_t t) const {
+        return narrow_chunk(t) || t <= lone_tokens;
+    }
+
+    // The widest chunk whose rows' arithmetic depends on the width of its expert call, in every
+    // placement. ops::moe_experts_gguf and ops::moe_latent_gguf choose a call's kernels by its
+    // width up to ops::kGgufMoeSplitTokens tokens, and GGUF IQ1_M routed experts take the matrix
+    // kernel only once a call routes enough rows to each expert (gguf::iq1m_moe_matrix_pays): a
+    // chunk that narrow has its rows' arithmetic only in a call of its own width, as forward()
+    // runs it, while a wider chunk's rows take the kernels they take in a call of any width.
+    [[nodiscard]] std::int32_t widest_lone_chunk() const {
+        std::int32_t widest = ops::kGgufMoeSplitTokens;
+        if (!options.iq1m_matrix) { return widest; }
+        const std::int64_t per_token = config.num_experts_per_tok;
+        const std::int64_t experts   = config.num_experts;
+        const auto iq1m = [](const ExpertTable& table) { return table.format == QType::GGUF_IQ1_M; };
+        for (const LayerPlan& plan : layers) {
+            if (plan.dense || plan.moe.native || plan.moe.latent) { continue; }
+            for (const bool gate_up : {true, false}) {
+                const bool stored = gate_up ? iq1m(plan.moe.gate) || iq1m(plan.moe.up)
+                                            : iq1m(plan.moe.down);
+                if (!stored) { continue; }
+                std::int32_t t = widest;
+                while (t < std::int32_t(options.prefill_chunk) &&
+                       !ops::gguf::iq1m_moe_matrix_pays(gate_up, (t + 1) * per_token, experts)) {
+                    ++t;
+                }
+                widest = t;
+            }
+        }
+        return widest;
+    }
+
     // A graph replays after the work of the stream it is launched on, not after that of the other
     // ranks' streams, whose work in it hangs off that stream's fork: the inputs each other rank's
     // stream uploaded for the pass (ids, positions, RoPE positions, PLE rows) must be fenced in
@@ -6550,7 +6603,7 @@ struct Executor::Impl {
     }
 
     // Whether a span's expert groups run over device banks: any run of consecutive chunks wider
-    // than the decode form, up to the whole span, takes one expert call (group_end).
+    // than lone_tokens, up to the whole span, takes one expert call (group_end).
     [[nodiscard]] bool device_groups() const {
         return model.options().experts == ExpertResidency::Device;
     }
@@ -6741,14 +6794,16 @@ struct Executor::Impl {
 
     // The chunk after the expert group that starts at chunk `first` of a span. A group needs the
     // full pool and kPrefetchTokens or more, so that it runs from the layer's prefetched pool copy;
-    // a narrow chunk (narrow_chunk) runs alone, as forward() runs it.
+    // a chunk of up to lone_tokens, or one the staged misses take (lone_chunk), runs alone, as
+    // forward() runs it.
     [[nodiscard]] std::size_t group_end(std::span<const SpanChunk> chunks, std::size_t first) const {
-        if (narrow_chunk(chunks[first].count)) { return first + 1; }
+        if (lone_chunk(chunks[first].count)) { return first + 1; }
         if (device_groups()) {
-            // Over device banks every row's products and fixed-point sums are those of its chunk
-            // alone, so a group takes any run of wider chunks the span holds.
+            // Over device banks the rows of a chunk wider than lone_tokens have the products and
+            // fixed-point sums of the chunk alone in a call of any width, so a group takes any
+            // run of such chunks the span holds.
             std::size_t last = first + 1;
-            while (last < chunks.size() && !narrow_chunk(chunks[last].count)) { ++last; }
+            while (last < chunks.size() && !lone_chunk(chunks[last].count)) { ++last; }
             return last;
         }
         if (span_group == 1 || slot_pools.empty() || slot_pools[0].slots < config.num_experts) {
@@ -6756,7 +6811,7 @@ struct Executor::Impl {
         }
         std::size_t last = std::min<std::size_t>(chunks.size(), first + span_group);
         for (std::size_t j = first + 1; j < last; ++j) {
-            if (narrow_chunk(chunks[j].count)) {
+            if (lone_chunk(chunks[j].count)) {
                 last = j;
                 break;
             }
@@ -8502,7 +8557,7 @@ struct Executor::Impl {
                 throw std::invalid_argument("qwen4_exp draft: the sequence's drafter does not "
                                             "follow its tokens");
             }
-            if (sequence->position + verify_width > options.max_context) {
+            if (sequence->position + options.draft_tokens + 1 > options.max_context) {
                 throw std::invalid_argument("qwen4_exp draft: the round passes max_context");
             }
             if (anchors[j] < 0 || std::uint32_t(anchors[j]) >= config.vocab_size) {
@@ -9336,6 +9391,10 @@ bool Executor::vision() const noexcept { return impl_->vision_context != nullptr
 
 std::uint32_t Executor::draft_tokens() const noexcept {
     return impl_->mtp || impl_->drafter ? impl_->options.draft_tokens : 0;
+}
+
+std::uint32_t Executor::verify_tokens() const noexcept {
+    return impl_->verify_width > 0 ? impl_->verify_width - 1 : 0;
 }
 
 bool Executor::can_draft(std::uint32_t sequence) const { return impl_->can_draft(sequence); }
