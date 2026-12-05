@@ -31,10 +31,21 @@ Every channel uses the same verified **SM89 native release binaries**, optimized
 > [!NOTE]
 > Chocolatey and WinGet require registry approval before normal installation. Follow the linked package or submission for the current status. Use npm, PyPI or [GitHub Releases](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) in the meantime.
 
+### Verified distribution status (2026-12-05)
+
+Exact v0.1.14 status: npm, PyPI, GHCR (both CUDA variants) and Scoop are public.
+v0.1.15 is now stable on GitHub; its [distribution run](https://github.com/spk-c/ninfer-all-rtx4090/actions/runs/47570068765) is still publishing packages. Do not assume every registry has v0.1.15 yet.
+WinGet is submitted, not yet in the public catalog. Chocolatey v0.1.10 awaits
+initial moderation; v0.1.14 is deferred, not submitted. Registry propagation
+may lag GitHub stable publication. Check exact versions rather than inferring
+availability from a release badge or a successful submission.
+
+[Registry status workflow](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/package-distribution.yml).
+
 ### Requirements
 
 - NVIDIA RTX 4090 (SM89), x64 Windows or Linux, and a compatible NVIDIA driver.
-- Windows: Microsoft Visual C++ 2022 runtime. Linux: runtime libraries listed in [`packages/multi.txt`](../packages/multi.txt); see the [native Linux release guide](release-archive-linux.md).
+- Windows: Microsoft Visual C++ 2022 runtime. Linux: runtime libraries listed in the extracted archive's `packages/multi.txt`; see the [native Linux release guide](release-archive-linux.md).
 - npm: Node.js 22+ and `tar`. PyPI: Python 3.12+.
 - Enough free disk space for the native binaries and your models.
 

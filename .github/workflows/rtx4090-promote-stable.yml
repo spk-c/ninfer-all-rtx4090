@@ -1,0 +1,38 @@
+name: RTX 4090 stable promotion
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Immutable release tag (rtx4090-vX.Y.Z)
+        required: true
+        type: string
+      matrix_run:
+        description: Successful native release matrix run ID for this tag
+        required: true
+        type: string
+      approval:
+        description: Type APPROVE-STABLE to confirm maintainer qualification decision
+        required: true
+        type: string
+permissions:
+  contents: write
+  actions: write
+concurrency:
+  group: rtx4090-stable-promotion
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify completed matrix, exact assets and approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          MATRIX_RUN: ${{ inputs.matrix_run }}
+          APPROVAL: ${{ inputs.approval }}
+        run: python3 .github/scripts/promote-rtx4090-stable.py

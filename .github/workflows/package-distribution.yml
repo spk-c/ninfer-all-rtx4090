@@ -184,7 +184,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$(python packaging/registry_status.py --version "$VERSION" --channel npm --wait 600)" = public
-          test "$(npm exec --yes --package=ninfer-rtx4090@"$VERSION" -- ninfer --package-version)" = "$VERSION"
+          # The exact-version endpoint may be public before npm's package index
+          # resolves the tarball. Retry the real installation, not publication.
+          for attempt in 1 2 3 4 5 6; do
+            if actual=$(npm exec --prefer-online --yes --package=ninfer-rtx4090@"$VERSION" -- ninfer --package-version) && [[ "$actual" == "$VERSION" ]]; then
+              exit 0
+            fi
+            if [[ "$attempt" == 6 ]]; then break; fi
+            echo "npm install verification not ready (attempt $attempt/6); retrying"
+            sleep 30
+          done
+          echo "Exact npm launcher installation verification failed" >&2
+          exit 1
 
   pypi:
     needs: prepare

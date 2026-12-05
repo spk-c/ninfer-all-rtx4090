@@ -126,3 +126,8 @@ third_party/media-sources/
 *.pid
 *.pfx
 *.p12
+
+# Per-machine launcher and editor/safe-edit backups.
+/qwen4-gpu-resident.bat
+*.bak
+*.bak.*
