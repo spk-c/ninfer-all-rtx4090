@@ -1361,16 +1361,26 @@ struct Executor::Impl {
     std::uint32_t span_tokens = 0;
     // The widest chunk a span runs in an expert call of its own (widest_lone_chunk).
     std::int32_t lone_tokens = ops::kGgufMoeSplitTokens;
-    DeviceBuffer span_stack, span_positions, span_rope, span_rows;
+    struct SpanPlane {
+        DeviceBuffer owned;
+        void* p = nullptr;
+        std::size_t bytes = 0;
+        void allocate(std::size_t size, void* alias = nullptr) {
+            bytes = size;
+            if (alias) { p = alias; }
+            else { owned = DeviceBuffer(size); p = owned.p; }
+        }
+    };
+    SpanPlane span_stack, span_positions, span_rope, span_rows;
     // With the Vision tower: a media prompt's three-axis positions, [3, chunk] per chunk.
-    DeviceBuffer span_mrope;
+    SpanPlane span_mrope;
     // A span's n-gram rows, read in one batch while its layers before the first PLE layer run.
     std::unique_ptr<PinnedHostBuffer> span_host_rows;
     std::vector<std::uint64_t> span_row_ids;
     // Each chunk's MoE input and hyper-connection injection between a layer's two phases.
-    DeviceBuffer span_mixed, span_inject;
+    SpanPlane span_mixed, span_inject;
     // A looping loop adapter's pass states of the span's tokens (LoopPlanes, column = token).
-    DeviceBuffer span_loop_backing;
+    SpanPlane span_loop_backing;
     LoopPlanes span_loop;
     std::size_t span_row_bytes = 0; // n-gram rows of one token
     // A span's expert phase runs consecutive chunks in one wide call, whose matrix products then
@@ -1385,10 +1395,13 @@ struct Executor::Impl {
     // workspace of a group's expert call, beside the rank's.
     static constexpr std::size_t kDeviceSpanReserve = 1ULL << 30;
     std::unique_ptr<DeviceArena> group_arena;
+    // Experimental single-sequence device plan: expand four existing rank planes
+    // and share the already allocated text scratch between Vision and grouped MoE.
+    std::uint32_t shared_device_span_tokens = 0;
     std::uint32_t span_group = 1;
     std::size_t start_free_bytes                = 0;
     std::size_t group_workspace_from            = 0;
-    DeviceBuffer span_ids, span_weights, span_shared, span_y;
+    SpanPlane span_ids, span_weights, span_shared, span_y;
     // A span's expert call that a wider call of the same layer follows: the pool keeps that
     // layer's experts.
     bool span_hold = false;
@@ -1557,6 +1570,7 @@ struct Executor::Impl {
             CUDA_CHECK(cudaMemGetInfo(&free, &total));
             if (whole * options.sequences > free / 2) { stream_kv(kDefaultKvResidentPositions); }
         }
+        plan_shared_device_span();
         allocate_ranks();
         allocate_loop();
         allocate_exchange();
@@ -2616,6 +2630,7 @@ struct Executor::Impl {
 
     void allocate_ranks() {
         const std::uint64_t t     = options.prefill_chunk;
+        const std::uint64_t span_t = std::max<std::uint64_t>(t, shared_device_span_tokens);
         // Prompt pieces (tensor_pieces) exchange FP32 prompt partials; BF16 and 8-bit partials
         // cross the bus fast enough that a whole chunk prefilled faster than its pieces.
         const bool pieces = tensor() && t > std::uint64_t(kTensorPieceColumns) &&
@@ -2649,15 +2664,15 @@ struct Executor::Impl {
             rank.rank                                            = r;
             rank.stream                                          = device.rank(r).stream;
             std::vector<std::pair<void**, std::uint64_t>> planes = {
-                {reinterpret_cast<void**>(&rank.stack), width * t * 4},
+                {reinterpret_cast<void**>(&rank.stack), width * span_t * 4},
                 {reinterpret_cast<void**>(&rank.ids), t * 4},
                 {reinterpret_cast<void**>(&rank.positions), t * 4},
                 {reinterpret_cast<void**>(&rank.rope), t * 4},
                 {reinterpret_cast<void**>(&rank.mrope), 3 * t * 4},
                 {reinterpret_cast<void**>(&rank.scatter), t * 4},
-                {&rank.mixed, h * t * 2},
-                {reinterpret_cast<void**>(&rank.inject), std::uint64_t(config.hc_count) * t * 4},
-                {&rank.y, h * t * 4},
+                {&rank.mixed, h * span_t * 2},
+                {reinterpret_cast<void**>(&rank.inject), std::uint64_t(config.hc_count) * span_t * 4},
+                {&rank.y, h * span_t * 4},
                 {&rank.mixer_out, pieces ? h * t * 2 : 0},
                 {&rank.a, plane * t * 2},
                 {&rank.b, plane * t * 2},
@@ -2756,9 +2771,9 @@ struct Executor::Impl {
         }
     }
 
-    void allocate_vision() {
+    void prepare_vision_plan() {
         const auto& vision = model.vision_config();
-        if (!vision) { return; }
+        if (!vision || vision_parameters) { return; }
         if (options.vision_max_merged_tokens == 0) {
             throw std::invalid_argument("qwen4_exp: Vision needs a positive merged-token limit");
         }
@@ -2770,7 +2785,16 @@ struct Executor::Impl {
             throw std::invalid_argument("qwen4_exp: the Vision merger's width differs from the "
                                         "text model's");
         }
-        vision_backing    = DeviceBuffer(vision_plan.capacity_bytes);
+    }
+
+    void allocate_vision() {
+        const auto& vision = model.vision_config();
+        if (!vision) { return; }
+        RankBinding bind(device, 0);
+        prepare_vision_plan();
+        if (!shared_device_span_tokens) {
+            vision_backing = DeviceBuffer(vision_plan.capacity_bytes);
+        }
         vision_embeddings = DeviceBuffer(std::size_t(config.hidden_size) *
                                          options.vision_max_merged_tokens * 2);
         vision_context    = std::make_unique<qwen3_5::execution::VisionContext>(
@@ -2803,7 +2827,18 @@ struct Executor::Impl {
         }
         std::vector<std::int32_t> columns(tokens, -1);
         RankBinding bind(device, 0);
-        const DeviceSpan backing{vision_backing.p, vision_backing.bytes};
+        // The serialized single-sequence path holds no text scratch across media encoding.
+        // set_media waits for its stream after copying each image's result to vision_embeddings.
+        // Graphs refer to the same arena only in later, ordered operations.
+        if (shared_device_span_tokens) {
+            if (ranks[0].workspace->used() != 0) {
+                throw std::logic_error("qwen4_exp: Vision scratch still in use");
+            }
+            CUDA_CHECK(ninfer::wait_for_device());
+        }
+        const DeviceSpan backing = shared_device_span_tokens
+            ? DeviceSpan{ranks[0].workspace->base(), ranks[0].workspace->capacity()}
+            : DeviceSpan{vision_backing.p, vision_backing.bytes};
         const std::size_t h = config.hidden_size;
         std::size_t column  = 0, encoded = 0;
         for (const MediaItem& item : items) {
@@ -6601,6 +6636,38 @@ struct Executor::Impl {
         allocate_span_planes(tokens, span_group > 1 ? group_tokens(span_group) : 0);
     }
 
+    // Test a memory-neutral two-chunk span before allocating rank and Vision scratch.
+    // The rank's expanded stack/mixed/inject/output own the four corresponding span
+    // planes, while the existing rank arena handles Vision and the grouped MoE in
+    // disjoint phases. Never reduce the existing free-memory reserve or enlarge the
+    // planned total device allocation. The independent Vision embedding buffer remains.
+    void plan_shared_device_span() {
+        if (std::getenv("NINFER_QWEN4_DEVICE_VISION_SPAN") == nullptr ||
+            !device_groups() || options.sequences != 1 || device.size() != 1 ||
+            tensor() || loops() || !model.vision_config() || !gguf_experts() ||
+            config.hidden_size != 2048) { return; }
+        const std::uint32_t tokens = 2 * options.prefill_chunk;
+        if (planned_span_tokens() < tokens) { return; }
+        prepare_vision_plan();
+        const auto scratch = workspace_bytes(0);
+        if (vision_plan.capacity_bytes > scratch || group_workspace(tokens) > scratch) { return; }
+        // span_plane_bytes does not count the mrope plane before VisionContext exists.
+        const std::uint64_t old_planes = std::uint64_t(options.prefill_chunk) *
+            (std::uint64_t(config.hc_count) * config.hidden_size * 4 +
+             config.hidden_size * 6 + config.hc_count * 4);
+        const std::uint64_t extra = span_plane_bytes(tokens, tokens) + std::uint64_t(tokens) * 12
+                                    - old_planes;
+        constexpr std::size_t alignment_slack = 16 * 256;
+        if (extra + alignment_slack > vision_plan.capacity_bytes) { return; }
+        shared_device_span_tokens = tokens;
+        if (std::getenv("NINFER_QWEN4_DEVICE_SPAN_TRACE")) {
+            std::fprintf(stderr,
+                         "qwen4-device-span shared-plan tokens=%u extra=%llu saved=%zu scratch=%zu group=%zu\n",
+                         tokens, static_cast<unsigned long long>(extra), vision_plan.capacity_bytes,
+                         scratch, group_workspace(tokens));
+        }
+    }
+
     // Device experts' span, once the caches and the drafter are in: the widest of kSpanChunks,
     // half and a quarter as many chunks whose planes, group planes and expert-call workspace fit
     // the memory free then, less kDeviceSpanReserve or a quarter of it (for the graphs and what
@@ -6612,19 +6679,43 @@ struct Executor::Impl {
         std::size_t free = 0, total = 0;
         CUDA_CHECK(cudaMemGetInfo(&free, &total));
         const std::size_t reserve = std::max<std::size_t>(kDeviceSpanReserve, free / 4);
-        if (free <= reserve) { return; }
+        const bool trace = std::getenv("NINFER_QWEN4_DEVICE_SPAN_TRACE") != nullptr;
+        if (trace) {
+            std::fprintf(stderr, "qwen4-device-span free=%zu reserve=%zu planned=%u chunk=%u "
+                         "vision=%zu rank_workspace=%zu features=%zu\n",
+                         free, reserve, planned, options.prefill_chunk, vision_plan.capacity_bytes,
+                         ranks[0].workspace->capacity(), features.bytes);
+        }
+        if (shared_device_span_tokens) {
+            allocate_span_planes(shared_device_span_tokens, shared_device_span_tokens);
+            if (trace) { std::fprintf(stderr, "qwen4-device-span selected=%u shared=1\n",
+                                      shared_device_span_tokens); }
+            return;
+        }
+        if (free <= reserve) {
+            if (trace) { std::fprintf(stderr, "qwen4-device-span selected=0 reserve\n"); }
+            return;
+        }
         for (std::uint32_t chunks = span_chunks; chunks >= 2; chunks /= 2) {
             const std::uint32_t tokens = std::min(chunks * options.prefill_chunk, planned);
             if (tokens <= options.prefill_chunk) { return; }
             const std::uint64_t call = gguf_experts() ? group_workspace(tokens) : 0;
-            if (span_plane_bytes(tokens, tokens) + call > free - reserve) { continue; }
+            const auto planes = span_plane_bytes(tokens, tokens);
+            if (trace) {
+                std::fprintf(stderr, "qwen4-device-span candidate tokens=%u planes=%llu group=%llu fits=%d\n",
+                             tokens, static_cast<unsigned long long>(planes),
+                             static_cast<unsigned long long>(call), planes + call <= free - reserve);
+            }
+            if (planes + call > free - reserve) { continue; }
             allocate_span_planes(tokens, tokens);
             if (call > 0) {
                 group_arena = std::make_unique<DeviceArena>(call);
                 memory.ranks[0].workspace_bytes += call;
             }
+            if (trace) { std::fprintf(stderr, "qwen4-device-span selected=%u shared=0\n", tokens); }
             return;
         }
+        if (trace) { std::fprintf(stderr, "qwen4-device-span selected=0 no-fit\n"); }
     }
 
     // The bytes allocate_span_planes() takes for a span of `tokens` and groups of `group`.
@@ -6647,36 +6738,44 @@ struct Executor::Impl {
         span_tokens       = tokens;
         const auto width  = std::size_t(config.hc_count) * config.hidden_size;
         RankBinding bind(device, 0);
-        span_stack     = DeviceBuffer(std::size_t(tokens) * width * 4);
-        span_positions = DeviceBuffer(std::size_t(tokens) * 4);
-        span_rope      = DeviceBuffer(std::size_t(tokens) * 4);
-        span_mixed     = DeviceBuffer(std::size_t(tokens) * config.hidden_size * 2);
-        span_inject    = DeviceBuffer(std::size_t(tokens) * config.hc_count * 4);
+        RankState& rank = ranks[0];
+        span_stack.allocate(std::size_t(tokens) * width * 4,
+                            shared_device_span_tokens ? rank.stack : nullptr);
+        span_positions.allocate(std::size_t(tokens) * 4);
+        span_rope.allocate(std::size_t(tokens) * 4);
+        span_mixed.allocate(std::size_t(tokens) * config.hidden_size * 2,
+                            shared_device_span_tokens ? rank.mixed : nullptr);
+        span_inject.allocate(std::size_t(tokens) * config.hc_count * 4,
+                             shared_device_span_tokens ? rank.inject : nullptr);
         std::uint64_t bytes = span_stack.bytes + span_positions.bytes + span_rope.bytes +
                               span_mixed.bytes + span_inject.bytes;
         if (vision_context) {
-            span_mrope = DeviceBuffer(std::size_t(tokens) * 3 * 4);
+            span_mrope.allocate(std::size_t(tokens) * 3 * 4);
             bytes += span_mrope.bytes;
         }
         if (table) {
             span_row_bytes = std::size_t(config.ngram_heads()) *
                              options.ngram->layout.row_bytes;
-            span_rows      = DeviceBuffer(std::size_t(tokens) * span_row_bytes);
+            span_rows.allocate(std::size_t(tokens) * span_row_bytes);
             span_host_rows = std::make_unique<PinnedHostBuffer>(span_rows.bytes);
             bytes += span_rows.bytes;
         }
         if (loops()) {
-            span_loop_backing = DeviceBuffer(loop_plane_bytes(tokens));
+            span_loop_backing.allocate(loop_plane_bytes(tokens));
             span_loop         = loop_planes(span_loop_backing.p, tokens);
             bytes += span_loop_backing.bytes;
         }
         if (group > 0) {
             const std::size_t pairs = std::size_t(group) * config.num_experts_per_tok;
-            span_ids     = DeviceBuffer(pairs * 4);
-            span_weights = DeviceBuffer(pairs * 4);
-            span_shared  = DeviceBuffer(std::size_t(group) * 4);
-            span_y       = DeviceBuffer(std::size_t(group) * config.hidden_size * 4);
+            span_ids.allocate(pairs * 4);
+            span_weights.allocate(pairs * 4);
+            span_shared.allocate(std::size_t(group) * 4);
+            span_y.allocate(std::size_t(group) * config.hidden_size * 4,
+                            shared_device_span_tokens ? rank.y : nullptr);
             bytes += span_ids.bytes + span_weights.bytes + span_shared.bytes + span_y.bytes;
+        }
+        if (shared_device_span_tokens) {
+            bytes -= span_stack.bytes + span_mixed.bytes + span_inject.bytes + span_y.bytes;
         }
         memory.ranks[0].workspace_bytes += bytes;
     }
@@ -6763,9 +6862,9 @@ struct Executor::Impl {
                 return;
             }
             {
-                auto scope = group_arena->scope();
-                ops::moe_experts_gguf(mixed, ids, weights, with_shared, m.banks(), *group_arena, y,
-                                      st);
+                auto& ws = shared_device_span_tokens ? *rank.workspace : *group_arena;
+                auto scope = ws.scope();
+                ops::moe_experts_gguf(mixed, ids, weights, with_shared, m.banks(), ws, y, st);
             }
             add_group_shared(plan, rank, chunks, first, last);
             return;
