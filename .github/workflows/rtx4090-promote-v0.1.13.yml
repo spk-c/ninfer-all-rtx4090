@@ -1,0 +1,86 @@
+name: RTX 4090 v0.1.13 maintainer-approved stable promotion
+on:
+  workflow_run:
+    workflows: ["RTX 4090 release matrix"]
+    types: [completed]
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+concurrency:
+  group: rtx4090-v0.1.13-stable-promotion
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.id == 47522843125 && github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Verify completed matrix and promote immutable release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess, pathlib
+          repo = "spk-c/ninfer-all-rtx4090"
+          tag = "rtx4090-v0.1.13"
+          revision = "165e2b887fa85a59921467a151cfdc12e25a6915"
+          run_id = "47522843125"
+          assert os.environ["GITHUB_REPOSITORY"] == repo
+
+          def gh(*args):
+              return subprocess.check_output(["gh", *args], text=True)
+          def api(path):
+              return json.loads(gh("api", "repos/" + repo + "/" + path))
+          run = api("actions/runs/" + run_id)
+          assert run["head_sha"] == revision and run["status"] == "completed" and run["conclusion"] == "success"
+          assert run["name"] == "RTX 4090 release matrix"
+          jobs = json.loads(gh("api", "--paginate", "repos/" + repo + "/actions/runs/" + run_id + "/jobs?per_page=100", "--slurp"))
+          jobs = [j for page in jobs for j in page["jobs"]]
+          assert any(j["name"] == "publish" and j["conclusion"] == "success" for j in jobs), "Publication job not successful"
+          refs = dict((ref, sha) for sha, ref in map(str.split, subprocess.check_output(["git", "ls-remote", "https://github.com/" + repo + ".git", "refs/tags/" + tag, "refs/tags/" + tag + "^{}"], text=True).splitlines()))
+          assert refs.get("refs/tags/" + tag + "^{}", refs.get("refs/tags/" + tag)) == revision
+          release = api("releases/tags/" + tag)
+          assert release["tag_name"] == tag and not release["draft"]
+          assert "Source: " + revision + "." in release["body"]
+          assert "All four variants passed hosted build, package, loader and checksum verification." in release["body"]
+          assets = release["assets"]
+          assert len(assets) == len({a["name"] for a in assets})
+          for platform, cuda, ext in (("windows","13.4","7z"),("windows","12.9","7z"),("linux","13.4","tar.gz"),("linux","12.9","tar.gz")):
+              base = f"ninfer-{platform}-x64-cuda{cuda}-sm89-{revision[:12]}"
+              names = {a["name"] for a in assets}
+              assert "SHA256SUMS-" + base + ".txt" in names
+              volumes = sorted(n for n in names if n.startswith(base + "." + ext + "."))
+              assert volumes and volumes == [f"{base}.{ext}.{i:03d}" for i in range(1,len(volumes)+1)]
+              for a in assets:
+                  if a["name"] in volumes or a["name"] == "SHA256SUMS-" + base + ".txt":
+                      assert a["state"] == "uploaded" and a["size"] > 0 and re.fullmatch(r"sha256:[a-f0-9]{64}",a.get("digest") or "")
+          if not release["prerelease"]:
+              print("Already stable; leaving metadata unchanged.")
+              raise SystemExit(0)
+          # Never make an older version latest over a newer stable release.
+          latest = api("releases/latest")
+          def version(t):
+              m = re.fullmatch(r"rtx4090-v(\d+)\.(\d+)\.(\d+)",t)
+              return tuple(map(int,m.groups())) if m else None
+          assert version(latest["tag_name"]) is not None and version(latest["tag_name"]) <= version(tag)
+          old = "**GPU-unverified prerelease.** Separate real RTX 4090 inference verification is required before stable promotion."
+          assert release["body"].count(old) == 1
+          new = "**Stable release (maintainer-approved).** All four hosted archives passed build, loader and checksum verification. Native RTX 4090 Qwen4 source-build qualification passed; exact published archive GPU smoke tests have not been performed."
+          notes = release["body"].replace(old,new,1)
+          path = pathlib.Path("stable-notes.md")
+          path.write_text(notes,encoding="utf-8")
+          def identity(r):
+              return sorted((a["id"],a["name"],a["size"],a["digest"],a["state"]) for a in r["assets"])
+          current = api("releases/tags/" + tag)
+          assert current["id"] == release["id"] and identity(current) == identity(release)
+          assert not current["draft"] and current["prerelease"]
+          gh("release","edit",tag,"-R",repo,"--prerelease=false","--latest","--title","NInfer RTX 4090 v0.1.13 - Windows/Linux CUDA 12.9/13.4","--notes-file",str(path))
+          after = api("releases/tags/" + tag)
+          assert after["id"] == release["id"] and identity(after) == identity(release)
+          assert not after["draft"] and not after["prerelease"]
+          assert api("releases/latest")["tag_name"] == tag
+          print("Stable promotion verified. Immutable tag and all archive assets unchanged.")
+          PY
