@@ -32,8 +32,10 @@ decodes 4.2% faster than 12,000 while transfers fall by 21%; larger requests gra
 `--kv-resident 65536`, `131072` and `all` changed weighted decode by +0.5%, -0.1% and -2.2%. Keeping every
 routed expert on the GPU (`--expert-residency device`) decodes 17-24% faster (288.8 against 339.1 tok/s on
 the same eight-request mix) but prefills 22-34% slower (cold 65 k tokens: 8.6 k against 6.6 k tok/s; the 200 k prompt reused 64,512 prefix tokens) and
-leaves about 0.23 GiB of free VRAM; it is a deliberate trade, not a default. Vision stays device-resident
-on this family (`--vision-residency overlay` and `cpu` are rejected at startup).
+leaves about 0.23 GiB of free VRAM; it is a deliberate trade, not a default.
+These v0.1.14 measurements used resident Vision. In the post-v0.1.14 development
+tree, WaveCut #645 adds host-pinned streamed Vision (overlay); CPU Vision remains
+unsupported. New overlay profiles are experimental pending RTX 4090/Windows tests.
 
 ### Measured 24 GiB Windows profiles (local source build, not archive qualification)
 
@@ -56,6 +58,23 @@ profile needs a nearly idle GPU. The context ceiling counts processed positions;
 may include one final output token beyond it (see [CLI context semantics](cli.md)).
 See [the release evidence](releases/rtx4090-v0.1.14.md) for limitations and the corrected
 agentic sessions. Neither profile establishes an end-to-end agentic quality improvement. [V2 benchmark notes](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V2.md).
+
+### Development-only Vision overlay profiles (v0.1.15 candidate)
+
+[Device experts + overlay](../configs/rtx4090-qwen4-iq4xs-device-overlay.ini)
+and [hybrid + overlay](../configs/rtx4090-qwen4-iq4xs-hybrid-overlay.ini) preserve
+the v0.1.14 comparison settings and change only Vision residency. These require
+the new source build; v0.1.14 does not support this mode. The upstream implementation
+streams tower weights from pinned RAM through a startup-sized GPU workspace window.
+It does not move image computation to the CPU. Per-image transfer/encode latency
+may increase and the actual VRAM gain depends on the window and runtime allocation.
+
+The existing shared device-span experiment remains restricted to resident Vision,
+including when its environment switch is set. Overlay and the resident-only
+experiment must not be conflated. The normal device-span allocator may independently
+select a span if overlay leaves sufficient space under the existing reserve.
+Keep the resident hybrid profile as default until the matched qualification in
+[the v0.1.15 candidate notes](releases/rtx4090-v0.1.15.md) is complete.
 
 ## Published artifacts
 
@@ -264,8 +283,9 @@ in pinned host memory with a device cache (`--expert-residency host`) or in the 
 drafting (`--spec mtp`), pipeline stages (`--devices`) and tensor parallelism (`--tensor-parallel`:
 Gated DeltaNet key heads, sparse-attention KV heads and routed experts), every Flash-Next
 `--kv-dtype`, one to 64 concurrent requests, the context cache, and images through the Vision
-tower (`--vision`, with the tower resident on the device: `--vision-residency resident`; `cpu` and
-`overlay` are refused for this family; video is not checked on this model). Disk residency and
+tower (`--vision`, resident on the device or, with `--vision-residency overlay`, streamed from pinned
+host memory as [Flash-Next's](qwen3-8-flash-next.md#sequences-kv-and-the-context-cache) is; `cpu` is
+refused for this family; video is not checked on this model). Disk residency and
 tensor parallelism need GGUF expert banks: the published artifacts, or the
 `qwen3_8_flash_next_q8` recipe.
 

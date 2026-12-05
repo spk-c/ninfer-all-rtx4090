@@ -668,3 +668,18 @@ Eine Launcher- oder Kerneländerung wird Standard, wenn die gepaarten Coding-Lä
 | Speicherprofil und Draftbreite gewählt | **Abgeschlossen (05.12.2026): KV-Residenz bleibt 32.768 (`all` kostet 2,2 %), Draftbreite bleibt K6/0,6 (K5 −1,4 %, K7 ±0, adaptive Breite −10,3 %). Geprüft mit Bild und 200.000 Prompttokens in einer Sitzung.** |
 | Änderung am Runtime-Code entschieden | **Abgeschlossen (05.12.2026): keine Codeänderung übernommen. Die Proposal-Kette ist mit 1,25–1,35 ms je Runde nicht der Engpass; der einzige große Hebel (Geräteexperten) ist eine Konfiguration und als Profil dokumentiert. Der Geräte-Kaltprefill bleibt als benannter nächster Kernel-Kandidat offen.** |
 | Standardprofil freigegeben | **Abgeschlossen (05.12.2026): Launcher mit Cache 13.000, K6/0,6, INT8-KV/32.768, Chunk 1.024, Graphen an, residenter Vision, 204.800 Kontext. Qualifikation in P6: acht Funktionstests, 130K- und 200K-Retrieval korrekt, Bild korrekt, Tool-Replay 2/2, Perplexity und Greedy-Tokens identisch, keine Recovery. Schnellste Lastklasse JSON (384 tok/s), langsamste Zusammenfassung 65K (214 tok/s). Rückkehrpunkt: `profiles/bench/baseline-9c6ea5565-20261205/` mit EXE-Hash `7e5129…98c4`, `launch.json` und unverändertem Launcher-Abbild.** |
+
+## v0.1.15: WaveCut 009f86c48 — Vision overlay und Media-Runden
+
+18 Upstream-Commits (#643–645, einschließlich #642) integrieren. Konflikte in
+Executor und Engine: Vision-Plan vor Rank-Allokation; vorhandene Shared-Span-Aliase
+beibehalten, den experimentellen Shared-Span nur bei residenter Vision aktivieren.
+Overlay besitzt einen eigenen Startup-Workspace und Stream-/Cache-Loan-Vertrag.
+Keine Änderung am residenten Hybrid-Standard (13.000 MiB), keine Reserveabsenkung.
+
+Neue Vergleichsprofile: configs/rtx4090-qwen4-iq4xs-hybrid-overlay.ini und
+configs/rtx4090-qwen4-iq4xs-device-overlay.ini. Die historischen v0.1.14-Befunde
+zur abgelehnten Overlay-Option gelten nur für den damaligen Stand. Neue Messwerte
+nicht aus upstream 3090-Daten ableiten. A/B-Plan, DFlash2-Vision-Test und
+Freigabebedingungen: [v0.1.15 Candidate](docs/releases/rtx4090-v0.1.15.md).
+Gezielte Funktions- und Regressionstests statt zeitbasiertem Dauertest.
