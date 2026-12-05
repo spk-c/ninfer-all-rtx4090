@@ -14,15 +14,18 @@
 #include "ninfer/ops/rope.h"
 #include "ninfer/ops/silu_mul.h"
 #include "ninfer/ops/sliding_window_attention.h"
+#include "ninfer/ops/speculative_round.h"
 #include "ops/linear/gguf/gguf_linear.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace ninfer::models::qwen4_exp {
 namespace {
@@ -102,22 +105,24 @@ void project(const ops::SingleProjectionWeight& w, const Tensor& x, Tensor& out,
     ops::linear(x, w.weight, out, w.policy, work, stream);
 }
 
+// A projection of project_together and its output.
+using ProjectionInto = std::pair<const ops::SingleProjectionWeight*, Tensor*>;
+
+// Several projections of one input x, each as project() runs it: GGUF ones quantize x once
+// together, BF16 GEMVs share launches (ops::linear_together).
+void project_together(std::initializer_list<ProjectionInto> list, const Tensor& x,
+                      WorkspaceArena& work, cudaStream_t stream) {
+    std::vector<ops::LinearInto> into;
+    into.reserve(list.size());
+    for (const auto& [w, out] : list) {
+        into.push_back({.weight = &w->weight, .out = out, .policy = w->policy});
+    }
+    ops::linear_together(x, into, work, stream);
+}
+
 std::size_t linear_bytes(const ops::SingleProjectionWeight& w, std::int32_t columns) {
     return ops::linear_workspace_capacity_bytes(w.weight.qtype, w.weight.n, w.weight.k, w.policy,
                                                 1, std::max(columns, 1));
-}
-
-bool try_grouped_qkv(const DFlash2LayerOperands& layer) {
-    static const bool enabled = std::getenv("NINFER_DFLASH2_GROUPED_QKV") != nullptr;
-    return enabled && layer.query.weight.qtype == QType::GGUF_Q8_0 &&
-           layer.key.weight.qtype == QType::GGUF_Q8_0 &&
-           layer.value.weight.qtype == QType::GGUF_Q8_0;
-}
-
-bool try_grouped_context(const DFlash2LayerOperands& layer) {
-    static const bool enabled = std::getenv("NINFER_DFLASH2_GROUPED_CONTEXT") != nullptr;
-    return enabled && layer.context_key.weight.qtype == QType::GGUF_Q8_0 &&
-           layer.context_value.weight.qtype == QType::GGUF_Q8_0;
 }
 
 bool try_fused_swiglu(const DFlash2LayerOperands& layer) {
@@ -194,7 +199,9 @@ DFlash2Drafter::DFlash2Drafter(DFlash2Operands operands, const DFlash2Config& co
                     "BF16 codebooks are contiguous [vocab rows of rank]");
         }
     }
-    require(domain_ >= kCandidates && domain_ <= vocab_ && head_ != nullptr,
+    require(domain_ >= kCandidates && domain_ <= vocab_ && head_.project != nullptr &&
+                (head_.ids != nullptr ? head_.rows >= kCandidates && head_.rows <= domain_
+                                      : head_.rows == vocab_),
             "the head and its vocabulary");
 }
 
@@ -226,16 +233,8 @@ void DFlash2Drafter::materialize(const DFlash2ContextCall& call, WorkspaceArena&
         Tensor value        = work.alloc(DType::BF16, {d, kv, w, b});
         Tensor value_flat   = value.view({d * kv, columns});
         Tensor key          = work.alloc(DType::BF16, {d, kv, w, b});
-        if (try_grouped_context(layer)) {
-            const ops::detail::GgufProduct products[] = {
-                {.weight = &layer.context_key.weight, .out = &key_raw},
-                {.weight = &layer.context_value.weight, .out = &value_flat},
-            };
-            ops::detail::gguf_project(context, products, work, stream);
-        } else {
-            project(layer.context_key, context, key_raw, work, stream);
-            project(layer.context_value, context, value_flat, work, stream);
-        }
+        project_together({{&layer.context_key, &key_raw}, {&layer.context_value, &value_flat}},
+                         context, work, stream);
         Tensor key_rows = key.view({d, kv * columns});
         ops::rmsnorm(key_raw.view({d, kv * columns}), layer.key_norm, config_.rms_norm_eps, false,
                      key_rows, stream);
@@ -266,7 +265,8 @@ void DFlash2Drafter::propose(const DFlash2ProposalCall& call, WorkspaceArena& wo
     require(w >= 2 && w <= 16 && b >= 1 && b <= 8 && call.configs != nullptr,
             "the proposal's geometry");
     StageProbe probe(stream);
-    const bool tiled_head = use_tiled_head(p_.output_head.weight, vocab_, domain_);
+    const bool tiled_head = head_.ids == nullptr &&
+                            use_tiled_head(p_.output_head.weight, vocab_, domain_);
     const auto tiles = tiled_head ? (domain_ - 1) / kHeadTileRows + 1 : 1;
     probe.start(4 + 2 * std::size_t(tiles) + 10 * p_.layers.size());
     nvtx::ScopedRange range(nvtx::Name::DFlashProposal, nvtx::Category::DFlash,
@@ -312,18 +312,9 @@ void DFlash2Drafter::propose(const DFlash2ProposalCall& call, WorkspaceArena& wo
             Tensor k_raw   = work.alloc(DType::BF16, {d * kv, columns});
             Tensor v       = work.alloc(DType::BF16, {d, kv, w, b});
             Tensor v_flat  = v.view({d * kv, columns});
-            if (try_grouped_qkv(layer)) {
-                const ops::detail::GgufProduct products[] = {
-                    {.weight = &layer.query.weight, .out = &q_raw},
-                    {.weight = &layer.key.weight, .out = &k_raw},
-                    {.weight = &layer.value.weight, .out = &v_flat},
-                };
-                ops::detail::gguf_project(x, products, work, stream);
-            } else {
-                project(layer.query, x, q_raw, work, stream);
-                project(layer.key, x, k_raw, work, stream);
-                project(layer.value, x, v_flat, work, stream);
-            }
+            project_together(
+                {{&layer.query, &q_raw}, {&layer.key, &k_raw}, {&layer.value, &v_flat}}, x, work,
+                stream);
             probe.mark("qkv");
             Tensor q = q_raw.view({d, hq, w, b});
             Tensor k = k_raw.view({d, kv, w, b});
@@ -375,8 +366,7 @@ void DFlash2Drafter::propose(const DFlash2ProposalCall& call, WorkspaceArena& wo
                 auto intermediates = work.scope();
                 Tensor gate = work.alloc(DType::FP32, {inner, columns});
                 Tensor up   = work.alloc(DType::FP32, {inner, columns});
-                project(layer.gate, x, gate, work, stream);
-                project(layer.up, x, up, work, stream);
+                project_together({{&layer.gate, &gate}, {&layer.up, &up}}, x, work, stream);
                 ops::silu_mul(gate, up, product, stream);
             }
             probe.mark("swiglu");
@@ -389,17 +379,22 @@ void DFlash2Drafter::propose(const DFlash2ProposalCall& call, WorkspaceArena& wo
         }
     }
     // The mask columns' final hidden, packed row after row: their head candidates and the
-    // selector's conditional path.
-    Tensor normed = work.alloc(DType::BF16, {h, w, b});
-    {
-        Tensor flat = normed.view({h, columns});
-        ops::rmsnorm(residual.view({h, columns}), p_.final_norm, eps, false, flat, stream);
-    }
+    // selector's conditional path. One block's mask columns are contiguous after its anchor.
     Tensor hidden = work.alloc(DType::BF16, {h, masks});
-    CUDA_CHECK(cudaMemcpy2DAsync(hidden.data, std::size_t(k) * h * 2,
-                                 static_cast<const std::byte*>(normed.data) + std::size_t(h) * 2,
-                                 std::size_t(w) * h * 2, std::size_t(k) * h * 2, std::size_t(b),
-                                 cudaMemcpyDeviceToDevice, stream));
+    if (b == 1) {
+        const Tensor masked(static_cast<std::byte*>(residual.data) + std::size_t(h) * 2,
+                            DType::BF16, {h, masks});
+        ops::rmsnorm(masked, p_.final_norm, eps, false, hidden, stream);
+    } else {
+        Tensor normed = work.alloc(DType::BF16, {h, w, b});
+        Tensor flat   = normed.view({h, columns});
+        ops::rmsnorm(residual.view({h, columns}), p_.final_norm, eps, false, flat, stream);
+        CUDA_CHECK(cudaMemcpy2DAsync(hidden.data, std::size_t(k) * h * 2,
+                                     static_cast<const std::byte*>(normed.data) +
+                                         std::size_t(h) * 2,
+                                     std::size_t(w) * h * 2, std::size_t(k) * h * 2,
+                                     std::size_t(b), cudaMemcpyDeviceToDevice, stream));
+    }
     probe.mark("tail_prepare");
     Tensor scores = work.alloc(DType::FP32, {kCandidates, k, b});
     if (tiled_head) {
@@ -407,11 +402,17 @@ void DFlash2Drafter::propose(const DFlash2ProposalCall& call, WorkspaceArena& wo
         project_head_tiles(p_.output_head, hidden, domain_, candidates, scores, work, stream, probe);
     } else {
         auto head_scope = work.scope();
-        Tensor logits   = work.alloc(DType::BF16, {vocab_, masks});
-        head_(hidden, logits, work, stream);
+        Tensor logits   = work.alloc(DType::BF16, {head_.rows, masks});
+        head_.project(hidden, logits, work, stream);
         probe.mark("head");
         Tensor candidates = call.candidates;
-        ops::candidate_topk(logits, domain_, candidates, scores, work, stream);
+        ops::candidate_topk(logits, head_.ids != nullptr ? head_.rows : domain_, candidates,
+                            scores, work, stream);
+        if (head_.ids != nullptr) {
+            // The proposal head's rows to the tokens they stand for.
+            Tensor every = candidates.view({kCandidates * masks});
+            ops::proposal_remap_token_ids(every, head_.ids, head_.rows, stream);
+        }
         probe.mark("topk");
     }
     Tensor projected = work.alloc(DType::BF16, {rank, k, b});
@@ -437,7 +438,7 @@ void DFlash2Drafter::propose(const DFlash2ProposalCall& call, WorkspaceArena& wo
 }
 
 std::size_t DFlash2Drafter::workspace_bytes(const DFlash2Operands& p, const DFlash2Config& config,
-                                            std::uint32_t hidden, std::uint32_t vocab,
+                                            std::uint32_t hidden, std::uint32_t head_rows,
                                             std::int32_t domain,
                                             std::int32_t max_batch, std::int32_t max_width,
                                             std::int32_t context_columns,
@@ -453,11 +454,6 @@ std::size_t DFlash2Drafter::workspace_bytes(const DFlash2Operands& p, const DFla
     for (const auto& layer : p.layers) {
         linear = std::max({linear, linear_bytes(layer.context_key, dim(c)),
                            linear_bytes(layer.context_value, dim(c))});
-        if (try_grouped_context(layer)) {
-            const auto shapes = {gguf_shape(layer.context_key.weight),
-                                 gguf_shape(layer.context_value.weight)};
-            linear = std::max(linear, ops::detail::gguf_project_workspace_bytes(shapes, 1, dim(c)));
-        }
     }
     const std::size_t context = 2 * plane(h, c, 2) + 3 * plane(kv, c, 2) + linear;
     // propose at the widest block: the residual, a branch's planes and scratch, then the tail.
@@ -469,12 +465,6 @@ std::size_t DFlash2Drafter::workspace_bytes(const DFlash2Operands& p, const DFla
                               &layer.up, &layer.down, &layer.attention_projection,
                               &layer.mlp_projection}) {
             projections = std::max(projections, linear_bytes(*w, dim(cells)));
-        }
-        if (try_grouped_qkv(layer)) {
-            const auto shapes = {gguf_shape(layer.query.weight), gguf_shape(layer.key.weight),
-                                 gguf_shape(layer.value.weight)};
-            projections = std::max(projections, ops::detail::gguf_project_workspace_bytes(
-                                                    shapes, 2, dim(cells)));
         }
         if (try_fused_swiglu(layer)) {
             const auto up = gguf_shape(layer.up.weight);
@@ -507,12 +497,12 @@ std::size_t DFlash2Drafter::workspace_bytes(const DFlash2Operands& p, const DFla
         selector = std::max(selector, ops::candidate_selector_path_workspace_capacity_bytes(
                                           width - 1, width - 1, 1, max_batch));
     }
-    std::uint32_t logit_rows = vocab;
-    if (use_tiled_head(p.output_head.weight, dim(vocab), domain)) {
+    std::uint32_t logit_rows = head_rows;
+    if (use_tiled_head(p.output_head.weight, dim(head_rows), domain)) {
         logit_rows = kHeadTileRows;
         head_bytes = 0;
         for (std::int32_t first = 0; first < domain; first += kHeadTileRows) {
-            const auto rows = std::min(kHeadTileRows, dim(vocab) - first);
+            const auto rows = std::min(kHeadTileRows, dim(head_rows) - first);
             const auto& weight = p.output_head.weight;
             head_bytes = std::max(head_bytes, ops::linear_workspace_capacity_bytes(
                 weight.qtype, rows, weight.k, p.output_head.policy, 1, dim(masks)));

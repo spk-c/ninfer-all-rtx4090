@@ -202,9 +202,10 @@ Serving one request at a time on one GPU with every expert, the engine drafts wi
 two tokens a round, each round ending at the first draft at or below probability 0.5; with host
 experts it drafts three tokens a round, as Flash-Next does
 ([MTP](qwen3-8-flash-next.md#mtp-speculative-decoding)), also where the artifact carries RadixArk's
-DFlash2 drafter, which `--spec dflash2` selects ([DFlash2 drafting](#dflash2-drafting)). The drafts
-go through the artifact's proposal head when it stores one; `--spec mtp --full-draft-head` drafts
-through the whole head, and `--spec none` decodes without drafts. [Speed on an RTX
+DFlash2 drafter, which `--spec dflash2` selects ([DFlash2 drafting](#dflash2-drafting)). The MTP
+block's drafts go through the artifact's proposal head when it stores one; `--spec mtp
+--full-draft-head` drafts through the whole head, as DFlash2's drafts do unless `--lm-head-draft`
+asks for the proposal head, and `--spec none` decodes without drafts. [Speed on an RTX
 3090](#speed-on-an-rtx-3090) compares them.
 
 The [Flash-Next guide](qwen3-8-flash-next.md#run) applies: one GPU with every expert, the experts
@@ -281,8 +282,9 @@ With host experts the engine drafts three tokens a round and keeps 2.67 GiB (UD-
 at 126.6 and 109.5 tok/s, so drafting gained 20% and 3.6% on prose, 41% and 20% on code. Every run
 with drafts wrote the tokens of the same run without them. The host-expert rows and the five prompts
 below were measured before the narrower unrolling of the experts' gate and up rows (the second item
-below), which made UD-IQ4_XS's automatic drafting 3.8% faster on code, and UD-IQ1_S's row before the
-last item below. The first build decoded
+below), which made UD-IQ4_XS's automatic drafting 3.8% faster on code, UD-IQ1_S's row before the
+side-stream preparation (the fifth item below), and every row before the router's sorted selection
+(the last item below). The first build decoded
 UD-IQ4_XS at 147.1 tok/s without drafts and 192.7 with three drafts through the whole head
 (`--spec mtp --draft-tokens 3`), UD-IQ1_S at 161.8 and 211.6, on the same card and code prompt.
 Five more of the repository's prompts (`scenario_translation_markdown`, `text_code_review`,
@@ -326,6 +328,42 @@ and on disk alike.
   drafting kept its speed (109.4-111.3 against 109.6-112.1 on code in five alternating passes,
   103.1-103.5 against 103.0-103.9 on prose). The n-gram table held in RAM (`--ngram-residency ram`)
   still drafts 2.5% faster (247.3-247.5 and 207.1-207.2).
+- The router's selection, which a decode call runs in the last CTA of its logits launch, sorts each
+  lane's logits once (eight a lane here, sixteen for Qwen3.8-Flash-Next's 512 experts) and takes
+  its rounds from the lanes' sorted heads, with the sort's passes and the rounds as loops. On
+  another RTX 3090 (its default limit of 420 W, driver 620.70.06, 2026-12-05) a decode step's
+  router launch took 7.8 µs instead of 11.9, and UD-IQ4_XS (two passes each) decoded 169.9-170.1
+  tok/s without drafts instead of 165.8-166.3, with automatic drafting 251.8-252.5 instead of
+  247.1-247.7 on code and 210.7-211.5 instead of 206.2-207.3 on greedy prose. Qwen3.8-Flash-Next's
+  Coder IQ1_M with host experts (one pass) decoded 80.4 and 85.5 tok/s without drafts on code and
+  prose instead of 78.4 and 83.9, 106.8 and 99.2 with three MTP drafts instead of 105.6 and 97.5,
+  and 119.1 and 113.6 with automatic drafting instead of 118.2 and 112.1. Every run wrote the
+  tokens of the build before. The same sort with its passes and rounds unrolled made the launch
+  9.2 µs and UD-IQ4_XS 168.0-168.7 tok/s without drafts.
+- At three columns, the width of a verification of two drafts, a launch of several GGUF vector
+  products gives a warp four rows instead of two where that takes in products that two rows a warp
+  would leave out and so saves a launch: products that share a launch ran faster than apart, four
+  rows a little slower than two. On another RTX 3090 (350 W, its default limit, driver 610.57.04,
+  2026-12-05; two passes each) the Q5_K query, key and value products then share a launch with z,
+  and UD-IQ4_XS's automatic drafting decoded 248.9-249.1 tok/s on code instead of 243.7-244.0 and
+  207.1-207.2 on greedy prose instead of 204.0-204.1, and three requests at once without drafts
+  (`ninfer-serve`, 256-token chat requests) 263.7 tok/s in aggregate instead of 257.5.
+  Qwen3.8-Flash-Next's Coder IQ1_M, whose products mostly fill a launch at two rows, gives four rows
+  to 30 launches of a 256-token run with three MTP drafts (in a node trace 34 fewer launches and
+  0.15 ms less of 1,378 ms of kernels); with host experts it decoded 112.0-112.5 and 99.0-99.3
+  tok/s with three MTP drafts on code and prose against 111.8-113.3 and 99.0-99.3, and 120.2-120.6
+  and 111.0-111.4 with automatic drafting against 120.0-120.2 and 111.5-111.6. The rule without its
+  launch count, which chose the same launches on these models, gave four DFlash2 drafts 263.3-263.7
+  tok/s on code instead of 262.7-262.8 and 181.9-182.2 on prose instead of 181.2, and on an RTX
+  5090 (575 W, driver 595.112.07), whose 170 SMs already took A3B's products in one launch, left
+  the automatic drafting, DFlash2 and Qwen3.8-27B IQ3_S's two MTP drafts within 0.2% of the build
+  before and three requests without drafts at 485.3 tok/s in aggregate against 479.7. Four rows in
+  every launch of three columns had made the RTX 5090's automatic drafting 2.1% slower; from four
+  columns four rows took 1.3-2.3 times the registers and half the resident blocks, and Flash-Next's
+  Coder IQ1_M with host experts decoded 1.8% slower with three MTP drafts. Four rows for the down
+  products from two to eight columns made automatic drafting 3.1% slower, and loading the weights
+  with the streaming cache hint (`ld.global.cs`) changed the speed by -0.8% to +1.2%; none of these
+  is used. Every run wrote the tokens of the build before.
 
 ### Prompt length
 
@@ -388,9 +426,11 @@ The same runs went on an RTX 5090 (32 GB, 575 W), an RTX 4090 (24 GB, 450 W) and
 build. A context that leaves no room beside the experts on the device ran with them in host memory
 (`--expert-residency host`, "host" in the Experts column), which also keeps the sparse-attention KV
 in pinned host memory with 330 MiB of its blocks on the device; the 65,130-token prompt ran both
-ways. On the device the RTX 5090 held the contexts up to 524,288 and ran out of memory at startup
-at 1,048,576; the RTX 4090 and the RTX 3090 held 262,144 without drafts only, with the workspace
-shrunk to 928 and 925 MiB (the MTP block's weights then ran out of memory at startup).
+ways. Device experts kept every position's KV on the device (`--kv-resident all`; by default it
+streams where it would crowd the device, [below](#long-contexts-with-device-experts)): the RTX 5090
+held the contexts up to 524,288 and ran out of memory at startup at 1,048,576; the RTX 4090 and the
+RTX 3090 held 262,144 without drafts only, with the workspace shrunk to 928 and 925 MiB (the MTP
+block's weights then ran out of memory at startup).
 
 On the RTX 5090 (EPYC 9B14, PCIe 5.0):
 
@@ -451,6 +491,34 @@ tokens after the same prompt and kept different numbers of tokens a round. On ev
 with drafts wrote the tokens of the same run without them, and host experts wrote the tokens of
 device experts at 65,130.
 
+### Long contexts with device experts
+
+With device experts on one GPU, the sparse-attention KV streams from pinned host memory, as with
+host experts, where every position's KV would take more than half the device memory free after the
+weights (`--kv-resident auto`, the default): 32,768 positions' blocks stay on the device. The
+longer contexts then run with every expert on the device. Another RTX 3090 (350 W; Ryzen 9 7945HX,
+PCIe 4.0 x16, driver 610.57.04) and another RTX 5090 (575 W; Ryzen 9 9950X3D, PCIe 5.0 x16, driver
+595.112.07) ran the prompts above, at 1,048,098 tokens also with host experts on the same host:
+
+| Card | Prompt tokens | Experts | Prompt | Decode without drafts | Automatic MTP | DFlash2 |
+|---|---:|---|---:|---:|---:|---:|
+| RTX 3090 | 261,666 | GPU | 4.64k | 135.9 | 179.6 (2.18) | 164.7 (2.06) |
+| RTX 3090 | 523,810 | GPU | 3.79k | 123.6 | 153.2 (2.12) | 135.4 (1.87) |
+| RTX 3090 | 1,048,098 | GPU | 1.97k | 107.6 | out of memory | out of memory |
+| RTX 3090 | 1,048,098 | host | 3.35k | 95.5 | not run | not run |
+| RTX 5090 | 1,048,098 | GPU | 8.16k | 174.0 | 229.0 (2.35) | not run |
+| RTX 5090 | 1,048,098 | host | 8.59k | 160.9 | not run | not run |
+
+At 261,666 and 523,810 tokens the RTX 3090 drafts with every expert on the device, with MTP 18% and
+19.5% faster than host experts on the RTX 3090 above (EPYC 7502; 151.7 and 128.2 tok/s). At
+1,048,098 tokens device experts decoded 12.7% faster than host experts on the RTX 3090 and 8.1% on
+the RTX 5090, but ran the prompt slower: 1.97k tok/s instead of 3.35k on the RTX 3090 (532 seconds
+instead of 313, with the same prompt chunks and KV blocks on the device and 2.5 GiB of workspace
+instead of 2.9; not profiled) and 8.16k instead of 8.59k on the RTX 5090. For a prompt that long the
+RTX 3090 finishes sooner with host experts; its MTP block and DFlash2 drafter ran out of memory at
+startup with device experts. Every run wrote the tokens of the run without drafts, and device
+experts wrote those of host experts.
+
 ## DFlash2 drafting
 
 RadixArk's [Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2), an
@@ -504,6 +572,45 @@ drafts at floors 0.5 and 0.6 decoded AIME at 353.9-356.1 tok/s, code at 246.4-25
 171.7-174.5. Seven drafts without a floor were slower than with the floor 0.5 on every prompt
 (greedy prose 113.2-116.1 tok/s). The n-gram lookup (`--lookup-ngram 3`) beside the MTP block or
 four DFlash2 drafts was 2-11% slower on AIME and code and within 1.6% on prose.
+
+A drafter layer's projections that read the same input run as one call, the GGUF ones in shared
+launches of the vector kernel, and the candidate selector keeps each column's best tokens in
+registers. With four drafts at the floor 0.7 (Q8_0 projections, device experts; another RTX 3090 at
+350 W, its default limit, driver 610.57.04, Ryzen 9 7945HX, PCIe 4.0 x16, 2026-12-05; two
+alternating passes) DFlash2 decoded 270.7-271.3 tok/s on code instead of 262.6-263.1 and 188.1 on
+greedy prose instead of 181.1-181.4, and each run wrote the tokens of the build before.
+
+`attach_dflash2.py` also gives the drafter a Use of the base artifact's proposal head, and `--spec
+dflash2 --lm-head-draft` then projects the drafts through its 131,072 rows instead of the whole
+head. On the same card (four passes) that was 2.6% slower on code, 2.82 tokens a round instead of
+3.02 (three runs; the first ran 18% slower, 222.9 tok/s, for no cause found), and 2.2% and 1.7%
+faster on greedy and sampled prose, so DFlash2 drafts through the whole head unless
+`--lm-head-draft` asks for the proposal head. A drafter attached without that Use refuses
+`--lm-head-draft` until it is attached again.
+
+With device experts a round of two to four DFlash2 requests verifies at most eight tokens, the
+widest call of the GGUF vector kernels: three drafts a request for two requests, one for three or
+four. Five or more requests verify every draft, and host or disk experts keep every draft at any
+count. `ninfer-serve` with `--max-concurrency 4`, four drafts at the floor 0.7 and bursts of
+256-token chat requests, one run a cell, in aggregate tok/s (a lone request's runs of the same code
+differed by up to 8.5%, its prompts carrying a nonce of their own each run):
+
+| Card | Requests | Every draft | At most eight tokens a round |
+|---|---:|---:|---:|
+| RTX 3090 | 2 | 246.0 | 250.9 |
+| RTX 3090 | 3 | 263.3 | 282.9 |
+| RTX 3090 | 4 | 270.5 | 315.5 |
+| RTX 5090 | 2 | 453.7 | 487.6 |
+| RTX 5090 | 3 | 469.5 | 538.8 |
+| RTX 5090 | 4 | 539.8 | 580.4 |
+
+At six and eight requests on the RTX 5090 (`--max-concurrency 8`) no drafts decoded 590.0-600.0
+and 648.4-662.5 tok/s in aggregate against every draft's 590.9 and 606.6, but slower in the steady
+part of the burst (618.3-632.7 and 679.8-694.3 against 683.9 and 697.5), so five or more requests
+keep every draft. On the RTX 3090 the drafter ran out of memory at `--max-concurrency 8`, before
+this limit too. Qwen3.8-Flash-Next's Coder IQ1_M release with host experts (`--spec dflash2`,
+RTX 3090) decoded slower within eight tokens, 122.0 and 124.0 tok/s at two and four requests
+against 127.4 and 156.5.
 
 ## Checks on a synthetic checkpoint
 
