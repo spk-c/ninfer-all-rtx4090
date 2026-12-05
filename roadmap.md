@@ -160,6 +160,11 @@ Gleicher Satz, nur die Speicherparameter geändert (Profil `auto`, K6/0,6, INT8-
 3. **Vollständig geräteresidente Experten sind der größte Hebel** (+23,6 % auf demselben Satz, 0 Bytes Expertentransfer). Sie kosten aber Kaltprefill: 65.130 Tokens 6,64 statt 8,57 k tok/s (−22,5 %), 200.000 Tokens 5,06 statt 7,66 k tok/s (−34 %; TTFT 26,9 statt 17,8 s) und lassen nur 0,19–0,33 GiB VRAM frei. Vision, 200K und Tool-Aufrufe funktionieren dabei (siehe P6).
 4. **Vision-Residenz ist bei diesem Modell nicht verhandelbar:** `--vision-residency overlay` und `cpu` brechen den Start mit `Qwen4-35B-A3B runs its Vision tower resident on the device only` ab. Der Gerätearm muss die residente Vision also im knappen Budget behalten; das ist der technische Blocker für mehr Reserve.
 5. **WDDM/Paging:** In 35 Armen und rund 40 Serverstarts kein OOM, keine Engine-Recovery, kein Hänger; die Startzeile meldet konsistent `free 0,99 GiB` (Host-Experten) bzw. `0,19–0,33 GiB` (Gerät). Die Telemetrie je Arm liegt in `gpu.csv` (SM-Takt im Median 2.655–2.685 MHz, Speicher 10.501 MHz, Temperaturspitze 63–64 °C).
+
+**Paarige Gegenprobe (umgekehrte Reihenfolge).** Nach der ersten Reihe lief zuerst 13.000, dann 12.000: **288,02 gegen 279,01 gewichtete tok/s, also +3,23 %** für 13.000 MiB (Satz `code`/`json`/`reason`/`long65`/Retrieval). Zusammen mit der ersten Reihe (+4,17 %) liegt der Vorteil in beiden Reihenfolgen außerhalb der A/A-Streuung von 0,02 %; die Antwort-Hashes bleiben gleich.
+
+**Decode bei langem Kontext (128.000-Token-Prompt, 256 Ausgabetokens).** Host, Cache 13.000: 214,0 tok/s, TTFT 15,6 s, Prefill 8,23 k tok/s. Geräteexperten: 260,7 tok/s (+21,8 %), TTFT 19,1 s, Prefill 6,70 k tok/s. Der Platzierungsvorteil bleibt also auch in der längsten gemessenen Kontextklasse bestehen, der Prefill-Nachteil ebenfalls.
+
 6. **Aufnahme ins Produktionsprofil:** nur Punkt 1 (Cache 13.000). Geräteexperten bleiben ein ausdrücklich wählbares Profil (`qwen4.bat … device`), weil der Gewinn mit 0,23 GiB Reserve und 22–34 % langsamerem Kaltprefill erkauft wird und die Roadmap Qualität und Stabilität vor Durchsatz stellt.
 
 ### P2 · DFlash2 nach Zeit pro bestätigtem Token — abgeschlossen
@@ -243,7 +248,7 @@ Satz `code`, `json`, `reason`, `long65`, `niah128`, `vision`, `long200k`, `code2
 | Text/JSON/Reasoning | 317,8 / 384,2 / 305,7 tok/s | 359,9 / 448,5 / 351,9 tok/s |
 | Langkontext | 65K: 214,4 tok/s, TTFT 7,76 s; 130K-Retrieval korrekt (`ORCHID=493817; COLOR=COBALT`) | 65K: 246,9 tok/s, TTFT 9,95 s; 130K-Retrieval korrekt |
 | Vision | `2；3；五角星` (zwei rote links, drei rechts, neuer gelber Stern) | identisch |
-| 204.800 Kontext | 200.000 Prompt- + 96 Ausgabetokens akzeptiert (`usage.prompt_tokens` 200.000) | identisch, gleicher Antwort-Hash |
+| 204.800 Kontext | 200.000 Prompt- + 4.800 Ausgabetokens = 204.800 akzeptiert; ein `max_tokens` über dem Restbudget (5.000 oder 16.384) wird **geklemmt** (4.801 Tokens, `finish_reason: length`, HTTP 200, `total_tokens` 204.801) statt abgelehnt | identisch, gleicher Antwort-Hash |
 | Antwortgleichheit | Greedy-Hashes für alle acht Fälle gleich zu jedem anderen Arm dieses Tages | identisch, inklusive 200K |
 | Tool-Aufrufe/Streaming | `scored_replay` 2/2 korrekt, vollständige Tool-Argumente, `finish_reason` sauber | 2/2 |
 | Prefix-Cache | 48.596 von 48.645 Tokens (99,9 %) im Folgeturn; 97,5 % im Werkzeugloop des Agenten | gleich |
@@ -254,6 +259,8 @@ Satz `code`, `json`, `reason`, `long65`, `niah128`, `vision`, `long200k`, `code2
 **Realer Agentenauftrag (TaskQ, unabhängiger Prüfer, 420-s-Budget je Arm).** Vier Läufe, zwei je Platzierung: A (Host) 12/12 Abnahmetests bestanden (`functional_score_out_of_80 = 80,0`) im ersten Lauf, im zweiten 0/12; B (Gerät) 1/12 und 0/12. Die beiden Fehlläufe brachen mit unfertigem Paketlayout am Zeitlimit ab. Die Decode-Leistung derselben Läufe: **245,9 tok/s (Host, 202 Requests, 260.775 Tokens) gegen 295,2 und 304,9 tok/s (Gerät, 33 bzw. 88 Requests)**. Damit ist die Durchsatzaussage belastbar, die **Qualitätsaussage dieses Paars nicht**: bei einem einzigen Budget und ohne Wiederholung dominiert die Agentenschleife (Client-Sampling, Werkzeugrunden, mitlaufende MCP-Server). Die deterministischen Tore — identische Greedy-Tokens, identische Perplexity, 2/2 Tool-Aufgaben in jedem Arm — sprechen gegen einen Platzierungseffekt auf die Qualität. Der TaskQ-Lauf bleibt als Nachweis, dass das Profil eine mehrteilige Coding-Aufgabe vollständig bestehen kann; er ist **kein** gepaarter Qualitätsvergleich.
 
 **Stabilität:** rund 40 Serverstarts, kein Absturz, keine Recovery, kein Paging-Abbruch. Kein zeitbasierter Dauertest (Betreiberentscheidung, siehe unten).
+
+**Offen (bewusst):** Ein separater Agentenlauf fuer einen C++-Mehrdatei-Patch und einer fuer einen bildgestuetzten UI-Fix wurden nicht gebaut; die Bildfaehigkeit ist ueber den Bildvergleich und den 200K-plus-Bild-Pfad abgedeckt, nicht ueber einen Agenten-Patch. Damit ist P0.1 nur teilweise erfuellt.
 
 **Produktionslauncher geprüft (05.12.2026):** qwen4.bat vision hybrid startet mit 168 routed keys, xpert cache 12762 MiB, KV 204.800 int8 mit 32.768 residenten Tokens, 1.015 MiB frei, K6/0,6 und meldet listening auf 8080 (Session logs/qwen4-iq4xs/20261205-174525-640). Über diesen Pfad: Bildantwort 2；3；五角星 korrekt, Tool-Replay 2/2 korrekt, keine Fehler im Startlog. Der Testserver wurde danach beendet; die GPU ist frei.
 
