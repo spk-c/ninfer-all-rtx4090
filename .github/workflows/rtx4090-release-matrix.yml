@@ -101,6 +101,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v7
         with:
@@ -128,6 +129,13 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           SOURCE_REVISION: ${{ needs.source.outputs.revision }}
         run: python3 .github/scripts/publish-rtx4090-matrix.py release-assets
+      # One-time maintainer approval for v0.1.15; all other tags remain prereleases.
+      - name: Promote v0.1.15 after successful archive verification
+        if: inputs.tag == 'rtx4090-v0.1.15'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_REVISION: ${{ needs.source.outputs.revision }}
+        run: python3 .github/scripts/promote-rtx4090-v015.py
   website:
     needs: publish
     if: inputs.publish && !inputs.warm_cache_test
