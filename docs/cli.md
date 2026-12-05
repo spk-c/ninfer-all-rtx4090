@@ -415,8 +415,8 @@ The table lists executable defaults. The examples above select INT8 KV and MTP3.
 | `--nvfp4-w4a8-int` | run NVFP4 weights on the int8 tensor cores (W4A8), prefill and decode alike: activations are quantised to int8 with one scale per token and 32 columns, the stored E2M1 codes widen to int8 exactly, and their E4M3 group scales apply in FP32. About 1.2-1.4% relative error from the activation quantisation; on an RTX 50-series card it replaces the W4A4 routes, and GGUF NVFP4 routed experts (Inkling 2, Edge0's NVFP4 builds) take their int8 activations as on other cards. The device profile's `nvfp4_int8/*` keys choose the wide kernel | off: BF16 activations (W4A16) before Blackwell, W4A4 on it |
 | `--nvfp4-w4a16` | on an RTX 50-series card, run NVFP4 weights on the dequantising BF16-activation routes (W4A16) instead of W4A4, more precise and slower; GGUF NVFP4 routed experts, which have no A16 matrix route, keep int8 activations as on other cards. Other cards run them so by default, so there it changes nothing. Wins over `--nvfp4-w4a8-int` | off |
 | `--no-prefill-cublas-projections` | with `--prefill-cublas`, keep the attention and GDN input projections off that route | projections on |
-| `--lm-head-q4`, `--lm-head-q6` | store the output head as Q4 or Q6 while loading | off |
-| `--embedding-q4`, `--embedding-q6` | store the token embedding as Q4 or Q6 while loading | off |
+| `--lm-head-q4`, `--lm-head-q6` | Qwen3.5-family models: store the output head as Q4 or Q6 while loading; the Qwen3.8-Flash-Next and Qwen4 families load their head as stored and refuse it | off |
+| `--embedding-q4`, `--embedding-q6` | Qwen3.5-family models: store the token embedding as Q4 or Q6 while loading; the Qwen3.8-Flash-Next and Qwen4 families load their table as stored and refuse it | off |
 | `--mtp-experts-q4` | Qwen3.6-35B-A3B: store the MTP layer's routed experts in the text layers' formats | off |
 | `--gdn-state-fp16` | keep the GDN recurrent state in FP16 | FP32 |
 | `--mlp-a8-decode` | integer-activation MLP gate_up at decode and verify widths | off |

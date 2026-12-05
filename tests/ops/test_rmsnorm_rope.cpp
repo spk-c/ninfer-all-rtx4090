@@ -194,17 +194,17 @@ void execute(Launch launch, Reset reset, bool graph) {
 }
 
 int run_pair_case(int width, int batch, int first_position, std::uint32_t seed,
-                  bool graph = false) {
+                  bool graph = false, int query_heads = kQueryHeads, int key_heads = kKeyHeads) {
     const int tokens              = width * batch;
-    const std::size_t q_count     = static_cast<std::size_t>(kHeadDim) * kQueryHeads * tokens;
-    const std::size_t k_count     = static_cast<std::size_t>(kHeadDim) * kKeyHeads * tokens;
+    const std::size_t q_count     = static_cast<std::size_t>(kHeadDim) * query_heads * tokens;
+    const std::size_t k_count     = static_cast<std::size_t>(kHeadDim) * key_heads * tokens;
     const auto q                  = make_bf16_values(q_count, seed, -4.0F, 4.0F);
     const auto k                  = make_bf16_values(k_count, seed + 1U, -4.0F, 4.0F);
     const auto q_weight           = make_bf16_values(kHeadDim, seed + 2U, 0.25F, 1.75F);
     const auto k_weight           = make_bf16_values(kHeadDim, seed + 3U, 0.25F, 1.75F);
     const auto positions          = make_positions(tokens, first_position);
-    const OracleResult q_expected = fused_oracle(q, q_weight, positions, kQueryHeads);
-    const OracleResult k_expected = fused_oracle(k, k_weight, positions, kKeyHeads);
+    const OracleResult q_expected = fused_oracle(q, q_weight, positions, query_heads);
+    const OracleResult k_expected = fused_oracle(k, k_weight, positions, key_heads);
     const auto q_bits             = bf16_bits(q);
     const auto k_bits             = bf16_bits(k);
     const auto q_weight_bits      = bf16_bits(q_weight);
@@ -217,8 +217,8 @@ int run_pair_case(int width, int batch, int first_position, std::uint32_t seed,
     DeviceBuffer q_weight_device = to_device(q_weight_bits);
     DeviceBuffer k_weight_device = to_device(k_weight_bits);
     DeviceBuffer position_device = to_device(positions);
-    Tensor q_tensor(q_device.data(), DType::BF16, {kHeadDim, kQueryHeads, width, batch});
-    Tensor k_tensor(k_device.data(), DType::BF16, {kHeadDim, kKeyHeads, width, batch});
+    Tensor q_tensor(q_device.data(), DType::BF16, {kHeadDim, query_heads, width, batch});
+    Tensor k_tensor(k_device.data(), DType::BF16, {kHeadDim, key_heads, width, batch});
     Tensor q_weight_tensor(q_weight_device.p, DType::BF16, {kHeadDim});
     Tensor k_weight_tensor(k_weight_device.p, DType::BF16, {kHeadDim});
     Tensor position_tensor(position_device.p, DType::I32, {width, batch});
@@ -507,6 +507,8 @@ int main() {
                                       0x1000U + width * 8 + batch);
     failures += run_pair_case(3, 3, 0, 0x1001U, true);
     failures += run_pair_case(16, 8, 262000, 0x1002U, true);
+    failures += run_pair_case(5, 1, 0, 0x1003U, false, 16, 2);
+    failures += run_pair_case(8, 2, 200000, 0x1004U, true, 16, 2);
     failures += run_single_case(1, 0, 0x2001U, true);
     failures += run_single_case(2048, 260000, 0x2002U, true);
     failures += run_single_case(1, 0, 0x2001U);

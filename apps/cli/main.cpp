@@ -304,6 +304,16 @@ void print_generation_summary(const ninfer::GenerationResult& result,
             }
             print_metric(backend + " accepted by pos", positions.str());
         }
+        // A masked drafter measures its own proposal time; its share of a round is that time over
+        // the rounds that ran it.
+        if (speculative.draft_seconds > 0.0 && speculative.rounds != 0) {
+            std::ostringstream draft;
+            draft << std::fixed << std::setprecision(2)
+                  << 1000.0 * speculative.draft_seconds /
+                         static_cast<double>(speculative.rounds)
+                  << " ms/round";
+            print_metric(backend + " draft", draft.str());
+        }
         if (speculative.adaptive && !speculative.rounds_per_window.empty()) {
             std::ostringstream widths;
             for (std::size_t i = 0; i < speculative.rounds_per_window.size(); ++i) {

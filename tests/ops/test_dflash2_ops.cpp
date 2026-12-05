@@ -9,6 +9,7 @@
 #include "core/device_buffer.h"
 #include "core/qtype.h"
 #include "core/weight.h"
+#include "ops/linear/gguf/gguf_linear.h"
 #include "ops/op_tester.h"
 
 #include <cuda_fp16.h>
@@ -32,6 +33,117 @@ namespace {
 
 constexpr PointwiseCriterion kBf16Store{1.0e-6, 4.0e-3};
 constexpr PointwiseCriterion kProbability{2.0e-6, 2.0e-5};
+
+// Exact dyadic weights and inputs whose Q8_1 activation rounding is a no-op.
+// Each block has an input magnitude of 127/128, so its activation scale is 1/128.
+constexpr int kProjectionHidden = 2048, kQ8Block = 32, kQ8Bytes = 34;
+
+struct Q8Rows {
+    std::vector<std::int8_t> bytes;
+
+    Q8Rows(int rows, std::mt19937& rng) {
+        std::uniform_int_distribution<int> value(-63, 63);
+        const auto blocks = std::size_t(rows) * (kProjectionHidden / kQ8Block);
+        bytes.resize(blocks * kQ8Bytes);
+        for (std::size_t i = 0; i < blocks; ++i) {
+            auto* block = bytes.data() + i * kQ8Bytes;
+            const auto scale = __float2half(std::ldexp(1.0F, -10 - int(i % 4)));
+            std::memcpy(block, &scale, sizeof(scale));
+            for (int j = 0; j < kQ8Block; ++j) {
+                block[2 + j] = static_cast<std::int8_t>(value(rng));
+            }
+        }
+    }
+
+    double dot(int row, const float* input) const {
+        constexpr int blocks_per_row = kProjectionHidden / kQ8Block;
+        double result = 0.0;
+        for (int i = 0; i < blocks_per_row; ++i) {
+            const auto* block = bytes.data() + (std::size_t(row) * blocks_per_row + i) * kQ8Bytes;
+            __half scale;
+            std::memcpy(&scale, block, sizeof(scale));
+            double dot = 0.0;
+            for (int j = 0; j < kQ8Block; ++j) {
+                dot += double(block[2 + j]) * input[i * kQ8Block + j];
+            }
+            result += double(__half2float(scale)) * dot;
+        }
+        return result;
+    }
+
+    Weight view(const DeviceBuffer& device, int rows) const {
+        Weight weight{};
+        weight.payload = weight.qdata = device.p;
+        weight.payload_bytes = bytes.size();
+        weight.qtype = QType::GGUF_Q8_0;
+        weight.layout = QuantLayout::GgufBlocks;
+        weight.n = rows;
+        weight.k = kProjectionHidden;
+        return weight;
+    }
+};
+
+int run_gguf_drafter_projections(int columns) {
+    namespace native = ninfer::ops::detail;
+    constexpr int q_rows = 2048, kv_rows = 256, inner = 6144;
+    std::mt19937 rng(400U + columns);
+    std::uniform_int_distribution<int> value(-127, 127);
+    std::vector<float> input(std::size_t(kProjectionHidden) * columns);
+    for (std::size_t i = 0; i < input.size(); ++i) {
+        input[i] = float(i % kQ8Block == 0 ? 127 : value(rng)) / 128.0F;
+    }
+    auto dx = to_device_bf16(input);
+    const Tensor x(dx.p, DType::BF16, {kProjectionHidden, columns});
+    const Q8Rows query(q_rows, rng), key(kv_rows, rng), val(kv_rows, rng);
+    const Q8Rows gate(inner, rng), up(inner, rng);
+    const auto dq = to_device(query.bytes), dk = to_device(key.bytes), dv = to_device(val.bytes);
+    const auto dg = to_device(gate.bytes), du = to_device(up.bytes);
+    const auto wq = query.view(dq, q_rows), wk = key.view(dk, kv_rows), wv = val.view(dv, kv_rows);
+    const auto wg = gate.view(dg, inner), wu = up.view(du, inner);
+    const native::GgufShape shapes[] = {
+        {wq.qtype, wq.n, wq.k}, {wk.qtype, wk.n, wk.k}, {wv.qtype, wv.n, wv.k},
+    };
+    const native::GgufShape up_shape{wu.qtype, wu.n, wu.k};
+    GuardedDeviceBuffer scratch(std::max(
+        native::gguf_project_workspace_bytes(shapes, columns, columns),
+        native::gguf_swiglu_workspace_bytes(up_shape, &up_shape, columns, columns)));
+    WorkspaceArena work(DeviceSpan{scratch.data(), scratch.bytes()});
+    GuardedDeviceBuffer qo(std::size_t(q_rows) * columns * 2);
+    GuardedDeviceBuffer ko(std::size_t(kv_rows) * columns * 2);
+    GuardedDeviceBuffer vo(std::size_t(kv_rows) * columns * 2);
+    GuardedDeviceBuffer product(std::size_t(inner) * columns * 2);
+    Tensor q(qo.data(), DType::BF16, {q_rows, columns});
+    Tensor k(ko.data(), DType::BF16, {kv_rows, columns});
+    Tensor v(vo.data(), DType::BF16, {kv_rows, columns});
+    Tensor output(product.data(), DType::BF16, {inner, columns});
+    const native::GgufProduct products[] = {
+        {.weight = &wq, .out = &q}, {.weight = &wk, .out = &k}, {.weight = &wv, .out = &v},
+    };
+    native::gguf_project(x, products, work, nullptr);
+    native::gguf_swiglu(x, wg, &wu, output, work, nullptr);
+    cuda_synchronize();
+
+    const auto compare = [&](const char* name, const GuardedDeviceBuffer& device, int rows,
+                             const Q8Rows& first, const Q8Rows* second) {
+        std::vector<double> expected(std::size_t(rows) * columns);
+        for (int col = 0; col < columns; ++col) {
+            const auto* values = input.data() + std::size_t(col) * kProjectionHidden;
+            for (int row = 0; row < rows; ++row) {
+                const double a = first.dot(row, values);
+                expected[std::size_t(col) * rows + row] =
+                    second ? (a / (1.0 + std::exp(-a))) * second->dot(row, values) : a;
+            }
+        }
+        const auto got = from_device_bf16(device.data(), expected.size());
+        const auto label = std::string(name) + " T=" + std::to_string(columns);
+        return verify_pointwise(label, got, expected, kBf16Store) + device.verify_guards(label);
+    };
+    return compare("GGUF grouped query", qo, q_rows, query, nullptr) +
+           compare("GGUF grouped key", ko, kv_rows, key, nullptr) +
+           compare("GGUF grouped value", vo, kv_rows, val, nullptr) +
+           compare("GGUF fused SwiGLU", product, inner, gate, &up) +
+           scratch.verify_guards("GGUF drafter projection workspace");
+}
 
 // --- hyper_connection_stream_mean -------------------------------------------------------------
 
@@ -135,7 +247,8 @@ int run_conv(int width, int batch, bool fp32_x, bool fp32_coefficients, int side
 
 // --- candidate_topk ----------------------------------------------------------------------------
 
-int run_topk(int rows, int valid, int columns, bool fp32, std::uint32_t seed, bool nan_column) {
+int run_topk(int rows, int valid, int columns, bool fp32, std::uint32_t seed, bool nan_column,
+             bool tiled = false) {
     std::mt19937 rng(seed);
     std::normal_distribution<float> normal(0.0F, 4.0F);
     std::vector<float> logits(std::size_t(rows) * columns);
@@ -161,7 +274,25 @@ int run_topk(int rows, int valid, int columns, bool fp32, std::uint32_t seed, bo
     Tensor tl(dl.p, fp32 ? DType::FP32 : DType::BF16, {rows, columns});
     Tensor ti(ids.data(), DType::I32, {16, columns});
     Tensor ts(scores.data(), DType::FP32, {16, columns});
-    ops::candidate_topk(tl, valid, ti, ts, workspace, nullptr);
+    if (tiled) {
+        constexpr int tile_rows = 65536;
+        for (int first = 0; first < valid; first += tile_rows) {
+            const int count = std::min(tile_rows, rows - first);
+            const int live = std::min(count, valid - first);
+            std::vector<float> tile(std::size_t(count) * columns);
+            for (int u = 0; u < columns; ++u) {
+                std::copy_n(logits.data() + std::size_t(u) * rows + first, count,
+                            tile.data() + std::size_t(u) * count);
+            }
+            DeviceBuffer input = fp32 ? to_device(tile) : to_device_bf16(tile);
+            Tensor tensor(input.p, tl.dtype, {count, columns});
+            ops::candidate_topk_tile(tensor, live, first, first + live == valid, ti, ts, workspace,
+                                     nullptr);
+            cuda_synchronize();
+        }
+    } else {
+        ops::candidate_topk(tl, valid, ti, ts, workspace, nullptr);
+    }
     cuda_synchronize();
     std::vector<std::int32_t> expected_ids;
     std::vector<float> expected_scores;
@@ -185,7 +316,8 @@ int run_topk(int rows, int valid, int columns, bool fp32, std::uint32_t seed, bo
         }
     }
     const std::string label = "candidate_topk rows " + std::to_string(rows) + " U=" +
-                              std::to_string(columns) + (fp32 ? " fp32" : " bf16");
+                              std::to_string(columns) + (fp32 ? " fp32" : " bf16") +
+                              (tiled ? " tiled" : "");
     int failures = verify_exact((label + " ids").c_str(),
                                 from_device<std::int32_t>(ids.data(), expected_ids.size()),
                                 expected_ids);
@@ -389,7 +521,10 @@ int main() {
         failures += run_topk(248320, 248077, 1, false, 500U, false);
         failures += run_topk(248320, 248077, 7, true, 501U, false);
         failures += run_topk(248320, 248077, 56, false, 502U, true);
+        failures += run_topk(248320, 248077, 7, false, 504U, true, true);
         failures += run_topk(16, 16, 3, true, 503U, true);
+        failures += run_gguf_drafter_projections(5);
+        failures += run_gguf_drafter_projections(12);
         for (const int steps : {3, 7}) {
             for (const int batch : {1, 2, 8}) {
                 failures += run_selector_q4(steps, batch, 700U + steps * 10 + batch);

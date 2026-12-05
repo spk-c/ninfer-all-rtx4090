@@ -7,6 +7,7 @@
 #include "core/device_wait.h"
 #include "core/gdn_replay_records.h"
 #include "core/host_worker_pool.h"
+#include "core/host_memory.h"
 #include "core/layout.h"
 #include "core/linear_attention_state.h"
 #include "core/paged_kv_view.h"
@@ -56,10 +57,13 @@
 #include "ninfer/ops/speculative_round.h"
 #include "ninfer/ops/weight_input.h"
 #include "ops/linear/gguf/gguf_linear.h"
+#include "runtime/contract/automatic_cache.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <future>
 #include <memory>
@@ -92,6 +96,9 @@ constexpr std::string_view kExpertProfileFamily = "qwen3.8-flash-next";
 constexpr std::string_view kLatentProfileFamily = "edge0";
 // Zero bytes after every device slot's down matrix (see expert_stream.cpp and moe_experts_gguf).
 constexpr std::uint64_t kSlotTail = 256;
+// Headroom the automatic expert cache holds back from the driver's budget for the desktop and any
+// vision overlay that shares the card (runtime/contract/automatic_cache.h).
+constexpr std::uint64_t kAutomaticCacheDesktopFloor = 512ULL << 20;
 
 std::uint64_t round_up(std::uint64_t value) { return (value + kAlign - 1) / kAlign * kAlign; }
 
@@ -1614,6 +1621,11 @@ struct Executor::Impl {
             RankBinding bind(device, model.head_rank());
             cudaEventDestroy(staged);
         }
+        for (cudaEvent_t timed : {draft_begin, draft_end}) {
+            if (timed == nullptr) { continue; }
+            RankBinding bind(device, model.head_rank());
+            cudaEventDestroy(timed);
+        }
         for (const StallEvents& events : stall_events) {
             RankBinding bind(device, rows_rank);
             if (events.wanted != nullptr) { cudaEventDestroy(events.wanted); }
@@ -2093,6 +2105,9 @@ struct Executor::Impl {
         }
         dflash2_head = make_projection(
             std::vector{model.input(model.weights().output_head, "dflash2/final_hidden")});
+        if (dflash2_head.pieces.size() == 1) {
+            p.output_head = dflash2_head.pieces.front().weight;
+        }
         assign_taps(c.target_layer_ids);
         tap_reads        = c.dflash2->feature == qwen3_5::DFlash2Config::Feature::AttentionRead;
         dflash2_operands = std::move(p);
@@ -2508,7 +2523,7 @@ struct Executor::Impl {
             const auto masks = static_cast<std::int32_t>(options.draft_tokens * options.sequences);
             bytes = std::max(bytes, DFlash2Drafter::workspace_bytes(
                                         *dflash2_operands, *model.dflash2_config(),
-                                        config.hidden_size, config.vocab_size,
+                                        config.hidden_size, config.vocab_size, domain,
                                         static_cast<std::int32_t>(options.sequences),
                                         static_cast<std::int32_t>(verify_width),
                                         static_cast<std::int32_t>(planned_feature_columns()),
@@ -3163,6 +3178,10 @@ struct Executor::Impl {
             CUDA_CHECK(cudaEventCreateWithFlags(&dflash2_staged[i], cudaEventDisableTiming));
         }
         dflash2_readback = std::make_unique<PinnedHostBuffer>(2 * k * s * 4);
+        // Timing events for the masked drafter's proposal (the drafter itself is built below, from
+        // these operands); they are recorded only by a round that drafts.
+        CUDA_CHECK(cudaEventCreate(&draft_begin));
+        CUDA_CHECK(cudaEventCreate(&draft_end));
         std::vector<CyclicKVCacheLayerView> views;
         for (std::uint32_t l = 0; l < ring->layer_count(); ++l) {
             views.push_back(ring->layer_view(l));
@@ -3327,19 +3346,20 @@ struct Executor::Impl {
             (residency == ExpertResidency::Host && options.expert_cache_bytes == 0)) {
             return;
         }
-        // What each rank lends: the request split evenly, or what is free less a margin for the
-        // allocations later startup makes (sampling, CUDA context growth).
+        // What each rank lends: the request split evenly, or the room the driver keeps resident
+        // less a margin for the allocations later startup makes (sampling, CUDA context growth).
+        // An automatic cache is also bounded by the driver's budget, so it is not planned into
+        // memory WDDM would page back out; an explicit request keeps its free-counter cap.
         constexpr std::uint64_t kMargin = 1536ULL << 20;
+        const bool automatic = options.expert_cache_bytes == ExecutorOptions::kAutoExpertCache;
         std::vector<std::uint64_t> bytes(device.size(), 0);
         for (std::size_t r = 0; r < device.size(); ++r) {
             RankBinding bind(device, r);
-            std::size_t free_bytes = 0, total = 0;
-            CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total));
-            const std::uint64_t available = free_bytes > kMargin ? free_bytes - kMargin : 0;
-            bytes[r] = options.expert_cache_bytes == ExecutorOptions::kAutoExpertCache
-                           ? available
-                           : std::min<std::uint64_t>(available,
-                                                     options.expert_cache_bytes / device.size());
+            const std::uint64_t available =
+                automatic ? automatic_cache_room(r, kMargin) : free_room(kMargin);
+            bytes[r] = automatic ? available
+                                 : std::min<std::uint64_t>(available,
+                                                           options.expert_cache_bytes / device.size());
         }
         // Disk experts keep their per-layer residency until staged experts can enter its slots.
         const bool staged = residency == ExpertResidency::Host && !options.hybrid_experts.mapped_misses;
@@ -7523,15 +7543,35 @@ struct Executor::Impl {
         warming = false;
     }
 
+    // Free device memory above `keep`, the cap an explicit cache request keeps.
+    [[nodiscard]] std::uint64_t free_room(std::uint64_t keep) const {
+        std::size_t free_bytes = 0, total = 0;
+        CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total));
+        return free_bytes > keep ? std::uint64_t(free_bytes) - keep : 0;
+    }
+
+    // The room an automatic cache may take on rank `r`: free memory above `keep`, bounded by the
+    // driver's own budget for this process so the cache stays resident instead of being paged out
+    // (`runtime/contract/automatic_cache.h`). A desktop floor is held back from that budget, as the
+    // Windows KV-capacity policy does, because the compositor shares this card.
+    [[nodiscard]] std::uint64_t automatic_cache_room(std::size_t r, std::uint64_t keep) const {
+        std::optional<std::uint64_t> budget;
+        if (const auto local = ninfer::local_video_memory_bytes(device.rank(r).props.luid)) {
+            budget = local->budget_bytes;
+        }
+        std::size_t free_bytes = 0, total = 0;
+        CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total));
+        return runtime::automatic_device_room(free_bytes, total, budget, keep,
+                                              kAutomaticCacheDesktopFloor);
+    }
+
     void grow_expert_cache(std::uint64_t keep) {
         if (!cache && !stream && !hybrid) { return; }
         std::vector<std::uint64_t> bytes(device.size(), 0);
         for (std::size_t r = 0; r < device.size(); ++r) {
             RankBinding bind(device, r);
             CUDA_CHECK(ninfer::wait_for_device());
-            std::size_t free_bytes = 0, total = 0;
-            CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total));
-            bytes[r] = free_bytes > keep ? free_bytes - keep : 0;
+            bytes[r] = automatic_cache_room(r, keep);
         }
         const auto added = cache    ? cache->grow(bytes)
                            : stream ? stream->grow(bytes)
@@ -7670,6 +7710,29 @@ struct Executor::Impl {
             max_count = std::max(max_count, std::uint32_t(run.count));
         }
         dflash2_upload(io.context_positions, (positions_words + 2 * r) * 4);
+        static const bool trace = std::getenv("NINFER_DFLASH2_CONTEXT_TIMING") != nullptr;
+        static const bool eager = std::getenv("NINFER_DFLASH2_EAGER_CONTEXT") != nullptr;
+        const auto materialize = [&](const DFlash2ContextCall& call, PassGraphs* shape) {
+            std::optional<CudaEventTimer> timer;
+            if (trace && options.dflash2 && device.size() == 1) {
+                timer.emplace(device, rank.stream);
+                timer->start();
+            }
+            const auto body = [&] { drafter->materialize(call, *rank.workspace, rank.stream); };
+            const bool replay = shape && !(eager && options.dflash2);
+            if (replay) {
+                dflash2_replay(*shape, body);
+            } else {
+                body();
+            }
+            if (timer) {
+                const auto ms = timer->stop_ms();
+                std::fprintf(stderr,
+                             "dflash2-context width=%d batch=%d graph=%d ms=%.6f\n",
+                             call.features.ne[1], call.features.ne[2],
+                             replay && !shape->graphs.empty(), double(ms));
+            }
+        };
         if (width > 0) {
             if (max_count == 0) { return; }
             const auto b = static_cast<std::int32_t>(runs.size());
@@ -7681,7 +7744,7 @@ struct Executor::Impl {
                 .lanes     = Tensor(io.context_lanes, DType::I32, {b}),
                 .min_count = min_count,
                 .max_count = max_count};
-            drafter->materialize(call, *rank.workspace, rank.stream);
+            materialize(call, nullptr);
             return;
         }
         at = 0;
@@ -7698,15 +7761,13 @@ struct Executor::Impl {
                     .lanes     = Tensor(io.context_lanes + j, DType::I32, {1}),
                     .min_count = std::uint32_t(run.count),
                     .max_count = std::uint32_t(run.count)};
-                const auto body = [&] { drafter->materialize(call, *rank.workspace, rank.stream); };
                 // A lone run from the first feature column (a verification's or a decode step's
                 // commit) replays its length's graph.
-                if (runs.size() == 1 && run.column == 0 &&
-                    std::size_t(run.count) < dflash2_contexts.size()) {
-                    dflash2_replay(dflash2_contexts[std::size_t(run.count)], body);
-                } else {
-                    body();
-                }
+                auto* shape = runs.size() == 1 && run.column == 0 &&
+                                      std::size_t(run.count) < dflash2_contexts.size()
+                                  ? &dflash2_contexts[std::size_t(run.count)]
+                                  : nullptr;
+                materialize(call, shape);
             }
             at += std::size_t(run.count);
         }
@@ -7716,6 +7777,12 @@ struct Executor::Impl {
     // anchor and draft_tokens masks against each ring lane, greedy; the first `k` drafts of each
     // row into `out` (rows `stride` long) and, with `extents`, each row's length up to its first
     // draft whose selector probability is at or below the floor.
+    // Device time a masked drafter's proposal took in the last draft() call, measured with these
+    // events between the proposal's launch and the round's wait.
+    cudaEvent_t draft_begin = nullptr, draft_end = nullptr;
+    bool verify_timing_pending = false;
+    double last_draft_seconds = 0.0;
+
     void draft_dflash2(std::span<SequenceState* const> drafting,
                        std::span<const std::int32_t> anchors, std::span<std::int32_t> out,
                        std::span<std::uint32_t> extents, std::size_t k) {
@@ -7750,11 +7817,16 @@ struct Executor::Impl {
             .proposal_q    = Tensor(io.q, DType::FP32, {16, ki, n}),
             .confidence    = Tensor(io.confidence, DType::FP32, {ki, n})};
         const auto body = [&] { drafter->propose(call, *rank.workspace, rank.stream); };
+        // The proposal's device time, from the launch to the round's wait: the events sit on the
+        // rank's stream around every kernel the draft launches, a replayed graph included.
+        const bool timed = draft_begin != nullptr;
+        if (timed) { CUDA_CHECK(cudaEventRecord(draft_begin, rank.stream)); }
         if (b == 1) {
             dflash2_replay(dflash2_proposals.at(std::size_t(w)), body);
         } else {
             body();
         }
+        if (timed) { CUDA_CHECK(cudaEventRecord(draft_end, rank.stream)); }
         auto* drafts      = static_cast<std::int32_t*>(dflash2_readback->data());
         auto* confidences = reinterpret_cast<float*>(drafts + kk * b);
         CUDA_CHECK(cudaMemcpyAsync(drafts, io.drafts, kk * b * 4, cudaMemcpyDeviceToHost,
@@ -7764,6 +7836,11 @@ struct Executor::Impl {
         // The expert cache takes the last verification's routes while the device drafts.
         settle_routes();
         CUDA_CHECK(ninfer::wait_for_stream(rank.stream));
+        if (timed) {
+            float milliseconds = 0.0F;
+            CUDA_CHECK(cudaEventElapsedTime(&milliseconds, draft_begin, draft_end));
+            last_draft_seconds = double(milliseconds) / 1000.0;
+        }
         const std::size_t stride = options.draft_tokens;
         for (std::size_t j = 0; j < b; ++j) {
             std::uint32_t length = static_cast<std::uint32_t>(k);
@@ -8245,7 +8322,8 @@ struct Executor::Impl {
                         std::span<std::int32_t> out, std::span<std::uint32_t> extents = {},
                         std::uint32_t steps                         = 0,
                         std::span<const ops::SamplingConfig> configs = {},
-                        std::span<const std::int32_t> verify_lengths = {}) {
+                        std::span<const std::int32_t> verify_lengths = {},
+                        double* draft_seconds                       = nullptr) {
         require_drafts("draft");
         const std::size_t b      = batch.size();
         const std::size_t stride = options.draft_tokens;
@@ -8275,6 +8353,7 @@ struct Executor::Impl {
         }
         if (drafter) {
             draft_dflash2(drafting, anchors, out, extents, k);
+            if (draft_seconds != nullptr) { *draft_seconds += last_draft_seconds; }
             return static_cast<std::uint32_t>(k);
         }
         RankBinding bind(device, model.head_rank());
@@ -8515,7 +8594,18 @@ struct Executor::Impl {
         // kept ones into the ring.
         capture = {.first = 0, .count = drafter ? static_cast<std::int32_t>(tokens.size()) : 0};
         try {
+            static const bool trace = std::getenv("NINFER_DFLASH2_ROUND_TIMING") != nullptr;
+            const bool timed = trace && options.dflash2 && device.size() == 1 && draft_begin;
+            if (timed) {
+                RankBinding bind(device, model.head_rank());
+                CUDA_CHECK(cudaEventRecord(draft_begin, ranks[model.head_rank()].stream));
+            }
             pass(parts, tokens, static_cast<std::uint32_t>(tokens.size()));
+            if (timed) {
+                RankBinding bind(device, model.head_rank());
+                CUDA_CHECK(cudaEventRecord(draft_end, ranks[model.head_rank()].stream));
+                verify_timing_pending = true;
+            }
             if (draft_prefetch) {
                 RankBinding bind(device, model.head_rank());
                 RankState& rank = ranks[model.head_rank()];
@@ -8534,6 +8624,7 @@ struct Executor::Impl {
                 verification_prefetch_pending = true;
             }
         } catch (...) {
+            verify_timing_pending = false;
             capture   = {};
             verifying = false;
             verified.clear();
@@ -8545,6 +8636,17 @@ struct Executor::Impl {
 
     void commit(std::span<const std::uint32_t> batch, std::span<const std::uint32_t> kept) {
         require_drafts("commit");
+        if (std::exchange(verify_timing_pending, false)) {
+            RankBinding bind(device, model.head_rank());
+            float ms = 0.0F;
+            // The Engine already waited for verification and the acceptance readback.
+            const auto status = cudaEventElapsedTime(&ms, draft_begin, draft_end);
+            if (status != cudaErrorNotReady) {
+                CUDA_CHECK(status);
+                std::fprintf(stderr, "dflash2-verify width=%u batch=%zu ms=%.6f\n",
+                             active_verify_width, batch.size(), double(ms));
+            }
+        }
         const std::uint32_t w = active_verify_width;
         if (batch.size() != verified.size() || kept.size() != batch.size()) {
             throw std::invalid_argument("qwen4_exp commit: the last verification's sequences");
@@ -9087,8 +9189,8 @@ std::uint32_t Executor::draft(std::span<const std::uint32_t> sequences,
                               std::span<const std::int32_t> anchors, std::span<std::int32_t> out,
                               std::span<std::uint32_t> extents, std::uint32_t steps,
                               std::span<const ops::SamplingConfig> configs,
-                              std::span<const std::int32_t> lengths) {
-    return impl_->draft(sequences, anchors, out, extents, steps, configs, lengths);
+                              std::span<const std::int32_t> lengths, double* draft_seconds) {
+    return impl_->draft(sequences, anchors, out, extents, steps, configs, lengths, draft_seconds);
 }
 
 void Executor::verify(std::span<const std::uint32_t> sequences,

@@ -383,6 +383,9 @@ Json speculative_json(const GenerationMetrics& metrics) {
                {"sampling_seed", metrics.ngram_archive.sampling_seed
                                      ? Json(*metrics.ngram_archive.sampling_seed)
                                      : Json(nullptr)}}}};
+    if (metrics.speculative_draft_seconds > 0.0) {
+        out["draft_seconds"] = metrics.speculative_draft_seconds;
+    }
     if (metrics.speculative_adaptive) {
         out["window_transitions"] = metrics.speculative_window_transitions;
         out["rounds_per_window"]  = metrics.speculative_rounds_per_window;

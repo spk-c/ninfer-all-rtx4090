@@ -77,6 +77,12 @@ struct SpeculativeStats {
     std::uint64_t ngram_archive_rounds          = 0;
     std::uint64_t ngram_archive_drafted_tokens  = 0;
     std::uint64_t ngram_archive_accepted_tokens = 0;
+    // Device seconds the masked drafter's proposals ran for this request, measured with CUDA events
+    // around each proposal's device execution, excluding separate context materialization. A
+    // round that drafted for several requests attributes its time to each of them. Zero where the
+    // family does not measure it (MTP) or the request drafted nothing; divide by `rounds` for the
+    // drafter's share of a round.
+    double draft_seconds = 0.0;
 };
 
 struct ThinkingBudgetStats {

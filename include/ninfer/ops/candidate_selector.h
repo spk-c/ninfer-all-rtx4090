@@ -94,4 +94,11 @@ void candidate_selector_path(const Tensor& candidate_ids, const Tensor& unary_sc
 void candidate_topk(const Tensor& logits, std::int32_t valid_rows, Tensor& candidate_ids,
                     Tensor& candidate_scores, WorkspaceArena& workspace, cudaStream_t stream);
 
+// Same selection over successive, disjoint contiguous vocabulary tiles. The first call
+// starts at row_offset zero, and each later call reads the preceding call's outputs.
+// Only the final tile converts empty slots to token zero. All calls use the same stream.
+void candidate_topk_tile(const Tensor& logits, std::int32_t valid_rows, std::int32_t row_offset,
+                         bool final_tile, Tensor& candidate_ids, Tensor& candidate_scores,
+                         WorkspaceArena& workspace, cudaStream_t stream);
+
 } // namespace ninfer::ops

@@ -33,7 +33,7 @@ void use_geometry(int hidden, int top) {
 
 // `kExperts` experts: 512, or the 256 an expert-pruned release keeps.
 int run(int tokens, bool fp32_input, bool ties, std::uint32_t seed, int kExperts = 512,
-        int nan_token = -1, int update_rank = 0, bool gated = false) {
+        int nan_token = -1, int update_rank = 0, bool gated = false, bool route_bias = false) {
     std::vector<float> m(static_cast<std::size_t>(kHidden) * tokens), router(static_cast<std::size_t>(kExperts) * kHidden),
         gate(kHidden);
     fill_uniform(m, seed, -3.0f, 3.0f);
@@ -107,9 +107,20 @@ int run(int tokens, bool fp32_input, bool ties, std::uint32_t seed, int kExperts
         }
     }
     const ops::RouteLogitUpdate* lowrank = update_rank > 0 ? &update : nullptr;
+    constexpr float bonus = 0.6F;
+    DeviceBuffer d_table;
+    ExpertRouteBias held;
+    if (route_bias) {
+        d_table = DeviceBuffer(std::size_t(kExperts) * sizeof(void*));
+        std::vector<std::uintptr_t> addresses(kExperts);
+        for (int e = 0; e < kExperts; ++e) { addresses[e] = e % 37 == 0 ? 2 : 0; }
+        d_table.copy_from_host(addresses.data(), addresses.size() * sizeof(addresses[0]));
+        held = {.tables = static_cast<const void* const*>(d_table.p),
+                .low = 1, .high = 3, .bias = bonus};
+    }
     WorkspaceArena workspace(ops::moe_route_workspace_bytes(tokens, kExperts));
     ops::moe_route(t_m, t_router, t_gate, workspace, t_ids, t_weights, t_shared, nullptr, nullptr,
-                   {}, lowrank);
+                   held, lowrank);
     cuda_synchronize();
     const auto ids     = from_device<int>(d_ids.data(), static_cast<std::size_t>(kTop) * tokens);
     const auto weights = from_device<float>(d_weights.data(), static_cast<std::size_t>(kTop) * tokens);
@@ -152,20 +163,48 @@ int run(int tokens, bool fp32_input, bool ties, std::uint32_t seed, int kExperts
         got_shared.push_back(shared[t]);
         std::vector<int> order(kExperts);
         std::iota(order.begin(), order.end(), 0);
-        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return logits[a] > logits[b]; });
-        const double tenth = logits[order[kTop - 1]];
+        auto selection = logits;
+        if (route_bias) {
+            const double max_logit = *std::max_element(logits.begin(), logits.end());
+            double normalizer = 0.0;
+            for (double score : logits) { normalizer += std::exp(score - max_logit); }
+            for (int e = 0; e < kExperts; ++e) {
+                selection[e] = std::exp(logits[e] - max_logit) / normalizer +
+                               (e % 37 == 0 ? bonus : 0.0);
+            }
+        }
+        std::stable_sort(order.begin(), order.end(),
+                         [&](int a, int b) { return selection[a] > selection[b]; });
+        const double threshold = selection[order[kTop - 1]];
         for (int k = 0; k < kTop; ++k) {
             const int got = ids[static_cast<std::size_t>(t) * kTop + k];
-            if (got != order[k] && std::abs(logits[got] - logits[order[k]]) > 1e-5 * std::max(1.0, std::abs(tenth))) {
+            if (got < 0 || got >= kExperts) {
+                std::cerr << label << ": expert " << got << " is outside the bank\n";
+                ++failures;
+                break;
+            }
+            if (k > 0) {
+                const int previous = ids[static_cast<std::size_t>(t) * kTop + k - 1];
+                if (got == previous ||
+                    (ties && !update_rank && selection[got] == selection[previous] && got < previous)) {
+                    std::cerr << label << ": duplicate expert or unstable tie at rank " << k
+                              << '\n';
+                    ++failures;
+                }
+            }
+            if (got != order[k] && std::abs(selection[got] - selection[order[k]]) >
+                                       1e-5 * std::max(1.0, std::abs(threshold))) {
                 std::cerr << label << ": token " << t << " rank " << k << " expert " << got << " expected " << order[k] << '\n';
                 ++failures;
                 break;
             }
         }
+        double chosen_max = logits[order[0]];
+        for (int k = 1; k < kTop; ++k) { chosen_max = std::max(chosen_max, logits[order[k]]); }
         double sum = 0;
-        for (int k = 0; k < kTop; ++k) sum += std::exp(logits[order[k]] - logits[order[0]]);
+        for (int k = 0; k < kTop; ++k) sum += std::exp(logits[order[k]] - chosen_max);
         for (int k = 0; k < kTop; ++k) {
-            expected_weights.push_back(std::exp(logits[order[k]] - logits[order[0]]) / sum);
+            expected_weights.push_back(std::exp(logits[order[k]] - chosen_max) / sum);
             got_weights.push_back(weights[static_cast<std::size_t>(t) * kTop + k]);
         }
     }
@@ -183,7 +222,7 @@ int run(int tokens, bool fp32_input, bool ties, std::uint32_t seed, int kExperts
         c_weights.fill(0xff);
         c_shared.fill(0xff);
         ops::moe_route(t_m, t_router, t_gate, workspace, u_ids, u_weights, u_shared, nullptr,
-                       static_cast<std::uint32_t*>(d_done.data()), {}, lowrank);
+                       static_cast<std::uint32_t*>(d_done.data()), held, lowrank);
         cuda_synchronize();
         const auto counter = from_device<std::uint32_t>(d_done.data(), 1);
         const auto same    = [&](const GuardedDeviceBuffer& a, const GuardedDeviceBuffer& b) {
@@ -247,6 +286,11 @@ int main() {
     // The loop adapter's router update at this geometry: the counter form and the GEMM form.
     failures += run(1, false, false, 9217u, 256, -1, 16, true);
     failures += run(40, false, false, 9219u, 256, -1, 8, false);
+    // Straddle the eight-to-sixteen logits-per-lane dispatch with partial lanes.
+    failures += run(2, false, true, 9220u, 255);
+    failures += run(8, true, true, 9221u, 257);
+    failures += run(4, false, false, 9222u, 256, -1, 0, false, true);
+    failures += run(9, false, false, 9223u, 512, -1, 0, false, true);
     std::cout << (failures == 0 ? "PASS" : "FAIL") << " moe_route\n";
     return failures == 0 ? 0 : 1;
 }

@@ -95,6 +95,17 @@ ninfer_add_test(ninfer_serve_metrics_test
 ninfer_add_test(ninfer_request_log_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_request_log.cpp"
   LIBRARIES ninfer_serve)
+# The request-log test writes and rotates real files. Give it a build-local
+# temporary directory on Windows, where profile Temp paths can be inaccessible
+# to the bundled executable even when the invoking shell can write there.
+if(WIN32)
+  set(_request_log_test_temp "${CMAKE_CURRENT_BINARY_DIR}/request-log-test-temp")
+  file(MAKE_DIRECTORY "${_request_log_test_temp}")
+  set_tests_properties(ninfer_request_log_test PROPERTIES
+    ENVIRONMENT "TEMP=${_request_log_test_temp};TMP=${_request_log_test_temp}")
+  unset(_request_log_test_temp)
+endif()
+
 
 ninfer_add_test(ninfer_rope_scaling_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_rope_scaling.cpp"

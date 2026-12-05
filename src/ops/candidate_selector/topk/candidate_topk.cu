@@ -79,7 +79,8 @@ __device__ __forceinline__ float logit(const T* p, std::int64_t i) {
 template <typename T>
 __global__ void __launch_bounds__(kBlock)
     candidate_topk_partials(const T* __restrict__ logits, std::int64_t rows,
-                            std::int32_t valid_rows, Candidate* __restrict__ partials) {
+                            std::int32_t valid_rows, std::int32_t row_offset,
+                            Candidate* __restrict__ partials) {
     __shared__ Candidate storage[kBlock * kTop];
     const int column = static_cast<int>(blockIdx.y);
     const int chunk  = (valid_rows + kSplit - 1) / kSplit;
@@ -90,7 +91,7 @@ __global__ void __launch_bounds__(kBlock)
 #pragma unroll
     for (int k = 0; k < kTop; ++k) { top[k] = Candidate{-CUDART_INF_F, INT_MAX}; }
     for (int v = begin + static_cast<int>(threadIdx.x); v < end; v += kBlock) {
-        insert(top, Candidate{logit(source, v), v});
+        insert(top, Candidate{logit(source, v), row_offset + v});
     }
     block_merge(storage, top);
     if (threadIdx.x < kTop) {
@@ -103,7 +104,7 @@ __global__ void __launch_bounds__(kBlock)
 // column of NaN) names token 0, so a consumer never reads past the vocabulary.
 __global__ void __launch_bounds__(kBlock)
     candidate_topk_combine(const Candidate* __restrict__ partials, std::int32_t* __restrict__ ids,
-                           float* __restrict__ scores) {
+                           float* __restrict__ scores, bool first_tile, bool final_tile) {
     __shared__ Candidate storage[kBlock * kTop];
     const int column = static_cast<int>(blockIdx.x);
     Candidate top[kTop];
@@ -112,11 +113,16 @@ __global__ void __launch_bounds__(kBlock)
         top[k] = threadIdx.x < kSplit
                      ? partials[(std::int64_t(column) * kSplit + threadIdx.x) * kTop + k]
                      : Candidate{-CUDART_INF_F, INT_MAX};
+        if (!first_tile && threadIdx.x == kSplit) {
+            const auto prior = std::int64_t(column) * kTop + k;
+            top[k] = Candidate{scores[prior], ids[prior]};
+        }
     }
     block_merge(storage, top);
     if (threadIdx.x < kTop) {
         const Candidate c                          = storage[threadIdx.x];
-        ids[std::int64_t(column) * kTop + threadIdx.x]    = c.id == INT_MAX ? 0 : c.id;
+        ids[std::int64_t(column) * kTop + threadIdx.x] =
+            final_tile && c.id == INT_MAX ? 0 : c.id;
         scores[std::int64_t(column) * kTop + threadIdx.x] = c.value;
     }
 }
@@ -134,12 +140,21 @@ std::size_t candidate_topk_workspace_capacity_bytes(std::int32_t columns) {
 
 void candidate_topk(const Tensor& logits, std::int32_t valid_rows, Tensor& candidate_ids,
                     Tensor& candidate_scores, WorkspaceArena& workspace, cudaStream_t stream) {
+    candidate_topk_tile(logits, valid_rows, 0, true, candidate_ids, candidate_scores, workspace,
+                        stream);
+}
+
+void candidate_topk_tile(const Tensor& logits, std::int32_t valid_rows, std::int32_t row_offset,
+                         bool final_tile, Tensor& candidate_ids, Tensor& candidate_scores,
+                         WorkspaceArena& workspace, cudaStream_t stream) {
     const std::int32_t rows = logits.ne[0], columns = logits.ne[1];
     require(logits.data != nullptr && logits.is_contiguous() && logits.ne[2] == 1 &&
                 logits.ne[3] == 1 && (logits.dtype == DType::BF16 || logits.dtype == DType::FP32),
             "logits must be contiguous BF16 or FP32 [rows,U]");
     require(columns > 0 && valid_rows >= kTop && valid_rows <= rows,
             "U must be positive and valid_rows in [16,rows]");
+    require(row_offset >= 0 && valid_rows <= INT_MAX - row_offset,
+            "tile IDs must fit below the empty-slot sentinel");
     require(candidate_ids.dtype == DType::I32 && candidate_ids.is_contiguous() &&
                 candidate_ids.ne[0] == kTop &&
                 std::int64_t(candidate_ids.ne[1]) * candidate_ids.ne[2] * candidate_ids.ne[3] ==
@@ -157,15 +172,15 @@ void candidate_topk(const Tensor& logits, std::int32_t valid_rows, Tensor& candi
     const dim3 grid(kSplit, static_cast<unsigned>(columns));
     if (logits.dtype == DType::FP32) {
         candidate_topk_partials<float><<<grid, kBlock, 0, stream>>>(
-            static_cast<const float*>(logits.data), rows, valid_rows, partials);
+            static_cast<const float*>(logits.data), rows, valid_rows, row_offset, partials);
     } else {
         candidate_topk_partials<__nv_bfloat16><<<grid, kBlock, 0, stream>>>(
-            static_cast<const __nv_bfloat16*>(logits.data), rows, valid_rows, partials);
+            static_cast<const __nv_bfloat16*>(logits.data), rows, valid_rows, row_offset, partials);
     }
     CUDA_CHECK(cudaGetLastError());
     candidate_topk_combine<<<static_cast<unsigned>(columns), kBlock, 0, stream>>>(
         partials, static_cast<std::int32_t*>(candidate_ids.data),
-        static_cast<float*>(candidate_scores.data));
+        static_cast<float*>(candidate_scores.data), row_offset == 0, final_tile);
     CUDA_CHECK(cudaGetLastError());
 }
 

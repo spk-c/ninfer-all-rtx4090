@@ -113,6 +113,22 @@ int main() {
                           batch_row_b.device_wait_exposed_ns == 20,
                       "compact-batch rows did not each receive full elapsed exposure");
 
+    // A resumed request must keep the proposal time from both segments, just
+    // like its token and round counters.
+    ninfer::SpeculativeStats speculative;
+    ninfer::runtime::accumulate_measurements(
+        speculative, ninfer::SpeculativeStats{.backend = ninfer::SpeculativeBackend::DFlash2,
+                                             .enabled = true, .rounds = 2,
+                                             .drafted_tokens = 12, .draft_seconds = 0.125});
+    ninfer::runtime::accumulate_measurements(
+        speculative, ninfer::SpeculativeStats{.backend = ninfer::SpeculativeBackend::DFlash2,
+                                             .enabled = true, .rounds = 3,
+                                             .drafted_tokens = 18, .draft_seconds = 0.25});
+    failures += check(speculative.backend == ninfer::SpeculativeBackend::DFlash2 &&
+                          speculative.rounds == 5 && speculative.drafted_tokens == 30 &&
+                          nearly_equal(speculative.draft_seconds, 0.375),
+                      "resumed speculative measurement lost proposal device time");
+
     if (failures == 0) { std::cout << "ok\n"; }
     return failures == 0 ? 0 : 1;
 }

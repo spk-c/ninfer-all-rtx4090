@@ -4,6 +4,9 @@ ninfer_add_test(ninfer_admission_policy_test SOURCES "${CMAKE_CURRENT_LIST_DIR}/
 ninfer_add_test(ninfer_host_memory_test SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_host_memory.cpp"
   LIBRARIES ninfer_runtime_support)
 
+ninfer_add_test(ninfer_automatic_cache_test SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_automatic_cache.cpp"
+  LIBRARIES ninfer_runtime_support)
+
 ninfer_add_test(ninfer_context_cost_test SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_context_cost.cpp"
   LIBRARIES ninfer_runtime_support ninfer::json)
 
@@ -69,6 +72,11 @@ ninfer_add_test(ninfer_engine_departure_real_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_engine_departure_real.cpp"
   LIBRARIES ninfer_engine)
 set_tests_properties(ninfer_engine_departure_real_test PROPERTIES SKIP_RETURN_CODE 77)
+
+ninfer_add_test(ninfer_engine_first_token_real_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_engine_first_token_real.cpp"
+  LIBRARIES ninfer_engine)
+set_tests_properties(ninfer_engine_first_token_real_test PROPERTIES SKIP_RETURN_CODE 77)
 
 ninfer_add_test(ninfer_engine_bad_words_real_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_engine_bad_words_real.cpp"

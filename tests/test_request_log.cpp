@@ -649,6 +649,17 @@ int main() {
         check(done.at("timings_seconds").at("ttft").get<double>() == outcome.metrics.ttft_seconds,
               "TTFT missing or lost precision");
     failures += check(done.at("speculative").at("backend") == "mtp", "speculative backend missing");
+    failures += check(!done.at("speculative").contains("draft_seconds"),
+                      "unmeasured drafter time was reported");
+    {
+        auto dflash = outcome;
+        dflash.metrics.speculative_backend       = ninfer::SpeculativeBackend::DFlash2;
+        dflash.metrics.speculative_draft_seconds = 0.375;
+        const Json logged = Json::parse(format_request_done_json("serve-test", 3002, context, dflash));
+        failures += check(logged.at("speculative").at("backend") == "dflash2" &&
+                              logged.at("speculative").at("draft_seconds") == 0.375,
+                          "DFlash2 proposal device time missing or lost precision");
+    }
     failures += check(done.at("speculative").at("ngram_archive_accepted_tokens") == 400 &&
                           done.at("speculative").at("ngram_archive").at("generation") == 3 &&
                           done.at("speculative").at("ngram_archive").at("bound") == true &&

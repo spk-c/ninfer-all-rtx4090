@@ -35,6 +35,11 @@ ninfer_add_test(ninfer_qwen4_exp_engine_real
   LIBRARIES ninfer_engine ${NINFER_CUDART_TARGET})
 set_tests_properties(ninfer_qwen4_exp_engine_real PROPERTIES SKIP_RETURN_CODE 77)
 
+ninfer_add_test(ninfer_qwen4_exp_dflash2_contracts_real
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_dflash2_contracts_real.cpp"
+  LIBRARIES ninfer_engine ${NINFER_CUDART_TARGET})
+set_tests_properties(ninfer_qwen4_exp_dflash2_contracts_real PROPERTIES SKIP_RETURN_CODE 77)
+
 ninfer_add_test(ninfer_qwen4_exp_long_context_real
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_long_context_real.cpp"
   LIBRARIES ninfer_engine ninfer::json)

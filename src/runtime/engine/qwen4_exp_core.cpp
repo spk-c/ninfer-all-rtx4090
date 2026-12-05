@@ -185,6 +185,14 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
         throw std::invalid_argument(family + " sizes its own prefill steps; "
                                     "--prefill-stall-budget-ms applies to Qwen3.5-family models");
     }
+    if (options.lm_head_q4 || options.lm_head_q6 || options.embedding_q4 || options.embedding_q6) {
+        // The Qwen3.5-family loader applies these trades; this family loads its head and token
+        // table as stored, so the flags would otherwise be taken and quietly do nothing.
+        throw std::invalid_argument(family +
+                                    " loads its output head and token table as stored: "
+                                    "--lm-head-q4, --lm-head-q6, --embedding-q4 and --embedding-q6 "
+                                    "apply to Qwen3.5-family models");
+    }
     if (options.enable_vision && options.vision_residency != VisionResidency::Resident) {
         throw std::invalid_argument(family + " runs its Vision tower resident on the device only");
     }
@@ -820,6 +828,8 @@ struct Qwen4ExpCore::Impl {
     const bool reuse_prefixes;
     bool holds_ready = false; // every slot's hold snapshot has its buffers
     const std::uint32_t drafts; // MTP drafts a speculative round proposes; 0 without speculation
+    // The drafter this Engine resolved (MTP, DFlash2 or DSpine), reported with each round's stats.
+    const SpeculativeBackend draft_backend;
     const std::uint32_t lookup_ngram; // --lookup-ngram: tokens a context lookup matches; 0 is off
     // Under the automatic drafting with a CPU share of host experts' misses, the widest
     // verification a round runs: the widest call whose misses the CPU shares. 0: no such limit.
@@ -911,6 +921,7 @@ struct Qwen4ExpCore::Impl {
           domain(i.model->resources().public_token_count),
           structured_output(options.structured_output),
           reuse_prefixes(options.context_cache.enabled), drafts(i.executor->draft_tokens()),
+          draft_backend(options.speculative.backend),
           lookup_ngram(options.speculative.lookup_ngram),
           round_tokens(options.speculative.automatic ? i.executor->cpu_share_tokens() : 0),
           diagnostics(options.diagnostic_observer),
@@ -936,11 +947,13 @@ struct Qwen4ExpCore::Impl {
         const std::size_t rows = slots.size();
         // A sampling call's columns per row: one, or a verification's drafts and bonus.
         const std::size_t width = std::size_t(drafts) + 1;
+        // A prompt pass holds one logits column per request that ends its prompt there, and
+        // finish_prompt() finds a request's column by this, with structured output or without.
+        vocab_rows = static_cast<std::size_t>(i.executor->logits(1).ne[0]);
         if (structured_output) {
             token_mask = DeviceBuffer(rows * width * mask_words() * sizeof(std::uint32_t));
             host_mask  = std::make_unique<PinnedHostBuffer>(rows * width * mask_words() *
                                                             sizeof(std::uint32_t));
-            vocab_rows      = static_cast<std::size_t>(i.executor->logits(1).ne[0]);
             saved_logits    = DeviceBuffer(rows * vocab_rows * sizeof(__nv_bfloat16));
             deferred_logits = DeviceBuffer(rows * vocab_rows * sizeof(__nv_bfloat16));
             hold_logits     = DeviceBuffer(rows * vocab_rows * sizeof(__nv_bfloat16));
@@ -1719,7 +1732,9 @@ struct Qwen4ExpCore::Impl {
         place_departure(r, reused);
         skip_drafter(r);
         if (drafts_for(r)) {
-            r.speculative.backend      = SpeculativeBackend::Mtp;
+            // The configured drafter, as the other families report it: a DFlash2 round is not an
+            // MTP round, and the summary and the request log name the backend.
+            r.speculative.backend      = draft_backend;
             r.speculative.enabled      = true;
             r.speculative.draft_window = drafts;
             r.speculative.accepted_per_position.assign(drafts, 0);
@@ -3275,13 +3290,21 @@ struct Qwen4ExpCore::Impl {
             }
             std::vector<TokenId> mtp_drafts(mtp_sequences.size() * drafts);
             std::vector<std::uint32_t> mtp_extents(mtp_sequences.size(), steps);
+            double draft_seconds = 0.0;
             mtp_steps = executor.draft(mtp_sequences, mtp_anchors, mtp_drafts, mtp_extents, steps,
-                                       mtp_configs, mtp_lengths);
+                                       mtp_configs, mtp_lengths, &draft_seconds);
             for (std::size_t j = 0, m = 0; j < b; ++j) {
                 if (looked_up[j]) { continue; }
                 std::copy_n(mtp_drafts.begin() + std::ptrdiff_t(m * drafts), drafts,
                             all_drafts.begin() + std::ptrdiff_t(j * drafts));
                 draft_extents[j] = mtp_extents[m++];
+            }
+            // The round's measured proposal time is attributed to every row it drafted for.
+            if (draft_seconds > 0.0) {
+                for (std::size_t j = 0; j < b; ++j) {
+                    if (looked_up[j]) { continue; }
+                    batch[j]->speculative.draft_seconds += draft_seconds;
+                }
             }
         }
         // Each row verifies the drafts its output/thinking budget leaves room for (the correction

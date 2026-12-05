@@ -126,6 +126,7 @@ inline void accumulate_measurements(SpeculativeStats& into, SpeculativeStats&& f
     into.drafted_tokens += from.drafted_tokens;
     into.accepted_tokens += from.accepted_tokens;
     into.fallback_steps += from.fallback_steps;
+    into.draft_seconds += from.draft_seconds;
     add(into.accepted_per_position, from.accepted_per_position);
     into.window_transitions += from.window_transitions;
     add(into.rounds_per_window, from.rounds_per_window);

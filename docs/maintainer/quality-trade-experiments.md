@@ -36,6 +36,10 @@ round-to-nearest. It is multi-threaded and adds a few seconds to load.
   there.
 - `--lm-head-q4` and `--lm-head-q6` are rejected with DFlash and DFlash2, whose candidate top-k reads
   the stored head directly.
+- The Qwen3.8-Flash-Next / Qwen4 families (Qwen4-35B-A3B and dense Qwen4) refuse `--lm-head-q4`,
+  `--lm-head-q6`, `--embedding-q4` and `--embedding-q6` with an explicit error: they load their head
+  and token table as stored, so those flags used to be accepted and silently do nothing. Their head is
+  also the drafter's proposal head, which would make a head transcode a drafting change.
 - Measured before the Q6 vocabulary-head small-T kernels existed, `--lm-head-q6` cost 2-5% of
   one-lane decode; the device profiles now route the Q6 head, and that cost has not been measured
   again.

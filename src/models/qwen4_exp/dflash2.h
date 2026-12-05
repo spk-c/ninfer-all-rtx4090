@@ -38,6 +38,7 @@ struct DFlash2Operands {
     ops::SingleProjectionWeight feature_projection, selector_projection;
     Weight predecessor_codebook, successor_codebook; // GGUF Q4_0 or BF16 [vocab, 256]
     Weight embedding;                                // the text model's token rows
+    ops::SingleProjectionWeight output_head;          // single resident text head, if available
     std::vector<DFlash2LayerOperands> layers;
 };
 
@@ -91,6 +92,7 @@ public:
     [[nodiscard]] static std::size_t workspace_bytes(const DFlash2Operands& operands,
                                                      const DFlash2Config& config,
                                                      std::uint32_t hidden, std::uint32_t vocab,
+                                                     std::int32_t domain,
                                                      std::int32_t max_batch, std::int32_t max_width,
                                                      std::int32_t context_columns,
                                                      std::uint32_t max_context,

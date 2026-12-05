@@ -49,6 +49,8 @@ struct GenerationMetrics {
     std::uint64_t speculative_draft_tokens    = 0;
     std::uint64_t speculative_accepted_tokens = 0;
     std::uint64_t speculative_fallback_steps  = 0;
+    // Per-request proposal device time, when the drafter reports it. Not wall time.
+    double speculative_draft_seconds         = 0.0;
     std::vector<std::uint64_t> speculative_accepted_per_position;
     bool speculative_adaptive                    = false;
     std::uint64_t speculative_window_transitions = 0;

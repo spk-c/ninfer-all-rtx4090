@@ -1154,6 +1154,24 @@ int test_reasoning_and_extensions() {
     failures += check(resolve_prompt_semantics(parse(body).generation, server).reasoning_effort ==
                           ninfer::ReasoningEffort::XHigh,
                       "template-kwargs effort did not override the server default");
+    body["chat_template_kwargs"]["reasoning_effort"] = "off";
+    resolved = resolve_prompt_semantics(parse(body).generation, server);
+    failures += check(resolved.enable_thinking == false &&
+                          resolved.reasoning_effort == ninfer::ReasoningEffort::None,
+                      "nested off alias did not disable thinking and override server default");
+    body["reasoning_effort"] = "none";
+    failures += check(resolve_prompt_semantics(parse(body).generation, server).reasoning_effort ==
+                          ninfer::ReasoningEffort::None,
+                      "equivalent nested off and top-level none were rejected");
+    body["reasoning_effort"] = "high";
+    failures += check(api_error([&] { (void)semantics(parse(body).generation); }).code ==
+                          "conflicting_template_option",
+                      "conflicting nested and top-level effort values were not rejected");
+    body.erase("reasoning_effort");
+    body["chat_template_kwargs"]["reasoning_effort"] = 42;
+    failures += check(api_error([&] { (void)semantics(parse(body).generation); }).code ==
+                          "invalid_template_option",
+                      "non-string nested reasoning effort was not rejected");
     body                    = base_request();
     body["enable_thinking"] = false;
     resolved                = resolve_prompt_semantics(parse(body).generation, server);

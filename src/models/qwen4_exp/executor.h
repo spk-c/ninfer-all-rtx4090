@@ -352,12 +352,15 @@ public:
     // the MTP block draws draft i of sequence j from its distribution under configs[j] with the key
     // (configs[j].seed, lengths[j] + i + 1, kSamplePurposeDecode), the key of the verification
     // column that draws the target's token at its place; a row at temperature 0 takes the argmax.
-    // The DFlash2 drafter ignores `configs` and proposes greedily.
+    // The DFlash2 drafter ignores `configs` and proposes greedily. `draft_seconds`, when given,
+    // receives the device time the masked drafter's proposal took, measured with CUDA events; an
+    // MTP chain leaves it at zero.
     std::uint32_t draft(std::span<const std::uint32_t> sequences,
                         std::span<const std::int32_t> anchors, std::span<std::int32_t> out,
                         std::span<std::uint32_t> extents = {}, std::uint32_t steps = 0,
                         std::span<const ops::SamplingConfig> configs = {},
-                        std::span<const std::int32_t> lengths       = {});
+                        std::span<const std::int32_t> lengths       = {},
+                        double* draft_seconds                      = nullptr);
     // Runs 1..draft_tokens() + 1 tokens of each sequence (its anchor, then its drafts) at its next
     // positions without committing them, and leaves the logits of every token in logits(), one
     // column per token, sequence after sequence. The sequences' positions and states stay where
