@@ -33,10 +33,8 @@ Every channel uses the same verified **SM89 native release binaries**, optimized
 
 ### Verified distribution status (2026-12-05)
 
-Exact v0.1.14 status: npm, PyPI, GHCR (both CUDA variants) and Scoop are public.
-v0.1.15 is now stable on GitHub; its [distribution run](https://github.com/spk-c/ninfer-all-rtx4090/actions/runs/47570068765) is still publishing packages. Do not assume every registry has v0.1.15 yet.
-WinGet is submitted, not yet in the public catalog. Chocolatey v0.1.10 awaits
-initial moderation; v0.1.14 is deferred, not submitted. Registry propagation
+Exact v0.1.15 status: npm, PyPI, GHCR (both CUDA variants) and Scoop are public, as confirmed by direct registry queries. WinGet is submitted, not yet in the public catalog. Chocolatey v0.1.10 awaits initial moderation; v0.1.15 is deferred, not submitted.
+The [initial v0.1.15 distribution run](https://github.com/spk-c/ninfer-all-rtx4090/actions/runs/47570068765) published the packages and passed registry verification, but npm and PyPI installation checks failed during index propagation. Subsequent independent npm and isolated PyPI installs returned package version 0.1.15. Both installation checks now have bounded retries; the PyPI test uses the official simple index explicitly. Publication is never retried blindly. Registry propagation
 may lag GitHub stable publication. Check exact versions rather than inferring
 availability from a release badge or a successful submission.
 

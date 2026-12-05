@@ -239,8 +239,17 @@ jobs:
           set -euo pipefail
           test "$(python packaging/registry_status.py --version "$VERSION" --channel pypi --wait 120)" = public
           python -m venv "$RUNNER_TEMP/ninfer-smoke"
-          "$RUNNER_TEMP/ninfer-smoke/bin/pip" install "ninfer-rtx4090==$VERSION"
-          test "$("$RUNNER_TEMP/ninfer-smoke/bin/ninfer" --package-version)" = "$VERSION"
+          # JSON metadata and the simple index can propagate at different times.
+          for attempt in 1 2 3 4 5 6; do
+            if "$RUNNER_TEMP/ninfer-smoke/bin/pip" --isolated install --index-url https://pypi.org/simple --no-cache-dir "ninfer-rtx4090==$VERSION" && actual=$("$RUNNER_TEMP/ninfer-smoke/bin/ninfer" --package-version) && [[ "$actual" == "$VERSION" ]]; then
+              exit 0
+            fi
+            if [[ "$attempt" == 6 ]]; then break; fi
+            echo "PyPI install verification not ready (attempt $attempt/6); retrying"
+            sleep 30
+          done
+          echo "Exact PyPI launcher installation verification failed" >&2
+          exit 1
 
   chocolatey:
     needs: prepare
