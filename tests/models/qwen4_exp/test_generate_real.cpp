@@ -20,6 +20,8 @@
 // and logits of steps that leave them, byte for byte. The context cache's sequence images (live
 // and at a snapshot) must continue as the sequence they were taken from.
 //
+//   NINFER_QWEN4_EXP_TEST_VISION_SPAN  run only the device Vision/shared-span oracle;
+//                                     requires NINFER_QWEN4_DEVICE_VISION_SPAN=1 and full artifact
 //   NINFER_QWEN4_EXP_ARTIFACT  the model's .ninfer (required; skips without it)
 //   NINFER_QWEN4_EXP_FACTS     0: weights that know no facts (a synthetic checkpoint); every
 //                              check but the expected facts runs
@@ -586,6 +588,52 @@ int check_state_before_end(const Model& model, DeviceContext& device, ExecutorOp
 // the sequence's whole state (its image: the paged KV, the indexer's pooled keys, the recurrent
 // state) and the last step's logits that steps leaving one row leave, byte for byte, and decode on
 // the same: in steps of one chunk (passes) and, with prompt spans, of two chunks (spans).
+// The same executor and the same chunk arithmetic, with or without the grouped call.
+// This is intentionally a separate opt-in real-model test: it must activate the
+// shared-memory path (not silently pass after falling back).
+int check_shared_device_span(const Model& model, DeviceContext& device,
+                             ExecutorOptions options) {
+    options.sequences = 1;
+    Executor executor(model, device, options);
+    const std::uint32_t c = options.prefill_chunk;
+    if (executor.prompt_step() != 2 * c || !executor.packs_prompts()) {
+        std::cerr << "FAIL shared device span: the two-chunk path did not activate\n";
+        return 1;
+    }
+    const std::size_t total = 3 * std::size_t(c) + 137;
+    std::string text = "<|im_start|>system\nRead the numbered observations.\n";
+    for (std::size_t i = 0; i < total / 8 + 16; ++i) {
+        text += "Reading " + std::to_string(i) + ": room " + std::to_string((i * 3) % 23) +
+                " stood at " + std::to_string((i * 37) % 41) + " degrees.\n";
+    }
+    const auto ids = model.resources().tokenizer->encode(text, {.parse_added_tokens = true});
+    if (ids.size() < total) { throw std::runtime_error("shared device span: short fixture"); }
+    const std::vector<std::int32_t> prompt(ids.begin(), ids.begin() + std::ptrdiff_t(total));
+    const auto vocab = model.config().vocab_size;
+    const auto domain = model.resources().public_token_count;
+    std::array<std::vector<__nv_bfloat16>, 2> logits;
+    std::array<std::vector<int>, 2> decoded;
+    for (std::size_t mode = 0; mode < 2; ++mode) {
+        executor.reset(0);
+        const std::size_t step = mode == 0 ? c : 2 * c;
+        for (std::size_t at = 0; at < total; at += step) {
+            const std::size_t n = std::min(step, total - at);
+            executor.forward(0, std::span(prompt).subspan(at, n), at + n == total ? 1U : 0U,
+                             {}, {}, static_cast<std::uint32_t>(total));
+        }
+        logits[mode].resize(vocab);
+        read_logits(executor, logits[mode]);
+        std::vector<__nv_bfloat16> scratch(vocab);
+        decoded[mode] = decode_alone(executor, model, 0, argmax(logits[mode], domain), 8, scratch);
+    }
+    const bool equal = std::memcmp(logits[0].data(), logits[1].data(), vocab * 2) == 0;
+    const bool tokens = decoded[0] == decoded[1];
+    std::cout << "shared device span: logits "
+              << (equal ? "equal" : "differ" + difference(logits[0], logits[1]))
+              << ", greedy decode " << (tokens ? "equal" : "differs") << '\n';
+    return equal && tokens ? 0 : 1;
+}
+
 int check_kv_only(const Model& model, DeviceContext& device, ExecutorOptions options,
                   const char* label) {
     options.sequences = 1;
@@ -1065,6 +1113,17 @@ int run(const char* artifact_path) {
     const std::uint32_t dflash2_drafts =
         dflash2_env != nullptr ? static_cast<std::uint32_t>(std::stoul(dflash2_env)) : 7;
     load.dflash2 = dflash2_drafts > 0 && reader.directory().components.contains("dflash2");
+    const bool shared_span_test = std::getenv("NINFER_QWEN4_EXP_TEST_VISION_SPAN") != nullptr;
+    if (shared_span_test) {
+        if (load.experts != ExpertResidency::Device || devices.size() != 1 ||
+            !reader.directory().components.contains("vision") ||
+            !reader.directory().components.contains("dflash2")) {
+            throw std::invalid_argument("shared device span test needs a full Vision+DFlash2 device artifact");
+        }
+        load.vision = true;
+        load.mtp = false;
+        load.dflash2 = true;
+    }
     auto model = load_model(reader, load, device);
     device.synchronize();
     const auto loaded = Clock::now();
@@ -1108,6 +1167,17 @@ int run(const char* artifact_path) {
                   << options.ngram->layout.segments.front().path.filename().string() << "\n";
     } else {
         std::cout << "n-gram table: none (no PLE layers)\n";
+    }
+    if (shared_span_test) {
+        options.max_context = 204800;
+        options.prefill_chunk = 1024;
+        options.kv_resident = 32768;
+        options.kv_cache = KvCacheStorage::Int8Group64;
+        options.vision_max_merged_tokens = 1024;
+        options.dflash2 = true;
+        options.draft_tokens = 6;
+        options.draft_min_p = 0.6F;
+        return check_shared_device_span(*model, device, options);
     }
     if (const char* output = std::getenv("NINFER_QWEN4_EXP_LOGITS_REPORT")) {
         return record_logits(*model, device, options, output, residency);

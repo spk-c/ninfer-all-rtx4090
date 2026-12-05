@@ -303,6 +303,16 @@ Quellcodebefund: allocate_device_span() (src/models/qwen4_exp/executor.cpp) vers
 
 **Entscheidung:** Hybrid 13.000 und Device 32K/Chunk 1.024 unverändert lassen. IQ3_S als speichersparende Alternative erhalten. Keine ungeprüfte CUDA-Änderung und keine Stable-Freigabe. Rohdaten: profiles/bench/qwen4-v0114/prefill-followup/; beide CPU-Tests ninfer_effective_thinking_budget_test und ninfer_launch_config_test bestanden.
 
+### P5-Nachtrag: Device-Prefill mit gemeinsamem Vision/Text-Workspace
+
+**Experimentell implementiert und numerisch geprüft; nicht als Standard übernommen.** Der alte Device-Pfad findet vor der Span-Allokation nur 483–550 MiB frei gegenüber der unveränderten Mindestreserve von 1 GiB. Separate gruppierte MoE-Arbeitsbereiche passen nicht. Die neue Opt-in-Route erweitert vier bestehende Aktivierungsflächen und verwendet den vorhandenen 510 MiB Text-Workspace auch für Vision und gruppierte MoE, jeweils zeitlich getrennt; die Bild-Embeddings bleiben separat. 48.693.248 zusätzliche geplante Bytes werden durch 54.165.505 eingesparte Bytes gedeckt. Der 2K-Span ist mit 1K-Chunk tatsächlich aktiv; Workspace 1.271 statt 1.276 MiB.
+
+- Kalter 128K-Prompt: Mittel 19,457 → 16,643 s TTFT (−14,46 %; zwei Paare). Gemischter Decode 364,13 → 345,94 tok/s (−4,99 %); feste Prompts −5,81 %. Der Decode-Nachteil ist noch nicht erklärt.
+- Kalter 200K-Prompt: 33,408 → 27,685 s TTFT (−17,13 %; ein Paar), Langkontext-Decode 265,50 → 265,62 tok/s, feste Prompts −0,16 %; kein Prefix-Cache-Treffer.
+- Identische feste Antworten, Vision korrekt, 12/12 Tool-Aufgaben. Neuer Realmodelltest erzwingt die 2K-Route und vergleicht BF16-Logits und acht Greedy-Folgetokens mit 1K-Einzelaufrufen: bit-identisch. Gewöhnlicher Hybrid-DFlash2-Vertragstest sowie Kontextbudget- und Launch-Config-Tests bestanden.
+
+Opt-in via NINFER_QWEN4_DEVICE_VISION_SPAN=1; nur geeignete Single-GPU/Single-Sequence-Modelle mit residentem Vision-Encoder. Die ursprüngliche Route und Sicherheitsreserve bleiben unverändert. **Vor einer Standardfreigabe sind weitere gepaarte Decode- und Prefix-/Media-Grenztests nötig.** Keine Stable-Freigabe, kein Dauertest. Belege: [Device-Prefill-Experiment](docs/performance/rtx4090-qwen4-device-prefill-2026-12-05.md); lokale Rohdaten unter profiles/bench/qwen4-v0114/span-experiment/.
+
 ## P0 · Vergleich und Qualitätsabnahme festlegen — Messgerüst steht
 
 1. **Eine wiederholbare Coding-Sitzung einfrieren.** Mindestens einen Python-Bugfix, einen C++-Patch über mehrere Dateien, einen Refactor mit unveränderten Tests und einen bildgestützten UI-Fix aufnehmen. Für jeden Fall Startrevision, Prompt, erlaubte Tools, Bild, Zeit- und Tokenbudget sowie unabhängige Abnahmetests festlegen. Jede Wiederholung mit frischer Arbeitskopie starten. Einen langen Folgeturn mit Tool-Ergebnissen und wiederverwendbarem Präfix einschließen. Der vorhandene [Agentic-A/B-Replay](bench/agentic_ab/README.md) liefert vergleichbare Servermetriken für identische Turns. Ein separater, geschlossener Agentenlauf liefert den Patch und sein Testergebnis.
