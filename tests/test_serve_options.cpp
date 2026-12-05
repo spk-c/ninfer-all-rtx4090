@@ -142,6 +142,29 @@ int launch_configuration_tests() {
                                       options.speculative.backend == ninfer::SpeculativeBackend::DFlash2 &&
                                       options.speculative.draft_tokens == 7,
                                   "the K7 profile lost its explicit model or measured settings");
+            } else if (entry.path().filename() == "rtx4090-qwen4-iq4xs-device.ini" ||
+                       entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid.ini") {
+                // These measured profiles deliberately leave the artifact to the caller.
+                bool missing_model_rejected = false;
+                try {
+                    (void)parse({"ninfer-serve", "--config", config});
+                } catch (const std::invalid_argument& error) {
+                    missing_model_rejected =
+                        std::string_view(error.what()).find("artifact path is required") !=
+                        std::string_view::npos;
+                }
+                failures += check(missing_model_rejected,
+                                  "the Qwen4 profile must require an explicit model");
+                const auto options = parse({"ninfer-serve", "explicit-model.ninfer", "--config", config});
+                const bool hybrid = entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid.ini";
+                failures += check(options.artifact_path == "explicit-model.ninfer" &&
+                                      options.max_context == 204800 &&
+                                      options.kv_cache == ninfer::KvCacheStorage::Int8Group64 &&
+                                      options.speculative.backend == ninfer::SpeculativeBackend::DFlash2 &&
+                                      options.speculative.draft_tokens == 6 &&
+                                      options.expert_residency == (hybrid ? ninfer::ExpertResidency::Host :
+                                                                          ninfer::ExpertResidency::Device),
+                                  "the Qwen4 profile lost its explicit model or measured settings");
             } else {
                 const auto options = parse({"ninfer-serve", "--config", config});
                 failures += check(!options.artifact_path.empty(),
