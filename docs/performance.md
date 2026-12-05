@@ -20,6 +20,10 @@ Numbers from different methods, hosts or builds are not read against each other 
 Drafters are written as MTP or DFlash2 with their draft count; acceptance is accepted / drafted
 drafts with the tokens committed per verify round in brackets.
 
+## RTX 4090 agentic coding case study
+
+[Qwen4 DurableQueue, GPU-resident vs hybrid](performance/rtx4090-qwen4-durablequeue-2026-12-05.md): 334.65 / 302.57 tok/s observed weighted decode, 155 / 71 requests, with DFlash2 K6 + lookup 8/7. Independent sessions with persistent client memory; not controlled A/B.
+
 ## Cards
 
 | Card | Memory | Build | Power limit | Measured on |

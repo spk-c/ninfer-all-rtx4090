@@ -64,6 +64,24 @@ Local Windows CUDA 13.4 source builds, RTX 4090 24 GiB, Ryzen 9 9950X3D, 64 GB R
 
 Earlier [OrcaRouter](https://huggingface.co/SPK1337/Qwen4-35B-A3B-OrcaRouter-Abliterated-MTP-DFlash2-NInfer-v3) and [Heretic SMX3_XL](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-MTP-DFlash2-Vision-NInfer-v3) releases remain available as historical community artifacts with embedded tables.
 
+#### Real-world agentic coding — DurableQueue (Qwen Code 0.29.4)
+
+One RTX 4090, same Heretic V2 UD-IQ4_XS, DFlash2 K6 + context lookup 8/7, INT8 KV, 204,800 configured context, Vision off.
+
+| Observed session metric | GPU-resident experts | Hybrid CPU/GPU |
+| --- | ---: | ---: |
+| Weighted decode | **334.65 tok/s** | 302.57 tok/s |
+| Computed prefill | 6,414.77 tok/s | 6,825.70 tok/s |
+| API-session elapsed | 11m 53s | 9m 54s |
+| Generated tokens | 150,932 | 115,878 |
+| Maximum actual prompt | 158,509 | 156,700 |
+| Independently rerun self-authored tests | 142/142 | 138/138 |
+| Engine recoveries | 0 | 0 |
+
+**Case study, not controlled A/B:** one run per placement, unequal generated work; persistent Qwen Code memory was enabled and the second run recognized the first task. Independent audit found defects in both implementations. Local development build `95ff7f846`, not the released archive. Both used lookup; no lookup-off agent comparison.
+
+[Full case study, task, limitations and independent audit](docs/performance/rtx4090-qwen4-durablequeue-2026-12-05.md) · [226 sanitized request records](docs/performance/rtx4090-qwen4-durablequeue-2026-12-05.json).
+
 ### Upstream model alternatives (separate n-gram table)
 
 | Upstream Qwen4-35B-A3B artifact | Model size | Notes |
