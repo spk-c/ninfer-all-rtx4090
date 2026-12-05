@@ -277,4 +277,3 @@ int main() {
                  "checkpoint reuse and adaptive width\n";
     return 0;
 }
-

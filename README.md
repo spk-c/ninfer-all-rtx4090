@@ -20,6 +20,17 @@
 
 Qwen4 (Qwen 4) is supported in **v0.1.12 Stable** with native GGUF-to-NInfer conversion, MTP speculative decoding, optional RadixArk DFlash2 drafting, vision and a separate n-gram/PLE table. Dense Qwen4 support is implemented for the documented geometry; public dense checkpoints still require qualification. [Install v0.1.12](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.12); v0.1.10 predates Qwen4 support.
 
+### Upcoming v0.1.13 ? measured development candidate
+
+Native Windows CUDA 13.4 SM89 testing on Qwen4 UD-IQ3_S with GPU-resident experts,
+INT8 and fixed DFlash2 K6 shows 353.7 tok/s at 8K, 337.1 at 128K, and 303.35
+tok/s at 200K (mean of two matched pairs, +6.01% versus the pre-merge
+development runtime). All matched outputs agree. These are local source-build
+results, not published archive results or a claim for a newer model revision.
+[Benchmark evidence](docs/performance/rtx4090-qwen4-dflash2-2026-12-05.md) ?
+[Draft release notes](docs/releases/rtx4090-v0.1.13.md). The published stable
+download remains v0.1.12.
+
 ### Ready-to-run community Qwen4 models
 
 | Native NInfer v3 model | MTP / DFlash2 | Vision | Model files |
