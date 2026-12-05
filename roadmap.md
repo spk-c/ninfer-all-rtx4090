@@ -618,6 +618,8 @@ Eine Launcher- oder Kerneländerung wird Standard, wenn die gepaarten Coding-Lä
 
 **Freigabestand 05.12.2026.** Übernommen ist genau eine Änderung: `qwen4.bat` fordert `--expert-cache-mib 13000` statt 12.000 an (12.762 MiB effektiv, +4,17 % gewichtet, 21 % weniger Transfer, alle Greedy-Antworten unverändert, Reserve 0,99 GiB). Neu ist außerdem die Auswahl `device` im Launcher (`qwen4.bat vision device`), die alle gerouteten Experten auf die GPU legt: +17–24 % Decode, 22–34 % langsamerer Kaltprefill, 0,23 GiB Reserve, residente Vision und 204.800 Kontext geprüft. Dieses Profil bleibt ausdrücklich **opt-in**, weil der Gewinn mit dünner Speicherreserve und langsamerem Kaltprefill bezahlt wird. Kein neues Stable-Release; die Veröffentlichung entscheidet der Betreiber.
 
+**Generisch gegenüber PC-spezifisch.** Generisch und damit auf andere 24-GiB-Karten übertragbar sind: die Anforderung `--expert-cache-mib 13000` (der Speicherplan deckelt selbst, eine kleinere Karte bekommt automatisch weniger), K6 mit `draft-min-p 0.6`, KV `int8` mit 32.768 residenten Tokens, Prefill-Chunk 1.024, eingeschaltete CUDA-Graphen, der Verzicht auf adaptive Breite und die Auswahl `device` als bewusst zu treffende Abwägung. PC-spezifisch bleiben: die **effektiven** 12.762 MiB unter diesem WDDM-Budget, die 1.015 MiB Reserve, der Afterburner-Zustand, CCD-Zuordnung, Pfade zu Modell, Engram, Launcher und Logwurzel sowie der Gerätepfad mit seinen 0,23 GiB Reserve. Die Kalibrierungsdatei aus P3 wird nicht übernommen.
+
 | Meilenstein | Ergebnis, mit dem die nächste Entscheidung möglich ist |
 |---|---|
 | Hybrid als Referenz festgelegt | Abgeschlossen. Die Sessionwerte oben bleiben der Ausgangspunkt für reale Nutzung. |
