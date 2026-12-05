@@ -28,6 +28,16 @@ ninfer_add_test(ninfer_launch_config_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_launch_config.cpp"
   LIBRARIES ninfer_product_launch_config)
 
+# The launch-config fixture creates a real directory and files. Isolate its
+# Windows temporary path for the same reason as the request-log test below.
+if(WIN32)
+  set(_launch_config_test_temp "${CMAKE_CURRENT_BINARY_DIR}/launch-config-test-temp")
+  file(MAKE_DIRECTORY "${_launch_config_test_temp}")
+  set_tests_properties(ninfer_launch_config_test PROPERTIES
+    ENVIRONMENT "TEMP=${_launch_config_test_temp};TMP=${_launch_config_test_temp}")
+  unset(_launch_config_test_temp)
+endif()
+
 # Artifacts named by their Hugging Face repository (product/hub): references, the cache's
 # location and the cache-only resolution; downloads need the network and are not tested here.
 ninfer_add_test(ninfer_hub_test
