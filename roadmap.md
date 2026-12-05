@@ -264,7 +264,7 @@ Satz `code`, `json`, `reason`, `long65`, `niah128`, `vision`, `long200k`, `code2
 
 **Realer Agentenauftrag (TaskQ, unabhängiger Prüfer, 420-s-Budget je Arm).** Vier Läufe, zwei je Platzierung: A (Host) 12/12 Abnahmetests bestanden (`functional_score_out_of_80 = 80,0`) im ersten Lauf, im zweiten 0/12; B (Gerät) 1/12 und 0/12. Die beiden Fehlläufe brachen mit unfertigem Paketlayout am Zeitlimit ab. Die Decode-Leistung derselben Läufe: **245,9 tok/s (Host, 202 Requests, 260.775 Tokens) gegen 295,2 und 304,9 tok/s (Gerät, 33 bzw. 88 Requests)**. Damit ist die Durchsatzaussage belastbar, die **Qualitätsaussage dieses Paars nicht**: bei einem einzigen Budget und ohne Wiederholung dominiert die Agentenschleife (Client-Sampling, Werkzeugrunden, mitlaufende MCP-Server). Die deterministischen Tore — identische Greedy-Tokens, identische Perplexity, 2/2 Tool-Aufgaben in jedem Arm — sprechen gegen einen Platzierungseffekt auf die Qualität. Der TaskQ-Lauf bleibt als Nachweis, dass das Profil eine mehrteilige Coding-Aufgabe vollständig bestehen kann; er ist **kein** gepaarter Qualitätsvergleich.
 
-**Stabilität:** rund 40 Serverstarts, kein Absturz, keine Recovery, kein Paging-Abbruch. Kein zeitbasierter Dauertest (Betreiberentscheidung, siehe unten).
+**Stabilität:** rund 60 Serverstarts, kein Absturz, keine Recovery, kein Paging-Abbruch. Kein zeitbasierter Dauertest (Betreiberentscheidung, siehe unten).
 
 **Offen (bewusst):** Ein separater Agentenlauf für einen C++-Mehrdatei-Patch und einer für einen bildgestützten UI-Fix wurden nicht gebaut; die Bildfähigkeit ist über den Bildvergleich und den 200K-plus-Bild-Pfad abgedeckt, nicht über einen Agenten-Patch. Damit ist P0.1 nur teilweise erfuellt.
 
