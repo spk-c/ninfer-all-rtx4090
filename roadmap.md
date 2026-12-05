@@ -157,7 +157,7 @@ Gleicher Satz, nur die Speicherparameter geändert (Profil `auto`, K6/0,6, INT8-
 
 1. **13.000 MiB anfordern** ist die neue Voreinstellung: 12.762 MiB effektiv statt 11.872, alle fünf Lastklassen schneller, 21 % weniger Expertentransfer und ein um 18 % niedrigerer CPU-Anteil (16.286 statt 19.670 Routen). 14.000 und 16.000 ergeben **denselben** effektiven Cache; der Speicherplan deckelt bei 12.762 MiB, also endet die Größenreihe hier (Auflage der Roadmap: bei identischem effektivem Cache zur KV-Frage übergehen).
 2. **KV-Residenz bleibt 32.768.** 65.536 und 131.072 sind neutral (±0,5 %), `all` kostet 1,5 GiB Expertencache und 2,2 % Durchsatz. Der Austausch ist im Startlog sichtbar (Cache 11.224, Pinned-KV 1.448 MiB, Geräteblöcke 1.320 MiB bei KV 131.072).
-3. **Vollständig geräteresidente Experten sind der größte Hebel** (+23,6 % auf demselben Satz, 0 Bytes Expertentransfer). Sie kosten aber Kaltprefill: 65.130 Tokens 6,64 statt 8,57 k tok/s (−22,5 %), 200.000 Tokens 5,06 statt 7,66 k tok/s (−34 %; TTFT 26,9 statt 17,8 s) und lassen nur 0,19–0,33 GiB VRAM frei. Vision, 200K und Tool-Aufrufe funktionieren dabei (siehe P6).
+3. **Vollständig geräteresidente Experten sind der größte Hebel** (+23,6 % auf demselben Satz, 0 Bytes Expertentransfer). Sie kosten aber Kaltprefill: 65.130 Tokens 6,64 statt 8,57 k tok/s (−22,5 %), 200.000 Tokens bei 64.512 wiederverwendeten Präfixtokens: 5,06 statt 7,66 k tok/s (−34 %; TTFT 26,9 statt 17,8 s) und lassen nur 0,19–0,33 GiB VRAM frei. Vision, 200K und Tool-Aufrufe funktionieren dabei (siehe P6).
 4. **Vision-Residenz ist bei diesem Modell nicht verhandelbar:** `--vision-residency overlay` und `cpu` brechen den Start mit `Qwen4-35B-A3B runs its Vision tower resident on the device only` ab. Der Gerätearm muss die residente Vision also im knappen Budget behalten; das ist der technische Blocker für mehr Reserve.
 5. **WDDM/Paging:** In 54 Armen und rund 60 Serverstarts kein OOM, keine Engine-Recovery, kein Hänger; die Startzeile meldet konsistent `free 0,99 GiB` (Host-Experten) bzw. `0,19–0,33 GiB` (Gerät). Die Telemetrie je Arm liegt in `gpu.csv` (SM-Takt im Median 2.655–2.685 MHz, Speicher 10.501 MHz, Temperaturspitze 63–64 °C).
 6. **Aufnahme ins Produktionsprofil:** nur Punkt 1 (Cache 13.000). Geräteexperten bleiben ein ausdrücklich wählbares Profil (`qwen4.bat … device`), weil der Gewinn mit 0,23 GiB Reserve und 22–34 % langsamerem Kaltprefill erkauft wird und die Roadmap Qualität und Stabilität vor Durchsatz stellt.
@@ -262,7 +262,21 @@ Satz `code`, `json`, `reason`, `long65`, `niah128`, `vision`, `long200k`, `code2
 | Numerik | Perplexity und Greedy-Token identisch zur Host-Platzierung | identisch |
 | Realtests | `ninfer_qwen4_exp_generate_real` und `…_dflash2_contracts_real` bestanden (Host und Gerät); `slice_real`, `engine_real`, `long_context_real` benötigen einen Slice bzw. das Flash-Next-Artefakt und werden übersprungen — außerhalb des Umfangs dieses Artefakts | dito |
 
-**Realer Agentenauftrag (TaskQ, unabhängiger Prüfer, 420-s-Budget je Arm).** Vier Läufe, zwei je Platzierung: A (Host) 12/12 Abnahmetests bestanden (`functional_score_out_of_80 = 80,0`) im ersten Lauf, im zweiten 0/12; B (Gerät) 1/12 und 0/12. Die beiden Fehlläufe brachen mit unfertigem Paketlayout am Zeitlimit ab. Die Decode-Leistung derselben Läufe: **245,9 tok/s (Host, 202 Requests, 260.775 Tokens) gegen 295,2 und 304,9 tok/s (Gerät, 33 bzw. 88 Requests)**. Damit ist die Durchsatzaussage belastbar, die **Qualitätsaussage dieses Paars nicht**: bei einem einzigen Budget und ohne Wiederholung dominiert die Agentenschleife (Client-Sampling, Werkzeugrunden, mitlaufende MCP-Server). Die deterministischen Tore — identische Greedy-Tokens, identische Perplexity, 2/2 Tool-Aufgaben in jedem Arm — sprechen gegen einen Platzierungseffekt auf die Qualität. Der TaskQ-Lauf bleibt als Nachweis, dass das Profil eine mehrteilige Coding-Aufgabe vollständig bestehen kann; er ist **kein** gepaarter Qualitätsvergleich.
+**Realer Agentenauftrag (TaskQ, unabhängiger Prüfer, 420-s-Budget je Arm) – korrigierte, instanzgetrennte Auswertung.** Die wiederverwendeten JSONL-Pfade enthielten mehrere Serverinstanzen; die frühere Aggregation (245,9/304,9 tok/s) vermischte historische Läufe. Nur request_done der jeweils passenden server_instance_id werden gezählt. Alle vier Agentenläufe erreichten das Zeitlimit und die agenteneigenen Tests schlugen fehl; nur Hybrid 1 bestand den externen Prüfer vollständig.
+
+| Lauf | Requests | Ausgabetokens | Gewichtet tok/s | Externe Abnahme |
+|---|---:|---:|---:|---:|
+| Hybrid 1 | 35 | 72,161 | 268.04 | 12/12 |
+| Hybrid 2 | 60 | 81,395 | 253.13 | 0/12 |
+| Device 1 | 33 | 115,560 | 295.23 | 1/12 |
+| Device 2 | 55 | 60,084 | 325.54 | 0/12 |
+
+Die Durchsatzwerte sind deskriptive Einzelsitzungen mit unterschiedlicher Arbeit, keine kontrollierte End-to-End-Beschleunigung und kein Qualitätsnachweis. Die deterministischen Tests und Perplexity sprechen gegen einen numerischen Platzierungseffekt, nicht gegen mögliche Unterschiede in realen Agentenaufträgen. Beleg: profiles/bench/qwen4-v0114/taskq/instance-audit.json; die lokalen Runner verwenden künftig frische Ergebnisverzeichnisse.
+
+**Kontextgrenze – Quellcodeprüfung:** effective_output_capacity in src/runtime/engine/effective_thinking_budget.h definiert explizit min(requested, max_context - prompt_tokens + 1). Der letzte ausgegebene Token muss nicht erneut als Kontextposition verarbeitet werden. tests/test_effective_thinking_budget.cpp::test_output_capacity prüft diesen Vertrag einschließlich eines vollständig gefüllten Prompts. Das beobachtete HTTP-200-Clamping auf 204.801 Usage-Tokens ist damit vereinbartes Engine-Verhalten, kein nachgewiesener Speicherüberlauf. Die API-Zählung ist von der Zahl tatsächlich verarbeiteter Kontextpositionen zu unterscheiden; kein familienübergreifender Semantikwechsel ohne eigene Spezifikation.
+
+**Prefill-Nachtrag:** Der 200K-Aufruf aus campaign4 verwendete bei Host und Device 64.512 wiederverwendete Tokens (32,3 %). Die 7,66/5,06 k tok/s beziehen sich auf die neu verarbeiteten 135.488 Tokens. Nur 65K und der separate 128K-Aufruf hatten null wiederverwendete Prompttokens. Die 200K-Zeile ist deshalb kein vollständiger Kaltprefill.
+
 
 **Stabilität:** rund 60 Serverstarts, kein Absturz, keine Recovery, kein Paging-Abbruch. Kein zeitbasierter Dauertest (Betreiberentscheidung, siehe unten).
 
@@ -271,6 +285,23 @@ Satz `code`, `json`, `reason`, `long65`, `niah128`, `vision`, `long200k`, `code2
 **Produktionslauncher geprüft (05.12.2026):** qwen4.bat vision hybrid startet mit 168 routed keys, xpert cache 12762 MiB, KV 204.800 int8 mit 32.768 residenten Tokens, 1.015 MiB frei, K6/0,6 und meldet listening auf 8080 (Session logs/qwen4-iq4xs/20261205-174525-640). Über diesen Pfad: Bildantwort 2；3；五角星 korrekt, Tool-Replay 2/2 korrekt, keine Fehler im Startlog. Der Testserver wurde danach beendet; die GPU ist frei.
 
 ---
+
+### Nachprüfung: Device-Prefill und öffentliche Startprofile (05.12.2026)
+
+Die beiden neuen INI-Profile in configs/rtx4090-qwen4-iq4xs-{hybrid,device}.ini wurden mit dem unveränderten Serverbuild 9c6ea5565 tatsächlich gestartet. Je Arm ein frischer Server; 128.000 echte Prompttokens ohne Prefix-Treffer, 256 Ausgabetokens, danach Bild/Code und bewertete Tool-Aufgaben. Identischer Modellstand, Seed und Greedy-Parameter.
+
+| Profil | KV-Residenz | Chunk | TTFT 128K | Decode 128K | Gewichtet (Testmix) | Frei nach Start |
+|---|---:|---:|---:|---:|---:|---:|
+| Hybrid 13.000 | 32.768 | 1.024 | 13,56 s | 238,01 | 291,02 | 1.021,1 MiB |
+| Device Referenz | 32.768 | 1.024 | 19,01 s | 295,38 | 370,30 | 262,4 MiB |
+| Device KV8K | 8.192 | 1.024 | 19,61 s | 288,16 | 365,05 | 371,2 MiB |
+| Device KV8K + Chunk 2.048 | 8.192 | 2.048 | 16,42 s | 276,82 | 365,08 | 267,6 MiB |
+
+Alle vier Arme bestanden die zwei Tool-Replay-Aufgaben; Bild- und Code-Antworthashes stimmen überein. Device KV8K hat 109 MiB mehr Reserve, aber unveränderten Workspace (1.276 MiB) und langsameren Prefill. Der größere Chunk steigert den Workspace auf 1.451 MiB und verbessert die TTFT gegenüber Device um 13,6 %, verliert aber 6,3 % Langkontext-Decode und ändert den Greedy-Antworthash des 128K-Prompts. Deshalb kein Wechsel. Ein abweichender Hash allein beweist keine schlechtere semantische Qualität, verhindert jedoch die numerische Freigabe dieses Kandidaten.
+
+Quellcodebefund: allocate_device_span() (src/models/qwen4_exp/executor.cpp) versucht gruppierte Prefill-Aufrufe erst nach Allokation der KV-, Vision-, State- und Drafter-Ressourcen. Das aktuelle Modell muss dabei mindestens 1 GiB Reserve halten. Der kleine Device-Workspace ist ein plausibler Hinweis auf fehlende breite Spans, aber ohne Messung der tatsächlich gewählten Span-Größe nicht abschließend als Ursache bewiesen. Die Reserve wurde nicht abgesenkt. Nächster gezielter Entwicklungsschritt: Span-Auswahl und Kandidaten-Speicherbedarf instrumentieren, Workspace-Lebenszeiten prüfen und eine numerisch äquivalente Gruppenroute mit unverändertem Reservebudget testen.
+
+**Entscheidung:** Hybrid 13.000 und Device 32K/Chunk 1.024 unverändert lassen. IQ3_S als speichersparende Alternative erhalten. Keine ungeprüfte CUDA-Änderung und keine Stable-Freigabe. Rohdaten: profiles/bench/qwen4-v0114/prefill-followup/; beide CPU-Tests ninfer_effective_thinking_budget_test und ninfer_launch_config_test bestanden.
 
 ## P0 · Vergleich und Qualitätsabnahme festlegen — Messgerüst steht
 

@@ -50,7 +50,7 @@ hf download SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3 Qwen4-Heretic-V2-
 ninfer-serve.exe .\Qwen4-Heretic-V2-IQ3_S-Vision-MTP-DFlash2-Q8_0.ninfer --ngram-table .\Qwen4-Engram-IQ4_NL.ninfer --model-id qwen4-35b-a3b --host 127.0.0.1 --port 8080 --max-context 32768 --max-concurrency 1 --prefill-chunk 1024 --spec dflash2 --draft-tokens 6 --draft-min-p 0.6 --expert-residency host --expert-cache-mib 9500 --ngram-residency ram --kv-dtype int8 --structured-output
 ~~~
 
-Start with 32K and increase context after checking memory and stability. The local V2 starting profiles use INT8 KV and a configured 204,800-token ceiling (K6 for IQ3_S, K7 for IQ4_XS); that is not a full V2 long-context qualification. Vision requires the additional flags documented in the model card. Qwen Code and other OpenAI-compatible clients use http://127.0.0.1:8080/v1, model ID qwen4-35b-a3b.
+Start with 32K and increase context after checking memory and stability. For the locally tested IQ4_XS V2 on a 24 GiB RTX 4090, see the [13,000 MiB hybrid profile](configs/rtx4090-qwen4-iq4xs-hybrid.ini) and the [optional device-expert profile](configs/rtx4090-qwen4-iq4xs-device.ini). The latter is not the default and needs nearly all VRAM. Both use DFlash2 K6, INT8 KV, resident vision and a configured 204,800-position context ceiling. See [candidate evidence and limits](docs/releases/rtx4090-v0.1.14.md). Qwen Code and other OpenAI-compatible clients use http://127.0.0.1:8080/v1, model ID qwen4-35b-a3b.
 
 #### Qwen4 benchmark highlights
 

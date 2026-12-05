@@ -769,7 +769,11 @@ as long per call as with BF16 tiles. On an RTX 4090 the same Bonsai runs decoded
 6,797 tokens (93.8 against 100.4-100.6 tok/s), 12.6% slower at 30,216 (75.1 against 85.9-86.0) and
 3.3% slower with MTP (176.4 against 182.4-182.5), and prefilled 5-14% slower. The prepared prompt
 must fit
-`--max-context`; generation stops at the remaining context capacity when necessary.
+`--max-context`; generation stops at the remaining output capacity when necessary.
+For cores using `effective_output_capacity`, this is the smaller of the requested output limit
+and `max_context - prompt_tokens + 1`: the final emitted token need not be fed back into
+context. Usage may therefore report one token more than the context-position ceiling.
+A prepared prompt larger than the ceiling is still rejected.
 `--kv-capacity N` controls the shared physical Main Text KV pool independently and is rounded up to
 the 64-token page size; an explicit capacity, given or following `--max-context`, leaves 64 MiB of
 each device free for the kernels CUDA loads on their first launch. `--kv-capacity auto` loads the

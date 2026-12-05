@@ -21,7 +21,7 @@ The [SPK1337 Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B
 
 **Download one Heretic model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; DFlash2 redistribution rights are unverified.
 
-Use the card's start profiles (host experts, INT8 KV, DFlash2 K6/K7); start conservatively and increase context according to memory and observed stability. For the unmodified stock reference, use WaveCut UD-IQ4_XS and its matching table, with MTP. See [evaluation](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/EVALUATION.md) and [historical benchmarks](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V1.md). Historical V1 speeds and upstream capability scores are not new V2 results.
+Use the card's start profiles (host experts, INT8 KV, DFlash2); start conservatively and increase context according to memory and observed stability. For the unmodified stock reference, use WaveCut UD-IQ4_XS and its matching table, with MTP. See [evaluation](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/EVALUATION.md) and [historical benchmarks](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V1.md). Historical V1 speeds and upstream capability scores are not new V2 results.
 
 Measured on one RTX 4090 (24 GiB, Ryzen 9 9950X3D, CUDA 13.4, 2026-12-05, UD-IQ4_XS V2 with resident
 vision, INT8 KV at 32,768 resident tokens, 204,800 context, DFlash2 K6/0.6, identical greedy prompts and
@@ -29,9 +29,31 @@ byte-identical answers in every cell): `--expert-cache-mib 13000` grants 12,762 
 decodes 4.2% faster than 12,000 while transfers fall by 21%; larger requests grant the same 12,762 MiB.
 `--kv-resident 65536`, `131072` and `all` changed weighted decode by +0.5%, -0.1% and -2.2%. Keeping every
 routed expert on the GPU (`--expert-residency device`) decodes 17-24% faster (288.8 against 339.1 tok/s on
-the same seven-request mix) but cold prefills 22-34% slower (65 k tokens: 8.6 k against 6.6 k tok/s) and
+the same eight-request mix) but prefills 22-34% slower (cold 65 k tokens: 8.6 k against 6.6 k tok/s; the 200 k prompt reused 64,512 prefix tokens) and
 leaves about 0.23 GiB of free VRAM; it is a deliberate trade, not a default. Vision stays device-resident
 on this family (`--vision-residency overlay` and `cpu` are rejected at startup).
+
+### Measured 24 GiB Windows profiles (local source build, not archive qualification)
+
+For IQ4_XS V2, use [the hybrid profile](../configs/rtx4090-qwen4-iq4xs-hybrid.ini) as a
+starting point for this hardware class. It requests 13,000 MiB of expert cache; the runtime
+may grant less. [Device experts](../configs/rtx4090-qwen4-iq4xs-device.ini) are opt-in only,
+with much less memory headroom. IQ3_S remains a lower-memory alternative (1.48-1.55 GiB
+free in the device screening runs versus 0.19-0.33 GiB for IQ4_XS), with slightly higher
+perplexity and no established coding-quality equivalence.
+
+Run from the repository root with the downloaded artifact and matching table paths:
+
+~~~powershell
+ninfer-serve.exe .\models\Qwen4-Heretic-V2-IQ4_XS-Vision-MTP-DFlash2-Q8_0.ninfer --config configs/rtx4090-qwen4-iq4xs-hybrid.ini
+# Optional: replace the config with configs/rtx4090-qwen4-iq4xs-device.ini.
+~~~
+
+Reduce context or expert cache if the machine cannot sustain the allocation; the device
+profile needs a nearly idle GPU. The context ceiling counts processed positions; usage
+may include one final output token beyond it (see [CLI context semantics](cli.md)).
+See [the candidate evidence](releases/rtx4090-v0.1.14.md) for limitations and the corrected
+agentic sessions. Neither profile establishes an end-to-end agentic quality improvement.
 
 ## Published artifacts
 
