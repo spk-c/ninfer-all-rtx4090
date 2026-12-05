@@ -9,6 +9,20 @@ tower. It uses the family's load, executor, Engine core, frontend, n-gram table,
 expert placements, CPU share, MTP drafting, pipeline stages and tensor parallelism, and drafts
 with RadixArk's DFlash2 drafter too ([DFlash2 drafting](#dflash2-drafting)).
 
+## RTX 4090 quick start: community Heretic V2 and stock reference
+
+The [SPK1337 Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) provides two profile-matched Unsloth quantizations with the DenseOnly update merged before quantization, native MTP, DFlash2 Q8_0 and vision:
+
+| Qwen4-35B-A3B model | Model size | Required Engram | Total disk size |
+| --- | ---: | ---: | ---: |
+| [Heretic V2 UD-IQ3_S](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Heretic-V2-IQ3_S-Vision-MTP-DFlash2-Q8_0.ninfer?download=true) — compact starting point | 19.73 GB | 11.52 GB | 31.25 GB |
+| [Heretic V2 UD-IQ4_XS](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Heretic-V2-IQ4_XS-Vision-MTP-DFlash2-Q8_0.ninfer?download=true) — higher-bit alternative | 21.96 GB | 11.52 GB | 33.48 GB |
+| [WaveCut UD-IQ4_XS](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-v3) — stock reference, MTP | 21.64 GB | 11.52 GB | 33.16 GB |
+
+**Download one Heretic model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; DFlash2 redistribution rights are unverified.
+
+Use the card's start profiles (host experts, INT8 KV, DFlash2 K6/K7); start conservatively and increase context according to memory and observed stability. For the unmodified stock reference, use WaveCut UD-IQ4_XS and its matching table, with MTP. See [evaluation](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/EVALUATION.md) and [historical benchmarks](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V1.md). Historical V1 speeds and upstream capability scores are not new V2 results.
+
 ## Published artifacts
 
 Four of Unsloth's GGUFs ([unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF))

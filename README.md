@@ -31,14 +31,40 @@ results, not published archive results or a claim for a newer model revision.
 [Draft release notes](docs/releases/rtx4090-v0.1.13.md). The published stable
 download remains v0.1.12.
 
-### Ready-to-run community Qwen4 models
+### Recommended Qwen4 models — December 5, 2026
 
-| Native NInfer v3 model | MTP / DFlash2 | Vision | Model files |
-| --- | --- | --- | --- |
-| [SPK1337 OrcaRouter Abliterated](https://huggingface.co/SPK1337/Qwen4-35B-A3B-OrcaRouter-Abliterated-MTP-DFlash2-NInfer-v3) | Both variants | Text only | 33.29 / 33.83 GB |
-| [SPK1337 Heretic SMX3_XL](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-MTP-DFlash2-Vision-NInfer-v3) | Both variants | Tower included; vision inference not yet qualified | 39.97 / 40.51 GB |
+Download native NInfer v3 artifacts; no conversion or separate LoRA is required for the two Heretic V2 builds. Both include vision, native MTP and an attached DFlash2 Q8_0 drafter.
 
-These model files include their n-gram tables and support host expert offloading. No extra conversion is needed. Earlier development-runtime short-prompt benchmarks reached 199.9 and 194.2 tok/s respectively; these are not v0.1.12 measurements. See each model card for the exact configurations.
+| Qwen4-35B-A3B model | Model size | Required Engram | Total disk size |
+| --- | ---: | ---: | ---: |
+| [Heretic V2 UD-IQ3_S](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Heretic-V2-IQ3_S-Vision-MTP-DFlash2-Q8_0.ninfer?download=true) — compact starting point | 19.73 GB | 11.52 GB | 31.25 GB |
+| [Heretic V2 UD-IQ4_XS](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Heretic-V2-IQ4_XS-Vision-MTP-DFlash2-Q8_0.ninfer?download=true) — higher-bit alternative | 21.96 GB | 11.52 GB | 33.48 GB |
+| [WaveCut UD-IQ4_XS](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-v3) — stock reference, MTP | 21.64 GB | 11.52 GB | 33.16 GB |
+
+**Download one Heretic model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; DFlash2 redistribution rights are unverified.
+
+**Quick start (Windows PowerShell):**
+
+~~~powershell
+hf download SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3 Qwen4-Heretic-V2-IQ3_S-Vision-MTP-DFlash2-Q8_0.ninfer Qwen4-Engram-IQ4_NL.ninfer --local-dir .
+ninfer-serve.exe .\Qwen4-Heretic-V2-IQ3_S-Vision-MTP-DFlash2-Q8_0.ninfer --ngram-table .\Qwen4-Engram-IQ4_NL.ninfer --model-id qwen4-35b-a3b --host 127.0.0.1 --port 8080 --max-context 32768 --max-concurrency 1 --prefill-chunk 1024 --spec dflash2 --draft-tokens 6 --draft-min-p 0.6 --expert-residency host --expert-cache-mib 9500 --ngram-residency ram --kv-dtype int8 --structured-output
+~~~
+
+Start with 32K and increase context after checking memory and stability. The local V2 starting profiles use INT8 KV and a configured 204,800-token ceiling (K6 for IQ3_S, K7 for IQ4_XS); that is not a full V2 long-context qualification. Vision requires the additional flags documented in the model card. Qwen Code and other OpenAI-compatible clients use http://127.0.0.1:8080/v1, model ID qwen4-35b-a3b.
+
+#### Qwen4 benchmark highlights
+
+| Measured workload | Result | Scope |
+| --- | ---: | --- |
+| IQ3_S peak decode | 319.2 tok/s | Historical Heretic V1, v0.1.12 |
+| IQ3_S 200K actual input | 238.4 tok/s | Historical Heretic V1, v0.1.12 |
+| IQ3_S short coding prompt, thinking | 314.2 tok/s | Historical Heretic V1, v0.1.12 |
+| IQ4_XS short coding/reasoning tasks | 18/24 → 19/24 | Local V1 → V2, small single-run sample |
+| HumanEval subset | 84.4% → 87.5% | Upstream SMX4_L + V2 adapter, 32 tasks |
+
+The V1 throughput figures do not establish V2 throughput; the upstream capability results do not establish identical coding quality in these quantizations. [Full evaluation](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/EVALUATION.md) · [Historical benchmark matrices](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V1.md).
+
+Earlier [OrcaRouter](https://huggingface.co/SPK1337/Qwen4-35B-A3B-OrcaRouter-Abliterated-MTP-DFlash2-NInfer-v3) and [Heretic SMX3_XL](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-MTP-DFlash2-Vision-NInfer-v3) releases remain available as historical community artifacts with embedded tables.
 
 ### Upstream model alternatives (separate n-gram table)
 

@@ -1,5 +1,9 @@
 # NInfer RTX 4090 benchmarks
 
+## Qwen4 Heretic V2 model evaluation
+
+[Model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) · [V2 evaluation](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/EVALUATION.md) · [Historical V1 200K benchmark matrices](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V1.md). Historical V1 decode (319.2 tok/s peak, 238.4 tok/s at 200K actual input) and development-runtime results must not be interpreted as V2 measurements.
+
 [Latest release](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) · [Interactive project benchmark pages](https://spk-c.github.io/ninfer-all-rtx4090/benchmarks.html) · [Methodology](docs/performance/methodology.md)
 
 ## December 2026: v0.1.10 roadmap and release evidence
