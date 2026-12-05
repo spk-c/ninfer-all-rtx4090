@@ -143,7 +143,9 @@ int launch_configuration_tests() {
                                       options.speculative.draft_tokens == 7,
                                   "the K7 profile lost its explicit model or measured settings");
             } else if (entry.path().filename() == "rtx4090-qwen4-iq4xs-device.ini" ||
-                       entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid.ini") {
+                       entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid.ini" ||
+                       entry.path().filename() == "rtx4090-qwen4-iq4xs-device-overlay.ini" ||
+                       entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid-overlay.ini") {
                 // These measured profiles deliberately leave the artifact to the caller.
                 bool missing_model_rejected = false;
                 try {
@@ -156,12 +158,16 @@ int launch_configuration_tests() {
                 failures += check(missing_model_rejected,
                                   "the Qwen4 profile must require an explicit model");
                 const auto options = parse({"ninfer-serve", "explicit-model.ninfer", "--config", config});
-                const bool hybrid = entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid.ini";
+                const auto filename = entry.path().filename().string();
+                const bool hybrid = filename.find("-hybrid") != std::string::npos;
+                const bool overlay = filename.ends_with("-overlay.ini");
                 failures += check(options.artifact_path == "explicit-model.ninfer" &&
                                       options.max_context == 204800 &&
                                       options.kv_cache == ninfer::KvCacheStorage::Int8Group64 &&
                                       options.speculative.backend == ninfer::SpeculativeBackend::DFlash2 &&
                                       options.speculative.draft_tokens == 6 &&
+                                      options.vision_residency == (overlay ? ninfer::VisionResidency::Overlay :
+                                                                             ninfer::VisionResidency::Resident) &&
                                       options.expert_residency == (hybrid ? ninfer::ExpertResidency::Host :
                                                                           ninfer::ExpertResidency::Device),
                                   "the Qwen4 profile lost its explicit model or measured settings");
