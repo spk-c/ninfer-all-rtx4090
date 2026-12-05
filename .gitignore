@@ -100,3 +100,29 @@ third_party/media-sources/
 /inkling2-inputs/
 /build-rank1-sm89/
 /rank1_adapter_smoke.exe
+
+
+# Local RTX 4090 runtime consolidation (junctions, model inputs and generated outputs).
+# Do not remove these directories when cleaning the worktree; they can contain model data.
+/runtime/
+/dependencies/
+/releases/
+/convert-inputs/
+/inputs/
+/bench-results/
+/coding-benchmarks/
+/work/
+/hf-model-card-preview/
+/update_hf_model_cards.py
+/qwen4.bat
+/qwen4-gpu-only.bat
+/.lsp.json
+
+# Local credentials and runtime process files.
+.env
+.env.*
+!.env.example
+!.env.sample
+*.pid
+*.pfx
+*.p12
