@@ -683,3 +683,18 @@ zur abgelehnten Overlay-Option gelten nur für den damaligen Stand. Neue Messwer
 nicht aus upstream 3090-Daten ableiten. A/B-Plan, DFlash2-Vision-Test und
 Freigabebedingungen: [v0.1.15 Candidate](docs/releases/rtx4090-v0.1.15.md).
 Gezielte Funktions- und Regressionstests statt zeitbasiertem Dauertest.
+
+### Initiale v0.1.15-Messungen (05.12.2026)
+
+Merge und Windows-SM89-Source-Build erfolgreich, fünf CPU-Tests bestanden.
+Device-Vision-DFlash2-Parität inkl. drei Bildern und gleichzeitiger Textanfrage
+bestanden; residenter Shared-Span-Orakeltest weiterhin bit-identisch.
+Device 200K kalt: TTFT 32,5986 → 26,9932 s (-17,20 %), freier VRAM
+305,9 → 828,0 MiB, regulärer 2K-Span ohne experimentellen Schalter.
+Decode bei 200K 276,524 → 275,796 tok/s; gemischt 362,991 → 364,059 tok/s.
+Hybrid 65K: resident 13000 / effektiv 12762 MiB 287,632 tok/s;
+overlay 13000 / 12872 MiB 296,431; overlay 14000 / 13666 MiB 301,591;
+overlay 16000 / 13666 MiB 299,208. 14K ist der Kandidat; 16K gewährt
+keinen zusätzlichen Cache. Feste Antworten identisch, 12/12 Tool-Aufgaben,
+keine Recoveries. Einzelmessungen, noch keine Übernahme als Standard.
+Vollständige Daten und offene Abnahme: docs/releases/rtx4090-v0.1.15.md.

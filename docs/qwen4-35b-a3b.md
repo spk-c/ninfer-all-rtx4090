@@ -35,7 +35,7 @@ the same eight-request mix) but prefills 22-34% slower (cold 65 k tokens: 8.6 k 
 leaves about 0.23 GiB of free VRAM; it is a deliberate trade, not a default.
 These v0.1.14 measurements used resident Vision. In the post-v0.1.14 development
 tree, WaveCut #645 adds host-pinned streamed Vision (overlay); CPU Vision remains
-unsupported. New overlay profiles are experimental pending RTX 4090/Windows tests.
+unsupported. The new overlay profiles passed initial RTX 4090/Windows source-build smoke checks and remain opt-in pending repeated qualification.
 
 ### Measured 24 GiB Windows profiles (local source build, not archive qualification)
 
@@ -68,6 +68,10 @@ the new source build; v0.1.14 does not support this mode. The upstream implement
 streams tower weights from pinned RAM through a startup-sized GPU workspace window.
 It does not move image computation to the CPU. Per-image transfer/encode latency
 may increase and the actual VRAM gain depends on the window and runtime allocation.
+Initial local device-expert testing at 200K cold input reduced TTFT from 32.60 to
+26.99 s and increased startup free VRAM from 306 to 828 MiB. A separate 65K hybrid
+screen with overlay and a 14000 MiB cache request reached 301.59 tok/s weighted
+mixed decode versus 287.63 resident at 13000; this is one screen, not a new default.
 
 The existing shared device-span experiment remains restricted to resident Vision,
 including when its environment switch is set. Overlay and the resident-only
