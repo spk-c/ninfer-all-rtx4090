@@ -10,7 +10,7 @@ und in den verlinkten Berichten erhalten.
 | Thema | Entscheidung |
 | --- | --- |
 | Release v0.1.15 | Stable veröffentlicht; Betreiberfreigabe nach erfolgreicher regulärer Build-Matrix, zusätzliche lokale GPU-Tests erlassen. [Release Notes](docs/releases/rtx4090-v0.1.15.md). |
-| WaveCut | 45fa9d8 integriert im v0.1.16-Entwicklungsbranch; QSA-Speicherplan, GSQ-RCO-Referenzmodelle, DFlash2-Codebooks und Runtime-Fixes. Stable bleibt v0.1.15 bis zur Abnahme. |
+| WaveCut | 45fa9d8 integriert im v0.1.16-Entwicklungsbranch; QSA-Speicherplan, GSQ-RCO-Referenzmodelle, DFlash2-Codebooks und Runtime-Fixes. v0.1.16: Native-Matrix und 16 Text-CLI-GPU-Messungen abgeschlossen; Stable-Freigabe genehmigt. |
 | Öffentliche Baseline | Hybrid resident, 13.000 MiB Cache, K6/0,6, INT8 KV/32.768, Chunk 1.024, Kontext 204.800. |
 | Lokaler Launcher | Overlay standardmäßig aktiv (14.000 MiB Hybrid-Kandidat), GPU-residente Alternative; Textmodus behält 13.000 MiB. Lokale BAT-Dateien sind nicht öffentliche Defaults. |
 | Experimenteller Shared-Span | Resident-only, opt-in. Nicht mit Overlay kombinieren. |
@@ -20,7 +20,7 @@ und in den verlinkten Berichten erhalten.
 
 | Priorität | Aufgabe | Abnahme |
 | --- | --- | --- |
-| P1 | v0.1.16 Native-Matrix und QSA-Regression | Windows/Linux CUDA 12.9/13.4; numerische QSA-Parität und Start/Serving-Smoke. |
+| P1 | v0.1.16 weitere QSA- und Serving-Abnahme | Separater numerischer QSA- und Serving-Smoke; 16 Text-CLI-Zellen und Native-Matrix bestanden. |
 | P1 | GSQ-RCO IQ2_S/IQ3_S gegen Heretic V2 IQ3_S/IQ4_XS | Passende Engram-Tabelle; 204800/262144/524288/1048576 Kontext, MTP/DFlash2 soweit kompatibel; getrennte Start- und tatsächliche Prompt-Messungen, VRAM/RAM, TTFT, Decode, Tokenparität und Coding-Tests. |
 | P1 | Overlay resident/device und Hybrid 14K gegen 13K kontrolliert wiederholen | Frische Server, A/B und B/A, 65K/128K/200K; Hashes, TTFT, Decode, Speicher. |
 | P1 | Media-Prefix-Cache, MTP und Overlay mit gesetztem resident-only Experiment-Schalter | Identische Greedy-Tokens/Logprobs, keine Recovery, korrekte Media-Runden. |

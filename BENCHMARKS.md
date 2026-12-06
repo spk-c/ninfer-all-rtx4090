@@ -1,5 +1,35 @@
 # NInfer RTX 4090 benchmarks
 
+
+## v0.1.16 - exact archive, near-1M input
+
+16/16 completed cells passed on Windows CUDA 13.4 using the published archives; the candidate archive was SHA-256 verified before extraction. Hardware: RTX 4090 24 GB, Ryzen 9 9950X3D, 64 GB RAM. Both Heretic V2 models use their matching shared IQ4_NL Engram in RAM, device experts, INT8 KV, 1024-token prefill, greedy seed 42, no thinking, CUDA graphs and context lookup 8/7. Each cell generates 256 tokens.
+
+### Heretic V2 UD-IQ4_XS: v0.1.15 vs v0.1.16
+
+| Actual input | Draft | v0.1.15 decode | v0.1.16 decode | Change |
+| ---: | --- | ---: | ---: | ---: |
+| 8,000 | DFLASH2 K6 | 257.7 | 276.5 | +7.30% |
+| 8,000 | MTP K3 | 280.4 | 283.5 | +1.11% |
+| 200,000 | DFLASH2 K6 | 246.2 | 238.8 | -3.01% |
+| 200,000 | MTP K3 | 250.0 | 250.2 | +0.08% |
+
+### Heretic V2 UD-IQ3_S: v0.1.16 long-context screen
+
+| Actual input | Context limit | MTP K3 prefill | DFlash2 K6 prefill | MTP K3 decode | DFlash2 K6 decode |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 200,000 | 204,800 | 8,270 | 9,030 | 250.9 | 268.9 |
+| 247,566 | 262,144 | 7,750 | 7,880 | 238.5 | 289.0 |
+| 494,303 | 524,288 | 6,490 | 7,270 | 219.1 | 230.9 |
+| 985,854 | 1,048,576 | 2,480 | 2,850 | 145.5 | 162.9 |
+
+All rates are tokens/s. At 985,854 actual input tokens (1,048,576 configured positions), DFlash2 achieved 162.9 tok/s versus 145.5 for MTP (+11.96%); full process time 359.92 s versus 411.78 s. Startup free VRAM was 494.9 MiB versus 857.3 MiB. Both finished with zero fallback steps. Every same-model/same-prompt comparison has identical output SHA-256. The original remote wrapper hit its 600-second total limit; both 1M cases were successfully retried separately, not counted as failed inference.
+
+**Scope:** single measurements, text-only CLI. Prompts above 200K concatenate existing corpus segments and may favor lookup; this is not a retrieval or coding-quality benchmark. No full 1,048,576-token input, Vision, API serving, GSQ-RCO, Linux GPU or CUDA 12.9 GPU test was performed. DFlash2 was 3.01% slower at 200K on IQ4_XS; no blanket speedup claim. All four native archives passed hosted build/packaging/checksum verification. Maintainer approved stable promotion on 2026-12-06.
+
+[Machine-readable evidence (16 records)](https://github.com/spk-c/ninfer-all-rtx4090/blob/master/docs/performance/rtx4090-v016-long-context-2026-12-06.json) | [Native matrix](https://github.com/spk-c/ninfer-all-rtx4090/actions/runs/47642210713)
+
+
 ## Qwen4 Heretic V2 model evaluation
 
 [Model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) · [V2 evaluation](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/EVALUATION.md) · [Historical V1 200K benchmark matrices](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V1.md). Historical V1 decode (319.2 tok/s peak, 238.4 tok/s at 200K actual input) and development-runtime results must not be interpreted as V2 measurements.

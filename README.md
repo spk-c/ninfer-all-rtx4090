@@ -40,7 +40,7 @@ Download native NInfer v3 artifacts; no conversion or separate LoRA is required 
 
 **Download one Heretic model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; DFlash2 redistribution rights are unverified.
 
-Additional upstream reference models: [GSQ-RCO IQ2_S and IQ3_S](docs/qwen4-35b-a3b.md#published-artifacts). Upstream long-context and DFlash2 measurements are documented in the Qwen4 guide; RTX 4090 qualification for these changes is pending.
+Additional upstream reference models: [GSQ-RCO IQ2_S and IQ3_S](docs/qwen4-35b-a3b.md#published-artifacts). Upstream long-context and DFlash2 measurements are documented in the Qwen4 guide; Heretic V2 long-context RTX 4090 qualification is complete; GSQ-RCO-specific tests remain pending.
 
 ## Install with your package manager
 
@@ -123,6 +123,9 @@ general default. Check the release version before using overlay: v0.1.14 and
 earlier do not support it for Qwen4.
 
 ## RTX 4090 benchmarks
+
+**v0.1.16 exact Windows CUDA 13.4 archive: 985,854 actual prompt tokens at a 1,048,576-position limit on one RTX 4090.** Heretic V2 IQ3_S reached 162.9 tok/s DFlash2 K6 vs 145.5 MTP K3; 289.0 tok/s at 247,566 input tokens. All 16 text CLI cells passed, with matching same-model/prompt output hashes. Single-run screen, not a coding-quality benchmark. [Full results](docs/releases/rtx4090-v0.1.16.md).
+
 
 Heretic V2 UD-IQ4_XS, RTX 4090, Ryzen 9 9950X3D, 64 GB RAM, Windows CUDA 13.4,
 INT8 KV, DFlash2 K6. Local source builds, not exact published archive GPU tests.
