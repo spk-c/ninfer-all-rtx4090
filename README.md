@@ -40,7 +40,7 @@ Download native NInfer v3 artifacts; no conversion or separate LoRA is required 
 
 **Download one Heretic model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; DFlash2 redistribution rights are unverified.
 
-Additional upstream reference models: [GSQ-RCO IQ2_S and IQ3_S](docs/qwen4-35b-a3b.md#published-artifacts). Upstream long-context and DFlash2 measurements are documented in the Qwen4 guide; Heretic V2 long-context RTX 4090 qualification is complete; GSQ-RCO-specific tests remain pending.
+Additional upstream reference models: [GSQ-RCO IQ2_S and IQ3_S](docs/qwen4-35b-a3b.md#published-artifacts). Upstream GSQ-RCO artifacts now include DFlash2; their published performance measurements are in the Qwen4 guide. Heretic V2 long-context RTX 4090 qualification is complete; fork-specific GSQ-RCO tests remain pending.
 
 ## Install with your package manager
 
