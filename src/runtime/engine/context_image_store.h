@@ -707,7 +707,7 @@ private:
 
     // Pages for an image of `bytes`, pinning more when the free ones fall short; the caller has
     // made room for them (make_room), so the pages stay within the budget. Empty when more pages
-// cannot be pinned; reuse cold pinned pages under physical pressure.
+    // cannot be pinned; reuse cold pinned pages under physical pressure.
     std::vector<std::byte*> take_pages(std::uint64_t bytes, bool reclaim_on_pressure = true,
                                        const Image* protected_image = nullptr) {
         const auto rounded = page_rounded(bytes);
@@ -736,6 +736,7 @@ private:
         host_used_ -= image.pages.size() * kPageBytes;
         free_pages_.insert(free_pages_.end(), image.pages.begin(), image.pages.end());
         image.pages.clear();
+        if (image.file.empty()) { dead_images_pending_ = true; }
     }
 
     // Brings the images in host pages within the budget with `bytes` more (whole pages): the
@@ -787,9 +788,13 @@ private:
             });
     }
 
+    // Reclaim metadata is demand-gated: normal cache hits and stores need not scan
+    // the whole image vector when neither tier has released an image.
     void drop_dead() {
+        if (!dead_images_pending_) { return; }
         std::erase_if(images_,
                       [](const Image& image) { return image.pages.empty() && image.file.empty(); });
+        dead_images_pending_ = false;
     }
 
     [[nodiscard]] std::uint64_t record_bytes(const Image& image) const {
@@ -946,6 +951,7 @@ private:
         disk_used_ -= std::min<std::uint64_t>(disk_used_, ignored ? 0 : bytes);
         std::filesystem::remove(image.file, ignored);
         image.file.clear();
+        if (image.pages.empty()) { dead_images_pending_ = true; }
     }
 
     // Reads an image only on disk into host pages, for which the caller has made room.
@@ -967,6 +973,7 @@ private:
     std::uint64_t disk_budget_ = 0, disk_used_ = 0;
     bool disk_restore_      = false;
     bool pinning_stopped_   = false;
+    bool dead_images_pending_ = false;
     std::uint64_t clock_    = 0;
     std::string profile_;
     std::filesystem::path disk_dir_;

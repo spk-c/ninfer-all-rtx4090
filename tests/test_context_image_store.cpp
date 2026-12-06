@@ -131,6 +131,35 @@ void check_physical_pressure_reclaim() {
           "pressure reclaim preserved newest two images");
 }
 
+void check_budget_shrink_during_put() {
+    // WDDM room can disappear after two images have been pinned. An allocation
+    // must reuse the oldest image's pages, not fail or pin beyond the new limit.
+    Store store;
+    constexpr std::uint64_t reserve = 128 * kPage;
+    std::uint64_t segment = reserve + 16 * kPage;
+    ContextImageStoreOptions options;
+    options.host_budget = 16 * kPage;
+    options.host_reserve = 4 * kPage;
+    options.pinnable = [&] {
+        return std::optional<std::uint64_t>(segment - store.host_pinned());
+    };
+    store.configure(options, "pressure-shrink", image_bytes, {});
+    store.pin_reserve();
+    const auto a = prompt(100), b = prompt(200), c = prompt(300);
+    check(store.put(a, {}, PrefixReusePath::PrivateEndpoint, 100, save(100, 1)).has_value(),
+          "first image before shared-budget reduction");
+    check(store.put(b, {}, PrefixReusePath::PrivateEndpoint, 200, save(200, 2)).has_value(),
+          "second image before shared-budget reduction");
+    const auto pinned = store.host_pinned();
+    segment = reserve + pinned;
+    check(store.put(c, {}, PrefixReusePath::PrivateEndpoint, 300, save(300, 3)).has_value(),
+          "reclaim cold image after shared-budget reduction during put");
+    check(store.host_budget() == pinned && store.host_pinned() == pinned &&
+              store.host_used() == 8 * kPage && !store.pins_ahead(),
+          "reduced budget retains pinned pages without new allocations");
+    check(!loads(store, a, 100, 1) && loads(store, b, 200, 2) && loads(store, c, 300, 3),
+          "reduced budget keeps newest images and removes dead metadata");
+}
 void check_host_budget() {
     // Two images fit in eight pages; a third drops the least recently used without a disk tier.
     Store store;
@@ -575,6 +604,7 @@ int main() {
         check_steps();
         check_host_budget();
         check_physical_pressure_reclaim();
+        check_budget_shrink_during_put();
         check_pin_ahead();
         check_pinnable_room();
         check_disk_tier(root);
