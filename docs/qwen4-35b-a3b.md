@@ -83,25 +83,32 @@ Keep the resident hybrid profile as default until the matched qualification in
 ## Published artifacts
 
 Four of Unsloth's GGUFs ([unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF))
-are converted with the Vision tower, the MTP block and a proposal head: 131,072 rows of the output
-head in its own blocks, through which the MTP block drafts ([Running](#running)). The models are
-stored without the n-gram table, which is published once, in two row formats:
+and the smallest and the largest of IST Austria DASLab's GSQ-RCO GGUFs
+([ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF),
+one ggml type per tensor chosen under a size budget) are converted with the Vision tower, the MTP
+block and a proposal head: 131,072 rows of the output head in its own blocks, through which the MTP
+block drafts ([Running](#running)). The models are stored without the n-gram table, which is
+published once, in two row formats:
 
 | Artifact | Size, GiB | Routed experts | Other matrices | Table it names |
 |---|---:|---|---|---|
 | [UD-IQ1_S](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ1_S-NInfer-v3) | 10.10 | gate and up IQ1_S in 24 layers, IQ1_M in 8, IQ2_XXS in 8; down IQ2_XXS in 32, IQ2_XS in 8 | attention and shared expert Q5_K; Gated DeltaNet Q4_K except its a and b projections, Q8_0; head Q4_K; token table IQ4_NL; MTP block Q4_K | IQ4_NL |
+| [GSQ-RCO IQ2_S](https://huggingface.co/WaveCut/Qwen4-35B-A3B-GSQ-RCO-IQ2_S-NInfer-v3) | 13.44 | gate and up IQ1_S in 3 layers, IQ1_M in 3, IQ2_XXS in 15, IQ2_XS in 9, IQ2_S in 3, IQ3_S in 7; down IQ2_XXS in 3, IQ2_XS in 10, IQ2_S in 9, IQ3_XXS in 2, IQ3_S in 16 | attention query and output, Gated DeltaNet query-key-value-gate and output IQ4_XS to Q6_K by tensor; sparse-attention key and value, Gated DeltaNet a and b projections and PLE projections BF16; shared expert Q8_0; head Q5_K; token table BF16; MTP block Q4_K | Q8_0 |
+| [GSQ-RCO IQ3_S](https://huggingface.co/WaveCut/Qwen4-35B-A3B-GSQ-RCO-IQ3_S-NInfer-v3) | 16.48 | gate and up IQ1_M in 1 layer, IQ2_XXS in 2, IQ2_XS in 1, IQ2_S in 2, IQ3_XXS in 7, IQ3_S in 27; down IQ2_S in 1, IQ3_XXS in 2, IQ3_S in 37 | the same layout, IQ4_XS to Q8_0 by tensor; head Q6_K | Q8_0 |
 | [UD-IQ4_XS](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-v3) | 20.15 | gate and up IQ4_XS, down Q4_K | attention and shared expert Q8_0; Gated DeltaNet Q5_K except its output, a and b projections, Q8_0; head Q6_K; token table Q5_K; MTP block Q5_K | IQ4_NL |
 | [UD-Q4_K_M](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-Q4_K_M-NInfer-v3) | 23.11 | gate and up Q4_K in 24 layers, Q5_K in 8, IQ4_XS in 8; down Q5_K in 32, Q6_K in 8 | attention, Gated DeltaNet, shared expert and head Q8_0; token table Q5_K; MTP block Q5_K | IQ4_NL |
 | [Q8_0](https://huggingface.co/WaveCut/Qwen4-35B-A3B-Q8_0-NInfer-v3) | 36.67 | Q8_0 | Q8_0 | Q8_0 |
-| [n-gram tables](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3) | 10.73 and 20.27 | — | IQ4_NL rows (72 bytes a row) and Q8_0 rows (136 bytes a row): the table shards of Unsloth's releases byte for byte | — |
+| [n-gram tables](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3) | 10.73 and 20.27 | — | IQ4_NL rows (72 bytes a row) and Q8_0 rows (136 bytes a row): the table shards of Unsloth's releases byte for byte; the Q8_0 table is also ISTA-DASLab's `ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf` byte for byte | — |
 
 Every matrix keeps its GGUF blocks byte for byte except the hyper-connection matrices, which the
 engine reads as Q8_0 rows. Where Unsloth stores one in another format (UD-IQ1_S's text up matrices
 and its MTP block's mixers, Q4_K; UD-IQ4_XS's text up matrices, Q6_K, and its MTP block's mixers,
-Q5_K; UD-Q4_K_M's MTP block's mixers, Q5_K), the converter decodes it
+Q5_K; UD-Q4_K_M's MTP block's mixers, Q5_K; the GSQ-RCO builds' final mixer, BF16, and MTP block's
+mixers, Q4_K), the converter decodes it
 and quantizes the values to Q8_0 by ggml's reference rounding. The GGUFs' F32 matrices (the routers
 and the Gated DeltaNet convolutions, 22,478,848 values) hold BF16 values exactly and are stored as
-BF16. The Vision tower is Unsloth's `mmproj-BF16.gguf`, kept in BF16. Each repository's `NOTICE`
+BF16. The GSQ-RCO builds' BF16 matrices stay BF16. The Vision tower is Unsloth's `mmproj-BF16.gguf`
+(ISTA-DASLab publishes none), kept in BF16. Each repository's `NOTICE`
 lists the sources and these changes.
 
 The IQ4_NL table is the second shard of Unsloth's UD-IQ1_S to UD-Q4_K_XL releases, and the Q8_0
@@ -214,6 +221,12 @@ python3 -m tools.convert --model models/Qwen4-35B-A3B \
 `--proposal` adds the proposal head: the rows of the output head for the tokens that the
 repository's frequency ranking lists first ([Speculative decoding](cli.md#speculative-decoding)),
 in the GGUF's blocks. Unsloth's other sizes were not converted.
+
+ISTA-DASLab's GSQ-RCO GGUFs convert with the same command: `--source gguf=` names the build's
+`Qwen4-35B-A3B-GSQ-RCO-<ID>-00001-of-00002.gguf`, `--source ngram=` the repository's
+`ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf` and `--source vision=` Unsloth's `mmproj-BF16.gguf`. The
+repository's BF16 table (`ngram/Qwen4-35B-A3B-ngram-BF16.gguf`) is not read: the GGUF table recipe
+takes IQ4_NL or Q8_0 rows. The Q2_K_XL and IQ3_XXS builds were not converted.
 
 ### From the safetensors checkpoint
 
@@ -334,6 +347,26 @@ Not checked on the release: video; the FP8 release
 output; pipeline stages, tensor parallelism, the CPU share, the context cache and the KV formats
 other than BF16 and INT8 (the [synthetic checks](#checks-on-a-synthetic-checkpoint) cover them);
 speed with disk experts and on cards other than the RTX A6000 and the RTX 3090.
+
+### The GSQ-RCO builds
+
+On one RTX 3090 (24 GB) that its host capped at 310 W of its 350 W default (RunPod, driver
+580.65.06), with release 2026-12-06.2 (its CUDA 13.4 package), the Q8_0 table and every expert on the
+GPU, 2026-12-06, one run per figure:
+
+| Check | GSQ-RCO IQ2_S | GSQ-RCO IQ3_S |
+|---|---|---|
+| Weights on the GPU, GiB | 12.0 (12.6 with MTP) | 15.0 (15.6) |
+| `ninfer-perplexity`, the first 40 KB of `wikitext/00.txt` (context 4,096, stride 2,048, BF16 KV) | 6.920090 | 6.636515 |
+| Mean NLL of NInfer's third window against llama.cpp's second chunk (`llama-perplexity -c 4096`, 2ed8d09, the same GGUF and the Q8_0 table) | +0.39% | +0.56% |
+| INT8 KV with experts in host memory and on disk | 6.928994 both | not run |
+| Greedy, 256 tokens, thinking off: code and prose prompts without drafts, tok/s | 175.1, 175.5 | 168.4, 168.3 |
+| The same with the automatic MTP drafts, tok/s (tokens a round) | 252.9 (2.36), 190.1 (1.65) | 244.1 (2.41), 183.6 (1.67) |
+| Chat at effort `low`, the train from 9:40 to 13:05 | "The trip takes 3 hours and 25 minutes." | the same |
+| Vision, `image_chart.json` | `NIFER VISION 731；三；左侧` | `NIFER VISION 731；3；左侧` |
+
+Every run with drafts wrote the tokens of the same run without them. The power cap makes the speeds
+a floor for a card at its default limit.
 
 ## Speed on an RTX 3090
 
@@ -619,8 +652,10 @@ device experts at 65,130.
 
 With device experts on one GPU, the sparse-attention KV streams from pinned host memory, as with
 host experts, where every position's KV would take more than half the device memory free after the
-weights (`--kv-resident auto`, the default): 32,768 positions' blocks stay on the device. The
-longer contexts then run with every expert on the device. Another RTX 3090 (350 W; Ryzen 9 7945HX,
+weights (`--kv-resident auto`, the default): 32,768 positions' blocks stay on the device, 16,384
+where a drafter runs and the indexer would take more than half that memory, which then also scores
+a prompt chunk's queries in spans ([streamed KV](qwen3-8-flash-next.md#streamed-sparse-attention-kv)).
+The longer contexts then run with every expert on the device. Another RTX 3090 (350 W; Ryzen 9 7945HX,
 PCIe 4.0 x16, driver 610.57.04) and another RTX 5090 (575 W; Ryzen 9 9950X3D, PCIe 5.0 x16, driver
 595.112.07) ran the prompts above, at 1,048,098 tokens also with host experts on the same host:
 
@@ -628,7 +663,7 @@ PCIe 4.0 x16, driver 610.57.04) and another RTX 5090 (575 W; Ryzen 9 9950X3D, PC
 |---|---:|---|---:|---:|---:|---:|
 | RTX 3090 | 261,666 | GPU | 4.64k | 135.9 | 179.6 (2.18) | 164.7 (2.06) |
 | RTX 3090 | 523,810 | GPU | 3.79k | 123.6 | 153.2 (2.12) | 135.4 (1.87) |
-| RTX 3090 | 1,048,098 | GPU | 1.97k | 107.6 | out of memory | out of memory |
+| RTX 3090 | 1,048,098 | GPU | 1.97k | 107.6 | see below | see below |
 | RTX 3090 | 1,048,098 | host | 3.35k | 95.5 | not run | not run |
 | RTX 5090 | 1,048,098 | GPU | 8.16k | 174.0 | 229.0 (2.35) | not run |
 | RTX 5090 | 1,048,098 | host | 8.59k | 160.9 | not run | not run |
@@ -639,9 +674,28 @@ At 261,666 and 523,810 tokens the RTX 3090 drafts with every expert on the devic
 the RTX 5090, but ran the prompt slower: 1.97k tok/s instead of 3.35k on the RTX 3090 (532 seconds
 instead of 313, with the same prompt chunks and KV blocks on the device and 2.5 GiB of workspace
 instead of 2.9; not profiled) and 8.16k instead of 8.59k on the RTX 5090. For a prompt that long the
-RTX 3090 finishes sooner with host experts; its MTP block and DFlash2 drafter ran out of memory at
-startup with device experts. Every run wrote the tokens of the run without drafts, and device
-experts wrote those of host experts.
+RTX 3090 finishes sooner with host experts. Every run wrote the tokens of the run without drafts,
+and device experts wrote those of host experts.
+
+The MTP block and the DFlash2 drafter ran out of memory at startup with device experts at 917,504
+and 1,048,576 positions on an RTX 3090 until the 16,384-position pool and the indexer's spans. A
+third RTX 3090 (380 W; Core i5-12400F, PCIe 4.0 x16, driver 595.91.07) ran them there (INT8 KV,
+256 greedy tokens, one run each):
+
+| Prompt tokens | Positions | Drafts | Prompt | Decode | Tokens a round |
+|---:|---:|---|---:|---:|---:|
+| 916,992 | 917,504 | MTP | 1.75k | 122.0 | 1.92 |
+| 1,048,098 | 1,048,576 | none | 1.92k | 107.8 | |
+| 1,048,098 | 1,048,576 | MTP | 1.62k | 128.6 | 2.18 |
+| 1,048,098 | 1,048,576 | DFlash2, 4 drafts, floor 0.7 | 1.88k | 113.6 | 1.90 |
+| 1,048,098 | 1,048,576 | MTP, host experts | 2.87k | 113.8 | 2.28 |
+
+MTP decoded 19% faster than without drafts and 13% faster than with host experts, but the prompt
+ran at 1.62k tok/s with its block (its prompt pass and the memory it takes; not profiled), so host
+experts still finish a 1,048,098-token prompt with 256 tokens sooner (368 seconds instead of
+649). At 917,504 positions the 32,768-position pool also fits beside MTP and decoded 120.8 tok/s
+with the same tokens; at 786,432 positions MTP starts without either measure, and runs without
+drafts take neither. Every run at 1,048,098 tokens wrote the tokens of the run without drafts.
 
 ## DFlash2 drafting
 
@@ -663,8 +717,10 @@ python3.11 -m scripts.pods.attach_dflash2 \
 The drafter keeps its BF16 words; `--matrix-format q8_0` stores its projections as Q8_0 blocks,
 251 MB less in the artifact and on the GPU (0.5 GiB of weights instead of 0.8). Without `--spec`
 the engine still drafts with the MTP block; `--spec dflash2 --draft-tokens 4 --draft-min-p 0.7`
-drafts with RadixArk's drafter (up to seven tokens a round), which pays on math and code without
-thinking and loses on prose.
+drafts with RadixArk's drafter (up to seven tokens a round), which pays on math and code; on greedy
+prose it ran from 0.89 to 1.09 times as fast as the block, depending on the prompt, the card and the
+artifact, and it loses on sampled prose and, with device experts, on prompts of 3,965 to 65,130
+tokens ([prompt length](#prompt-length)), so the block keeps the default.
 
 One RTX 3090 (350 W, CUDA 13.4.3, 2026-12-04), UD-IQ4_XS with the IQ4_NL table, BF16 KV and a
 context of 8,192, one run per cell: AIME 2026 problem 1
@@ -697,6 +753,34 @@ drafts at floors 0.5 and 0.6 decoded AIME at 353.9-356.1 tok/s, code at 246.4-25
 (greedy prose 113.2-116.1 tok/s). The n-gram lookup (`--lookup-ngram 3`, proposing as many tokens as
 the drafter: `--lookup-draft-tokens 2` or `4`) beside the MTP block or four DFlash2 drafts was
 2-11% slower on AIME and code and within 1.6% on prose.
+
+The release of 2026-12-05 on an RTX 5090 (575 W) and an RTX 3090 (390 W, PCIe 3.0 x16), driver
+615.71.09 with the [P0 memory profile](gpus.md#geforce-memory-clocks), Q8_0 projections, BF16 KV and
+a context of 16,384, `ninfer-serve` with one request at a time, one run per cell, 2026-12-06: the
+code and prose prompts of `scripts/pods/serve_ab.py` without and with thinking, an AIME 2006 problem
+(ordered pairs summing to 1,000 without a zero digit) with thinking, greedy, and the prose prompt at
+the release's sampling (seed 7), up to 512 tokens. Prose ended at 340, 323 and 302 tokens, sampled
+prose at 317, 364 and 254. Automatic drafting is the MTP block's two drafts at the floor 0.5 beside
+the context lookup. Tok/s:
+
+| Card, artifact | Drafts | Code | Prose | Code, thinking | Prose, thinking | AIME, thinking | Sampled prose |
+|---|---|---:|---:|---:|---:|---:|---:|
+| RTX 5090, UD-Q4_K_M | automatic (MTP) | 414.9 | 358.2 | 384.0 | 369.1 | 419.9 | 355.7 |
+| | DFlash2, 4, floor 0.7 | 511.9 | 373.1 | 426.6 | 397.2 | 531.6 | 350.9 |
+| | DFlash2, 6, floor 0.6 | 557.1 | 371.0 | 436.2 | 394.5 | 573.2 | 351.4 |
+| | DFlash2, 7, floor 0.5 | 532.8 | 362.3 | 435.2 | 386.9 | 589.3 | 343.8 |
+| RTX 3090, UD-IQ4_XS | automatic (MTP) | 261.0 | 227.1 | 243.6 | 225.3 | 255.1 | 230.4 |
+| | DFlash2, 4, floor 0.7 | 291.0 | 228.6 | 276.6 | 231.6 | 301.5 | 220.4 |
+| | DFlash2, 6, floor 0.6 | 301.7 | 226.8 | 272.7 | 228.2 | 307.0 | 213.5 |
+| RTX 3090, UD-IQ1_S | automatic (MTP) | 244.0 | 228.4 | 246.2 | 227.4 | 250.7 | 219.1 |
+| | DFlash2, 4, floor 0.7 | 293.6 | 242.7 | 293.0 | 248.5 | 309.2 | 226.1 |
+| | DFlash2, 6, floor 0.6 | 322.8 | 248.5 | 298.4 | 243.9 | 323.1 | 220.3 |
+
+On these short prompts six drafts at the floor 0.6 decoded the greedy workloads 1.04-1.37 times as
+fast as the block on the RTX 5090 and 0.999-1.20 times on the RTX 3090 with UD-IQ4_XS, sampled prose
+0.99 and 0.93 times. The [prompt-length](#prompt-length) runs put four DFlash2 drafts behind the
+block from 3,965 to 65,130 tokens with device experts on all four cards, so the engine keeps the
+block without `--spec`.
 
 A drafter layer's projections that read the same input run as one call, the GGUF ones in shared
 launches of the vector kernel, and the candidate selector keeps each column's best tokens in
