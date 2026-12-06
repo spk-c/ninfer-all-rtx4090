@@ -448,6 +448,7 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
     executor.ngram_read      = std::move(ngram_read);
     executor.iq1m_matrix     = options.iq1m_expert_matrix;
     executor.nvfp4_a4            = !options.nvfp4_w4a16 && !options.nvfp4_w4a8_int;
+    executor.nvfp4_tc            = !options.nvfp4_w4a8_int;
     executor.expert_cache_bytes =
         options.expert_cache_bytes.value_or(models::qwen4_exp::ExecutorOptions::kAutoExpertCache);
     // Flash-Next and Edge0 keep their graphs with host or disk experts on every driver: Edge0's
@@ -950,9 +951,12 @@ struct Qwen4ExpCore::Impl {
     // pins a reserve; while the worker has nothing to run, the store pins more a chunk at a time,
     // up to its budget (pin_ahead), so later requests seldom pin their own. Pinning starts once
     // the worker has been idle for the grace period, so a client that sends its next request at
-    // once does not wait.
+    // once does not wait. On Windows and WSL2 the budget keeps only what shared GPU memory has
+    // room for (pin_reserve), and the pins leave some of it for the process's later ones.
     using Store = ContextImageStore<models::qwen4_exp::SequenceImage, FlashNextImageHeader>;
     Store store;
+    // The host images' budget bytes that could not be pinned at startup (pin_reserve).
+    std::uint64_t host_refused = 0;
     // Session slots (session_slots.h).
     SessionSlots session;
     // Shorter prefixes prefill faster than their recurrent state (about 114 MB) copies back.
@@ -1072,7 +1076,8 @@ struct Qwen4ExpCore::Impl {
             const ContextCacheOptions sized = resolve_auto_host_cache_now(
                 cache, options.enable_vision ? std::uint64_t(options.media_cache_bytes) +
                                                    options.media_live_bytes
-                                             : 0U);
+                                             : 0U,
+                device);
             const std::uint64_t budget =
                 sized.host_cache_budget_bytes.value_or(cache.host_kv_capacity_bytes);
             // The pages of two images of a whole context (where a prompt's turn closed and where
@@ -1085,12 +1090,10 @@ struct Qwen4ExpCore::Impl {
             const std::string profile = profile_name(options);
             auto* executor            = i.executor.get();
             store.configure(
-                context_image_store_options(cache, budget, reserve, profile), profile,
+                context_image_store_options(cache, budget, reserve, profile, device), profile,
                 [executor](std::uint32_t position) { return executor->image_bytes(position); },
                 {});
-            try {
-                store.pin_reserve();
-            } catch (const std::exception&) { store.stop_pinning_ahead(); }
+            host_refused = store.pin_reserve();
             cache_file     = cache.hybrid.persistent_file;
             cache_identity = cache.hybrid.persistent_identity;
             cache_save     = cache.hybrid.persistent_save;
@@ -4160,6 +4163,7 @@ MemorySummary Qwen4ExpCore::memory_summary() const {
     out.kv_capacity               = device_kv_capacity(*impl_);
     out.kv_cache                      = impl_->instance.executor->options().kv_cache;
     out.host_kv_capacity_bytes        = impl_->store.host_budget();
+    out.host_cache_refused_bytes      = impl_->host_refused;
     {
         std::lock_guard lock(impl_->stats_mutex);
         out.host_kv_occupied_bytes = impl_->stats.host_kv_occupied_bytes;

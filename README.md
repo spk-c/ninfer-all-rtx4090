@@ -42,6 +42,8 @@ Download native NInfer v3 artifacts; no conversion or separate LoRA is required 
 
 Additional upstream reference models: [GSQ-RCO IQ2_S and IQ3_S](docs/qwen4-35b-a3b.md#published-artifacts). Upstream GSQ-RCO artifacts now include DFlash2; their published performance measurements are in the Qwen4 guide. Heretic V2 long-context RTX 4090 qualification is complete; fork-specific GSQ-RCO tests remain pending.
 
+Upstream NVFP4 conversion and SM89-compatible side-stream support are included in the v0.1.18 development branch; GPU qualification is pending. See the [Qwen4 guide](docs/qwen4-35b-a3b.md#from-a-modelopt-nvfp4-checkpoint).
+
 ## Install with your package manager
 
 [![npm](https://img.shields.io/npm/v/ninfer-rtx4090?logo=npm&label=npm&color=CB3837)](https://www.npmjs.com/package/ninfer-rtx4090)
