@@ -144,16 +144,32 @@ Caveats: the 16,384 cell is position-sensitive (the two rounds where `all` ran f
 +4.15%/+3.25%, the two where `base` ran first +6.39%/+7.50%). Decode, draft acceptance and greedy
 text are unchanged, so this is a prefill-phase gain only — not yet evidence for time-to-solved-task.
 
+Cached/incremental turns (200,000-token history, `cache_prompt=true`, two order-reversed rounds
+per arm): cold is 2.5–3.4% faster for `hc`/`all` (reproducing the 204,000 result); the 64-token
+append is ~130 ms in every arm (±1.5%); the diverging edit is inside `base`'s own 7% run-to-run
+spread.
+
+**Structural finding — the profile is inert on the cached workload.** Every executing switch gates
+on an exact token count (128/512/1024/2048/4096). A cached turn recomputes an arbitrary remainder:
+57, 659, 2,816 or 2,048 tokens in these runs, all of which the ledger shows as `plain` rather than
+`fused_norm_inject`/`tuned_simt`. The measured gains therefore come from cold long prompts only;
+adding further exact-token gates cannot help the primary metric. The next optimization for this
+workload must be a shape-adaptive measured band, or must attack the incremental path's own cost
+(KV restaging, restore, partial-chunk replay — roadmap 3.2 and 8.1).
+
 This **reverses the published 16,384-token loss** for the eight-switch group. The published cells
 used the five-switch `exact` group, a Q8_0 table that is no longer on this host, and overlays
 linked against another build tree; the 16K "loss" was not attributable and does not reproduce.
 
 ## Next actionable steps
 
-1. Per-replay attribution and request-phase NVTX spans (restore, cold/incremental prompt, draft,
+1. Make the two winning routes shape-adaptive: measure `HC_FUSE` and the tuned sparse kernel across
+   the arbitrary widths a cached turn produces (57, 659, 2,048, 2,816 …) and replace the exact-token
+   gates with a measured band, or prove the band is not worth it (5.1, 6.2).
+2. Attack the incremental path's own cost: the 57-token append costs ~130 ms and the 659-token
+   divergent turn ~0.86 s with 199,424 cached tokens, so restaging/restore dominates (3.2, 8.1).
+3. Per-replay attribution and request-phase NVTX spans (restore, cold/incremental prompt, draft,
    verify, commit, first visible token) so phase time reconciles with the kernel trace (0.2).
-2. Take the `hc`+`sparse` pair into the cached/incremental strata: a ≥95%-cached 32K/200K
-   continuation replay and a long cached coding session, before any default change (6.1, 8.1).
-3. Separate the 16,384-token position effect from the switch effect with more balanced pairs.
-4. Stop billing `MMQ_TUNE` and `SPARSE_STREAM_TUNE` as profile members in the runner and docs.
-5. Fix the ledger's MoE call totals to separate launches from workspace fits queries.
+4. Separate the 16,384-token position effect from the switch effect with more balanced pairs.
+5. Stop billing `MMQ_TUNE` and `SPARSE_STREAM_TUNE` as profile members in the runner and docs.
+6. Fix the ledger's MoE call totals to separate launches from workspace fits queries.

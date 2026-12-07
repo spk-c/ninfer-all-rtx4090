@@ -136,6 +136,38 @@ chunk-4096 difference (−4.5% prefill for `all`) is the size and direction of t
   chunk 1024 runs the fixed-point and grouped-inject routes, chunk 2048 the MoE tile, fused
   inject and shared fixed-point routes, chunk 4096 the fused inject and sparse tuned routes.
 
+## Cached and incremental turns (the agentic workload)
+
+Same flags and artifact, chunk 4096, one 200,000-token history per arm. Three requests with
+`cache_prompt=true`: a cold 200,000-token prompt, an append of 64 tokens, and a divergent edit
+placed 32 tokens before the end. Two order-reversed rounds per arm; `prompt_ms` from the response.
+
+| Request | cached / computed | `base` | `hc` | `sparse` | `all` |
+|---|---|---:|---:|---:|---:|
+| cold 200,000 | 0 / 200,000 | 26,530.1, 26,517.0 (L) | 25,757.2, 25,896.1 | 26,252.3, 26,354.6 | 25,637.9, 25,665.4, 25,664.9 (L) |
+| append 64 | 200,007 / 57 | 131.4, 131.2 (L) | 131.2, 131.9 | 130.8, 130.0 | 129.3, 129.4, 130.2 (L) |
+| diverging edit | 199,424 / 659 | 921.6, 861.9 (L) | 860.6, 871.8 | 852.4, 856.1 | 855.8, 854.9, 833.8 (L) |
+
+Milliseconds; every append and divergent turn reused 200,007 or 199,424 tokens, so the computed
+suffix is 57 or 659 tokens in every arm. `(L)` marks the two runs captured with the ledger on.
+
+* **Cold**: `all` and `hc` are 2.5–3.4% faster, reproducing the paired 204,000-token result.
+* **Append**: about 130 ms in every arm; the spread between arms (±1.5%) is the size of the
+  difference, and no tuned route matches a 57-token call.
+* **Diverging edit**: `base` alone varied by 7% between its two runs (921.6 and 861.9), so the
+  0.8–9.5% span against `all` is not attributable to the switches — and the ledger shows why: the
+  incremental turn's recomputed span is 2,816 tokens (and 2,048 in another case), which appears in
+  `hyper_connection` only as `plain`, never `fused_norm_inject`.
+
+**Structural finding.** Every one of the five executing switches gates on an exact token count
+(128/512/1024/2048/4096 and, for the sparked sparse kernel, 4096 at shift 6). A cached turn
+recomputes an arbitrary remainder — here 57, 659, 2,816 or 2,048 tokens — so the profile is inert
+on the cached and incremental path, which is the one the primary "time to a solved task" metric
+depends on. The measured prefill gains therefore come from cold long prompts only, and adding
+further exact-token gates would not change that. The next optimization for this workload has to be
+shape-adaptive (a measured band that covers arbitrary widths) or target the incremental path's own
+cost (KV restaging, restore, partial-chunk replay).
+
 ## Limitations
 
 * One artifact (IQ4_XS) and one table; the IQ3_S artifact, host/disk expert placement, Vision,
@@ -144,8 +176,9 @@ chunk-4096 difference (−4.5% prefill for `all`) is the size and direction of t
   cell shows a first-run position effect that a larger balanced block would have to absorb.
 * Greedy 128-token continuations only: no sampling law, no tool use, no agentic session, no
   perplexity or long-position numerics. Byte-identical greedy text is a smoke check.
-* The gain is prefill-only here. No cached-continuation, divergence or restore cell was run, so
-  this is not yet evidence for the primary "time to a solved task" metric.
+* The gain is cold-prefill-only. The cached and incremental cells above are inside noise and no
+  tuned route executes in them, so this is not evidence for the primary "time to a solved task"
+  metric. Restore from an evicted image, prefix cache misses and compaction were not exercised.
 
 ## Next
 
