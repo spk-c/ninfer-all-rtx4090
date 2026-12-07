@@ -126,7 +126,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 5.2 Fuse expert down with fixed contribution | P1 | not started | |
 | 5.3 Fuse GDN output normalization | P3 | not started | |
 | 6.1 Capacity vs submitted chunk size | P1 | in progress | 16,384-token pairs: chunk 1,024 base 7,249 tok/s with the profile **+2.01%** (2/3 pairs), chunk 2,048 base **8,007** with **+2.97%** (3/3) — so 2,048 prefills 10% faster than 1,024 in base mode. The 4,096 row is **unmeasured**: its base arm read 4,847 and then, across six gated attempts, 4,888 / 319 / 6,844 / 6,773 / 6,765 / 6,913 — the whole machine had entered the degraded regime, so further runs measure the machine rather than the engine |
-| 6.2 Select qualified kernels by work and budget | P1 | not started | |
+| 6.2 Select qualified kernels by work and budget | P1 | not started | a memory-aware chunk needs a per-chunk cost model, and the honest way to get one is measurement; today an over-large chunk fails with an OOM message that names `--prefill-chunk`. Both the model and the retry ladder are unmeasured until the host can run again |
 | 7.1 Price draft length by committed tokens | P1 | decided | fixed 2/4/6/7 measured across three workloads (wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%); K7 −3.0% against the default; the automatic rule was implemented, measured and removed after it lost 7.8% on a short reply |
 | 7.2 Verification critical path, backend choice | P1 | not started | |
 | 8.1 Continuation restore and divergent edits | P1 | decided against | the image store is write-only in this workload: `state_transfers.d2h.count = 6`, `state_operations.restores = 0` over a whole cached-turn run. What pays is not storing — the store-gain policy (−81% of store time) and the store guard (−15% on a return) |
@@ -463,6 +463,17 @@ The three kernel files this session touched were read line by line:
   prompt chunk and a decode stay distinguishable.
 
 No defects found.
+
+### Why memory-aware prefill chunks are not implemented yet
+
+Roadmap 6.2 asks the engine to pick kernels and chunk widths from work and budget. The width half needs
+a per-chunk cost model, and the engine has no such model: it sizes buffers from `prefill_chunk` and
+fails at construction when they do not fit, with a message that names the flag. Building the model from
+the allocator (try a width, catch the failure, step down) is the obvious alternative, but the
+construction path throws a plain `runtime_error` for every cause, so a retry ladder cannot tell "does
+not fit" from "the artifact is broken" without string matching — and choosing between the two ways of
+getting the model is itself a measurement question. It stays unstarted, with that reason, rather than
+shipped as a guess.
 
 ### The three open cells are one command, behind the gate
 
