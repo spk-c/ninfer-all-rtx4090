@@ -114,7 +114,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 0.2 Attribute the critical path and ablate switches | P0 | in progress | coverage measured; per-replay attribution, request-phase spans and a repeated A/B remain |
 | 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done; corpus PPL, sampling laws and agentic quality open |
 | 9.2 Grade functional code and tool-use outcomes | P0 | not started | |
-| 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe` implemented: bf16 284.8 / fp16 302.1 / fp16-acc 290.9 TFLOP/s, s8 602.2 TOP/s, outputs exact, verdict indeterminate without labelled boards |
+| 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe`: bf16 286.1 / fp16 309.8 / fp16-acc 303.7 TFLOP/s, s8 607.3 TOP/s, all exact; paired ratios bf16/s8 0.520, fp16/s8 0.516; verdict indeterminate without labelled boards; GPU CTest still to add |
 | 1.2 Cache measured capabilities | P1 | not started | |
 | 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
 | 2.2 Identify limiting instruction/memory level | P2 | not started | |
@@ -269,8 +269,14 @@ against its closed form before timing, nine intervals of eight launches per mode
 **bf16 284.8**, **fp16 302.1**, fp16-accumulate 290.9 TFLOP/s, **s8 602.2 TOP/s**, all exact — in
 line with this line's earlier independent numbers (BF16 GEMM 260–304 TFLOP/s, raw S8 636.9 TOP/s).
 Verdict **indeterminate by construction**: classification needs labelled stock and high-rate boards
-(`--probe-reference`), so without them the stock plan stays. Dispersion 5.5–17% is clock movement,
-and stratifying or interleaving an affected/control pair is the remaining 1.1 work.
+(`--probe-reference`), so without them the stock plan stays.
+
+**Paired ratios** were added to make the measurement clock-insensitive: each sample times the
+affected and control half back to back (four launches a half, order alternating between samples).
+On this card **bf16/s8 = 0.520** and **fp16/s8 = 0.516** against the 0.50 the instruction shapes
+predict, and the ratio's dispersion fell from 19% to **10.6–12.3%** once the halves were lengthened
+and alternated. The ratio is what a band should be fitted on; the residual spread needs clock
+telemetry to stratify, and the bands need labelled boards.
 
 ### Route decision table (this session's evidence)
 
