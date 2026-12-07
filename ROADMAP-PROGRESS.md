@@ -421,9 +421,12 @@ tok/s, so this width carries roughly 7% run-to-run spread — far more than the 
 2048 and 4096 — and a three-pair design cannot resolve anything here. `HC_TUNE` therefore has no
 measurable effect, and any future chunk-1024 claim needs many more pairs.
 
-That closes the attribution: of the eight switches, only `HC_FUSE` (+2.97% at 204K, +1.25% at 16K) and
-`SPARSE_TUNE` (+1.19% at 204K) are demonstrated, `UNLOCK_LT` is marginal (+0.28%), and
-`FIXED_TUNE`, `MOE_TUNE` and `HC_TUNE` show nothing where they run.
+**And one interaction this attribution nearly lost.** Trimming the candidate profile to the switches
+that fire at chunk 4096 — {SPARSE_TUNE, HC_FUSE} — drops the gain to **+0.14%** at 204K, where the
+four-switch bundle gave +3.1%: `HC_TUNE`'s own tiles never run at that width, but its presence gates
+the fused path. Restoring it gives **+3.74% and +5.88%** over two pairs. The profile is therefore
+{SPARSE_TUNE, HC_TUNE, HC_FUSE}, only `FIXED_TUNE` left it, and `HC_TUNE`'s ledger row records both
+halves: nothing measurable from its own tiles, decisive effect from its presence.
 
 ### MOE_TUNE isolated: no measurable effect
 

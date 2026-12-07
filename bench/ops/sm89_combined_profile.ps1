@@ -16,7 +16,10 @@ $exact=@('FIXED_TUNE','SPARSE_TUNE','SPARSE_STREAM_TUNE','HC_TUNE','HC_FUSE')
 # Every switch the production path was measured to execute (docs/performance/rtx4090-dispatch-coverage-2026-12-07.md).
 # MMQ_TUNE and SPARSE_STREAM_TUNE are absent: no real call shape reaches either, so carrying them
 # in a profile only misdescribes what ran.
-$winner=@('FIXED_TUNE','SPARSE_TUNE','HC_TUNE','HC_FUSE')
+# FIXED_TUNE has no call at chunk 4096 and no measured effect anywhere, so it left the bundle.
+# HC_TUNE stays although its own tiles do not fire there: dropping it costs the fused path its gain
+# (measured: 8,480.0 against 8,467.9 tok/s without it, where the full bundle gave +3.1%).
+$winner=@('SPARSE_TUNE','HC_TUNE','HC_FUSE')
 $enabled=switch($Mode){
  'base' {}
  'lt' {'UNLOCK_LT'}

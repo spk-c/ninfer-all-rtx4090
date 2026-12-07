@@ -877,7 +877,7 @@ Every "off" default here is an opt-in flag, as the roadmap's release gate requir
 | `HC_FUSE` alone | fused hyper-connection norm + inject | **+2.97%** at 204K; **+1.25%** at 16K on chunk 1024, 8/8 pairs positive; logits bit-identical at 159,088 tokens | candidate |
 | `SPARSE_TUNE` alone | sparse-attention tier list | **+1.19%** at 204K | candidate |
 | `UNLOCK_LT` alone | tensor-core LT projections | +0.28% at 204K | negligible, no action |
-| `FIXED_TUNE` alone | fixed-reduction variants | **0.0%** at 16K on chunk 1024 (7,305.0 against 7,306.5) | leave off |
+| `FIXED_TUNE` alone | fixed-reduction variants | **0.0%** at 16K on chunk 1024 (7,305.0 against 7,306.5), and no call at all at chunk 4096 | removed from the candidate profile |
 | `MMQ_TUNE`, `SPARSE_STREAM_TUNE` | quantized matrix / streaming tiles | **zero calls executed** at every chunk width | retired with evidence |
 | `MOE_TUNE` | MoE tile shapes | 394 calls at chunk 2048, and isolating it there over three pairs gives **+4.2%, −1.2%, −4.8%** of prefill (16,384 tokens) with identical decode and draft counts — a spread wider than any effect | no measurable effect, leave off |
 | selective staging | copies only the pages a call reads | **−25%** on a 57-token incremental turn, neutral on wide calls; union measured at 1 page for decode against hundreds for a chunk | opt-in, token gate stays |
@@ -1015,7 +1015,7 @@ draft counts and greedy text were unchanged in every cell unless noted.
 | `SPARSE_TUNE` | executes at the chunk width | **+1.19%** at 204,000 | 2 rounds | candidate, opt-in |
 | `FIXED_TUNE` | executes at T≤1024 | **0.0%** at 16,384, chunk 1024 | 2 pairs | executes, no gain: leave off |
 | `UNLOCK_LT` | 3–5 calls per request | +0.28% at 204,000 (inside noise) | 2 rounds | no value at this volume: leave off |
-| `HC_TUNE` | hyper-connection tiles, 713 calls at chunk 1024 | **+0.4%, +7.1%, −6.5%** over three pairs, base arm spanning 8,008–8,542 tok/s | leave off; chunk 1024 carries ~7% spread, so it needs many more pairs than 4096 does |
+| `HC_TUNE` | hyper-connection tiles, and a gate on the fused path | its own tiles: 713 calls at chunk 1024 give **+0.4%, +7.1%, −6.5%** over three pairs with the base arm spanning 8,008–8,542 tok/s. Its presence: dropping it from the profile costs the fused path its whole gain — **+0.14%** at 204K against **+3.74% and +5.88%** with it | **kept in the profile** as the gate; its own tiles show nothing measurable |
 | `MOE_TUNE` | only at chunk 512/2048 | not isolated | — | unmeasured: leave off |
 | `MMQ_TUNE` | **zero** at every width | — | ledger, 3 chunk widths | retire from the profile |
 | `SPARSE_STREAM_TUNE` | **zero** at every width | — | ledger, 3 chunk widths | retire from the profile |
