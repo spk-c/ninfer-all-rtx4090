@@ -306,8 +306,12 @@ and 33.53 fixed 7; 128-token decode **323.9 ms** against 336.3 and 328.2; 32-tok
 submitted. Threshold checked on both sides: at 64 tokens both widths are identical (176.7 ms, 84
 drafted — `round_drafts` caps the round by what the row needs), at 96 the policy takes seven (126
 drafted against 114) for 237.6 ms against 242.5, and a 256-token reply runs 601.5 ms (425.6 tok/s).
-Opt-in because its premise is that the requested budget predicts the reply (a short answer to a large
-request pays the width-7 penalty, at most 1.5% measured), and concurrency above one is uncovered.
+Two alternative rules were implemented and measured: the budget still remaining agrees inside the
+1.5% spread (116.3 / 325.8 ms), while widening only after 32 tokens of output drafted exactly what
+fixed 6 drafts (162) because its gate never fires before a 128-token reply is spent, and gives only
+1%. Both were reverted; the whole-budget rule stays. Opt-in because its premise is that the requested
+budget predicts the reply (a short answer to a large request pays the width-7 penalty, at most 1.5%
+measured), and concurrency above one is uncovered.
 
 ### Read-only throughput probe (1.1, partial)
 

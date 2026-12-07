@@ -672,6 +672,20 @@ needs — so the choice cannot hurt there. At 96 tokens the policy takes seven (
 | 128 | 336.3 ms | 328.2 ms | **323.9 ms** (seven) |
 | 256 | — | — | 601.5 ms (seven) |
 
+Two alternatives to the budget test were implemented and measured against it, two runs a cell:
+
+| rule | 32 tokens | 128 tokens |
+|---|---:|---:|
+| the reply's whole budget (kept) | 117.2 ms | **323.9 ms** |
+| the budget still remaining | 116.3 ms | 325.8 ms |
+| widening only after 32 tokens of output | 117.3 ms | 332.9 ms |
+
+The remaining-budget rule agrees with the kept one inside the 1.5% run-to-run spread. The
+progress-gated rule does not: on a 128-token reply it drafted 162 tokens — exactly what fixed 6
+drafts — because the 32-token gate and the 96-token budget test are never both true before the reply
+is spent, so it delivers only the 1% a mixed-width round gives. Both alternatives were reverted
+rather than kept as untested code paths.
+
 The policy is left **opt-in**: its premise is that the requested budget predicts the reply, so a
 caller who asks for thousands of tokens and gets a thirty-token answer pays the width-7 penalty on
 that answer — 1.5% at worst here, and nothing at 64 tokens — and neither concurrency above one nor
