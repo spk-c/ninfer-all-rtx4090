@@ -916,8 +916,12 @@ the capacity effect 6.1 asks about: the narrower width runs more chunks and enga
 less per call.
 
 The 4,096 row is not usable: its base arm fell to 4,847 tok/s where the same cell normally reads about
-8,900, so the +42.7% outlier is a degraded baseline rather than a gain. That row needs a clean re-run
-before anything is claimed about width 4,096 versus 2,048.
+8,900, so the +42.7% outlier is a degraded baseline rather than a gain. A retry with a base gate of
+8,500 tok/s could not get one either — six attempts read 4,888, **319**, 6,844, 6,773, 6,765 and 6,913
+— so by then the whole machine had entered that regime and further runs would measure the machine, not
+the engine. The row stays unmeasured, and the practical gate for future runs is the one the protocol
+already names: a 16,384-token base arm must read about 8,900 tok/s, or the machine is not in a state
+worth measuring.
 
 ## Switch and knob ledger
 

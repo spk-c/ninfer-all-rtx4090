@@ -125,7 +125,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 5.1 Consume HC gate logits in the up projection | P1 | not started | |
 | 5.2 Fuse expert down with fixed contribution | P1 | not started | |
 | 5.3 Fuse GDN output normalization | P3 | not started | |
-| 6.1 Capacity vs submitted chunk size | P1 | in progress | 16,384-token pairs: chunk 1,024 base 7,249 tok/s with the profile **+2.01%** (2/3 pairs), chunk 2,048 base **8,007** with **+2.97%** (3/3) — so 2,048 prefills 10% faster than 1,024 in base mode. The 4,096 row is contaminated (base 4,847 against the usual 8,900) and needs a clean re-run |
+| 6.1 Capacity vs submitted chunk size | P1 | in progress | 16,384-token pairs: chunk 1,024 base 7,249 tok/s with the profile **+2.01%** (2/3 pairs), chunk 2,048 base **8,007** with **+2.97%** (3/3) — so 2,048 prefills 10% faster than 1,024 in base mode. The 4,096 row is **unmeasured**: its base arm read 4,847 and then, across six gated attempts, 4,888 / 319 / 6,844 / 6,773 / 6,765 / 6,913 — the whole machine had entered the degraded regime, so further runs measure the machine rather than the engine |
 | 6.2 Select qualified kernels by work and budget | P1 | not started | |
 | 7.1 Price draft length by committed tokens | P1 | decided | fixed 2/4/6/7 measured across three workloads (wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%); K7 −3.0% against the default; the automatic rule was implemented, measured and removed after it lost 7.8% on a short reply |
 | 7.2 Verification critical path, backend choice | P1 | not started | |
