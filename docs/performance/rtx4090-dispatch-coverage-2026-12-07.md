@@ -59,6 +59,17 @@ Both are reverted; the kernel carries a comment saying so, and prefill is back t
 constraint for the next attempt is therefore concrete — a device-side histogram over the right array,
 with no synchronisation in the hot path — instead of an open question.
 
+## Engram row waits are hidden where they exist (roadmap 8.2)
+
+The table's rows only need hiding when they are not in memory. The executor says so explicitly: it builds
+`NgramDraftPrefetch` only when `residency != Ram` (`executor.cpp` line 3361), and `hint_next` returns
+immediately under the same condition (line 4196), prefetching deferred rows otherwise. The target
+configuration holds the table in RAM (10,986 MiB), so for every cell in this report there are no row waits
+to hide, and for `disk` or `ram-hot` the prefetch is the mechanism that hides them.
+
+So 8.2 is provided, and it is idle in the shapes measured here. A disk-residency cell would be the place to
+test whether the prefetch actually covers the waits; no such cell exists in this report.
+
 ## The dense tile question, answered (roadmap 4.2)
 
 The catalog now carries the four column tiles the dense kernel can force, and the calibrator sweeps them
