@@ -377,6 +377,15 @@ Twenty consecutive 64-token appends at a 200,000-token history are identical und
 slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
 benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
 
+### Vision qualified (first cell of the session)
+
+`--vision --vision-residency resident` plus a 1,320-byte PNG with a red square: prompt 102 tokens,
+24 generated, 133–191 ms wall, and `reasoning_content` reads "the square is clearly red" — the tower
+path works end to end. `content` is empty because the artifact reasons by default and the 24-token
+budget went to the reasoning channel; a caller budgets for it or sets
+`--default-reasoning-effort none`. Without `--vision` the server answers
+`HTTP 400 | vision disabled`, which is the correct default for a text workload.
+
 ### Corrected: the "FP16 collapse" was overlapping servers
 
 Three runs from a clean GPU (no other server; 549–551 MiB of the card in use) give **8,946, 8,951 and

@@ -807,6 +807,24 @@ at 32K and 204K, so **int8 streaming is fine and fp16 streaming is not**, at rou
 the resident cost where a two-byte element would explain two. FP16 long context is therefore unusable
 on this path, independent of the draft-width work, which has no FP16 long-context number.
 
+## Vision, qualified end to end
+
+The artifact carries a Vision tower and the server leaves it off until asked: a chat request with an
+image is rejected `HTTP 400 | vision disabled` unless `--vision` (here with
+`--vision-residency resident`) is given. With it on, a generated 256×256 PNG with a red square — 1,320
+bytes, sent as a data URL — produces:
+
+```
+prompt_tokens=102 completion_tokens=24 wall_ms=133
+message={"content":"", "reasoning_content":"The user wants the color of the square in one word.
+         Looking at the image, the square is clearly red. The", "role":"assistant"}
+```
+
+The tower path works: 102 prompt tokens for the image and the question, 133–191 ms of wall time, and
+the model names the colour correctly. `content` is empty only because this artifact reasons by
+default and the 24-token budget went to `reasoning_content` — a caller either budgets for the
+reasoning or sets `--default-reasoning-effort none`, which is what the other harnesses here do.
+
 ## FP16 KV at long context, and the width policy under it
 
 Re-measured with the corrected method — one server at a time, a clean GPU confirmed with
