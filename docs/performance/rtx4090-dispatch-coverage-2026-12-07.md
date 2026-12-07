@@ -96,7 +96,7 @@ Hits are launches of the experimental kernel in one 8,192-token request plus the
 |---|---|---|---|---|
 | `UNLOCK_LT` | 0 of 648 calls | 5 hits of 360 | 3 hits of 216 | `n∈{2048,4096}` and the m==1024 ⇒ n=k=4096 clause; the only eligible shape is the BF16 (m,2048,2048) projection |
 | `MMQ_TUNE` | 0 of 1,436 | 0 of 869 | 0 of 591 | the table names (rows 2048,k 512) and (rows 1024,k 2048); production is rows 256…8192 with k 2048/4096/10240 |
-| `MOE_TUNE` | 0 of 4,704 | 394 gate/up of 2,832 | 0 of 1,896 | routed gate/up columns must be 16 or 64; down (q4_k) has no key; the shared expert runs one pair per token |
+| `MOE_TUNE` | 0 of 4,704 (2,352 after the launch fix) | 394 gate/up of 2,832 | 0 of 1,896 | routed gate/up columns must be 16 or 64; down (q4_k) has no key; the shared expert runs one pair per token |
 | `FIXED_TUNE` | 706 of 784 | 197 shared of 472 | 0 of 316 | routed needs T∈{128,512,1024}, shared needs T∈{512,1024,2048}; at T=4096 neither matches |
 | `SPARSE_TUNE` | 83 at T=1024 | 47 at T=2048 | 29 at T=4096 | T must be 128/1024/2048 (or 4096 at shift 6) with 2 KV heads, unsplit, 8 query heads per KV head |
 | `SPARSE_STREAM_TUNE` | 0 | 0 | 0 | every shift-2 call is a decode or verification of 1–7 tokens; the switch's list starts at 128 |
