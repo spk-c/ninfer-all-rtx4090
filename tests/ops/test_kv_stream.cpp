@@ -399,9 +399,7 @@ int run_selective_stage(KvCacheStorage storage, std::uint32_t seed) {
     cudaStream_t stream = nullptr;
     CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     std::mt19937 random(seed);
-    const std::size_t host_bytes = std::size_t(row_bytes(layer.specs[0])) * kPage * kKvHeads *
-                                   std::size_t(layer.pages);
-    (void)host_bytes;
+
     for (std::size_t i = 0; i < layer.host.size(); ++i) {
         auto* bytes = static_cast<std::uint8_t*>(layer.host[i]->data());
         const std::size_t count = row_bytes(layer.specs[i]) * kPage * kKvHeads *
@@ -424,11 +422,22 @@ int run_selective_stage(KvCacheStorage storage, std::uint32_t seed) {
     const Tensor selected_t(selected.p, DType::I32, {kTop, 1});
     const Tensor counts_t(count_buf.p, DType::I32, {1});
     const Tensor first_t(first_buf.p, DType::I32, {1});
+    // The device-side union counter must report exactly the pages marked above, which is what the
+    // engine records and what a gate on this path would read.
+    DeviceBuffer union_buffer(sizeof(int));
+    CUDA_CHECK(cudaMemsetAsync(union_buffer.p, 0, sizeof(int), stream));
     ops::kv_stream_stage_selected(first_t, selected_t, counts_t, layer.host_view,
-                                  layer.resident_view, visited.p, stream);
+                                  layer.resident_view, visited.p, stream,
+                                  static_cast<int*>(union_buffer.p));
     CUDA_CHECK(cudaStreamSynchronize(stream));
     const std::set<int> staged_pages{0, 7, 32, position / kPage};
     int failures = 0;
+    const auto counted = from_device<std::int32_t>(union_buffer.p, 1);
+    if (counted[0] != static_cast<std::int32_t>(staged_pages.size())) {
+        std::cerr << "selective staging " << storage_name(storage) << ": union counter reads "
+                  << counted[0] << " pages, " << staged_pages.size() << " were marked\n";
+        ++failures;
+    }
     for (std::size_t i = 0; i < layer.specs.size() && failures == 0; ++i) {
         const std::size_t page_bytes = row_bytes(layer.specs[i]) * kPage * kKvHeads;
         const std::size_t plane_bytes = page_bytes * std::size_t(layer.pages);
