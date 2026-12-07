@@ -322,6 +322,13 @@ policy-off (70/70, 124.3/125.4 ms) and a single request still widens (175 drafte
 answer to a large request pays the width-7 penalty, at most 1.5% measured), and another artifact is
 uncovered.
 
+**Corrected by instrumentation:** a 32-token reply at a 131,072-token prompt reports `steps=6` every
+round, so the rule does engage; the 42 drafts both arms show is seven six-wide rounds against six
+seven-wide ones, the same total, and a draft count cannot separate the widths when the round counts
+differ by one. That cell does show the rule's cost there: one extra round, decode 102.5 ms against
+fixed seven's 95.5 in int8 and 112.7 against 105.3 in fp16 — 3–7% the wrong way, where it was
+slightly ahead at a 204,000-token prompt.
+
 ### Read-only throughput probe (1.1, partial)
 
 `ninfer-calibrate --probe` rates the arithmetic regime with register-resident warp MMA: eight
