@@ -74,7 +74,7 @@ def main() -> None:
     if files:
         subprocess.run(
             [
-                "/usr/bin/clang-format",
+                "clang-format",
                 "-i",
                 "--style=file",
                 "--fallback-style=none",
