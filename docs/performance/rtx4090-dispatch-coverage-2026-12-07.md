@@ -59,6 +59,16 @@ Both are reverted; the kernel carries a comment saying so, and prefill is back t
 constraint for the next attempt is therefore concrete — a device-side histogram over the right array,
 with no synchronisation in the hot path — instead of an open question.
 
+## Why 5.1 is not worth building (roadmap 5.1)
+
+The hyper-connection fusion would fold the silu and the sigmoid-weighted mix into one dense GEMM's epilogue.
+The profiler already bounds what that can win, because a fusion can only remove the passes it absorbs:
+`hc_mix_kernel` measured **2.2 % of kernel time**, `hc_low_kernel` does not reach the top eighteen, and the
+two dense GEMMs it would replace are 3.9 % together. So the upper bound is about 2–3 % of kernel time, which
+is roughly **1.5–2 % of wall time** — on the threshold, in exchange for replacing a cuBLAS call with a
+hand-written tiled GEMM and an epilogue. Under the 2 % rule that is recorded rather than built, and the
+number above is why.
+
 ## Engram row waits are hidden where they exist (roadmap 8.2)
 
 The table's rows only need hiding when they are not in memory. The executor says so explicitly: it builds
