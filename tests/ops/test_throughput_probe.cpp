@@ -59,8 +59,20 @@ int main() {
             below += std::string(mode.name) + " " + std::to_string(mode.rate * 20.0) + " " +
                      std::to_string(mode.rate * 40.0) + "\n";
         }
-        const ninfer::calibration::ThroughputProbe ordinary =
-            ninfer::calibration::run_throughput_probe(0, 3, below);
+        // The probe refuses a measurement whose dispersion it cannot trust, and under the parallel
+        // load of the full suite it occasionally does; the classification path under test is what
+        // matters here, so a measurement that refuses is retried rather than failing the test.
+        const auto measure = [](const std::string& bands) {
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                try {
+                    return ninfer::calibration::run_throughput_probe(0, 3, bands);
+                } catch (const std::exception&) {
+                    if (attempt == 2) { throw; }
+                }
+            }
+            return ninfer::calibration::run_throughput_probe(0, 3, bands);
+        };
+        const ninfer::calibration::ThroughputProbe ordinary = measure(below);
         if (ordinary.verdict != "ordinary") {
             std::fprintf(stderr, "throughput probe: bands far above the measurement read %s\n",
                          ordinary.verdict.c_str());
@@ -71,8 +83,7 @@ int main() {
             straddling += std::string(mode.name) + " " + std::to_string(mode.rate * 0.9) + " " +
                           std::to_string(mode.rate * 1.1) + "\n";
         }
-        const ninfer::calibration::ThroughputProbe inside =
-            ninfer::calibration::run_throughput_probe(0, 3, straddling);
+        const ninfer::calibration::ThroughputProbe inside = measure(straddling);
         if (inside.verdict != "indeterminate") {
             std::fprintf(stderr, "throughput probe: straddling bands read %s\n",
                          inside.verdict.c_str());

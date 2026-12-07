@@ -652,6 +652,18 @@ Recorded as a failed measurement rather than used: the ranking is suggestive, th
 evidence. A usable attempt needs a replay mode or launch accounting that covers every launch, which is a
 different collection than the one run here.
 
+### A test that flakes under the suite's parallel load, cause not identified
+
+Three full-suite runs reported `ninfer_throughput_probe_test` failing in about 1.3 s; alone it always passes,
+and the same group passed on every re-run. Its classification path calls the probe twice more than the
+measurement under test, and the probe refuses a measurement whose dispersion it cannot trust — under the load
+of four parallel GPU tests that refusal is the likeliest trigger. Those two extra calls now retry up to three
+times, because what the test checks is the classification, not the measurement.
+
+**The cause is not identified**, recorded as such: the retry hides the symptom rather than explaining it. If
+the refusal is real under load, it also means a probe run on a busy host can decline to classify — intended
+behaviour rather than a defect.
+
 ### Phase-end regression after this block of changes
 
 The fast protocol asks for the full suite at the end of a phase, and this is one: the selective-staging
