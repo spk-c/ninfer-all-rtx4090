@@ -112,7 +112,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 |---|---|---|---|
 | 0.1 Reproduce exact binaries and dormant behavior | P0 | in progress | Windows/13.4/89 build, smoke and route identity done; other toolkits/OS and the package matrix open |
 | 0.2 Attribute the critical path and ablate switches | P0 | in progress | coverage measured; per-replay attribution, request-phase spans and a repeated A/B remain |
-| 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done; corpus PPL, sampling laws and agentic quality open |
+| 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done, and **corpus perplexity is identical** with the candidate profile on two domains (1.875260 against 1.875260 over 64,898 tokens; 10.387290 against 10.387290 over 65,484), scoring 1.1–1.2% faster; sampling laws and agentic quality open |
 | 9.2 Grade functional code and tool-use outcomes | P0 | not started | |
 | 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe`: bf16 ~286 / fp16 ~285–310 / fp16-acc ~299–304 TFLOP/s, s8 ~605–607 TOP/s, all exact; paired ratios bf16/s8 0.514, fp16/s8 0.509; verdict indeterminate without labelled boards; CTest added (skips with 77 without a device) |
 | 1.2 Cache measured capabilities | P1 | done for this card | `--probe-out PATH` writes the measurement as JSON and `--probe-baseline PATH` compares a later run against it, mode by mode, against the larger measured spread — measured: bf16 +0.8% inside a 4.2% band, fp16 +0.4% inside 8.7%, fp16-accumulate −5.2% inside 11.6%, s8 −0.3% inside 4.5%, verdict "unchanged". That is a same-card change detector; it still refuses to classify a regime without labelled boards |
@@ -440,6 +440,14 @@ degraded period it still reads **bf16 290.5 TFLOP/s, fp16 290.0, fp16-accumulate
 with every output exact and ratios 0.524/0.490 — the same rates as the morning. So the 22% loss in
 prefill is not in the tensor pipes, which is further evidence that it is machine state rather than the
 engine, and it is the first thing this probe has paid for.
+
+### Corpus perplexity: bit-identical, and faster
+
+Two corpus domains, base against the candidate profile: `ninfer/00.txt` 1.875260 against **1.875260**
+(64,898 tokens, 3,083 against 3,117 tok/s) and `pg19/00.txt` 10.387290 against **10.387290** (65,484
+tokens, 3,243 against 3,283 tok/s). Identical to six decimals on 130,382 scored tokens, and the
+candidate scores 1.1–1.2% faster. That is a stronger check than the logprob parity the session already
+had, because the corpus is held out and scored end to end.
 
 ### Review of the kernel edits: correct
 

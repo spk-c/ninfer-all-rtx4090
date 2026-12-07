@@ -1073,6 +1073,22 @@ regime a number came from; nothing measured after 15:40 is compared against a mo
 cells that could not be measured at all are named in the blocked list rather than filled with a
 degraded baseline.
 
+## Corpus perplexity: the profile changes no output (roadmap 9.1)
+
+Two corpus domains scored with the base profile and with the candidate profile
+(`SPARSE_TUNE`, `HC_TUNE`, `HC_FUSE`), same artifact, int8 KV, context/stride 4096/2048, n-gram table in
+RAM, experts on the device:
+
+| corpus | tokens | base PPL | candidate PPL | base rate | candidate rate |
+|---|---:|---:|---:|---:|---:|
+| `ninfer/00.txt` | 64,898 | 1.875260 | **1.875260** | 3,083 tok/s | 3,117 tok/s |
+| `pg19/00.txt` | 65,484 | 10.387290 | **10.387290** | 3,243 tok/s | 3,283 tok/s |
+
+Identical to six decimals on both domains — 130,382 scored tokens — where the earlier check compared
+logprobs on eval requests. This is the strongest quality evidence the profile has: it does not perturb
+the model's distribution, and it scores 1.1–1.2% faster while doing so. The perplexity tool's own prompt
+chunk is 1,024, which is also the width the candidate's fused hyper-connection path was widened to.
+
 ## Verification
 
 The full suite passes: four numbered ranges under a 90 s per-test timeout give 100% for tests 1–180 and
