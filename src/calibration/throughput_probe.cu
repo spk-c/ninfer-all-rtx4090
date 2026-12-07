@@ -224,6 +224,63 @@ void measure(const ModeSpec& spec, int device, int repeats, ThroughputMode& out)
     out.checked   = checked;
 }
 
+// An affected/control pair timed back to back inside one interval: the ratio inherits whatever
+// clock the card is at, so it separates a rate regime from a boost ramp.
+template <int Affected, int Control>
+void measure_ratio(const ModeSpec& affected, const ModeSpec& control, int device, int repeats,
+                   ThroughputRatio& out) {
+    int sm_count = 0;
+    CUDA_CHECK(cudaDeviceGetAttribute(&sm_count, cudaDevAttrMultiProcessorCount, device));
+    const int blocks        = sm_count * kWaves;
+    const std::size_t count = static_cast<std::size_t>(blocks) * kThreads * (kChains * 4);
+    unsigned* a_buffer      = nullptr;
+    unsigned* b_buffer      = nullptr;
+    CUDA_CHECK(cudaMalloc(&a_buffer, count * sizeof(unsigned)));
+    CUDA_CHECK(cudaMalloc(&b_buffer, count * sizeof(unsigned)));
+    cudaEvent_t start = nullptr, stop = nullptr;
+    CUDA_CHECK(cudaEventCreate(&start));
+    CUDA_CHECK(cudaEventCreate(&stop));
+    constexpr int kHalf = 4; // a longer half-interval, and the order alternates below
+    std::vector<double> ratios;
+    ratios.reserve(static_cast<std::size_t>(repeats));
+    for (int r = 0; r < repeats; ++r) {
+        // Alternating order: a clock step between the halves then averages out over the samples.
+        const bool affected_first = (r % 2) == 0;
+        float affected_ms = 0.0F, control_ms = 0.0F;
+        const auto time_half = [&](bool affected_half, float& ms) {
+            CUDA_CHECK(cudaEventRecord(start));
+            for (int j = 0; j < kHalf; ++j) {
+                if (affected_half) {
+                    probe_kernel<Affected><<<blocks, kThreads>>>(a_buffer, affected.rounds);
+                } else {
+                    probe_kernel<Control><<<blocks, kThreads>>>(b_buffer, control.rounds);
+                }
+            }
+            CUDA_CHECK(cudaEventRecord(stop));
+            CUDA_CHECK(cudaEventSynchronize(stop));
+            CUDA_CHECK(cudaEventElapsedTime(&ms, start, stop));
+        };
+        time_half(affected_first, affected_first ? affected_ms : control_ms);
+        time_half(!affected_first, affected_first ? control_ms : affected_ms);
+        if (control_ms <= 0.0F || affected_ms <= 0.0F) { continue; }
+        const double affected_ops =
+            2.0 * 16 * 8 * affected.k * kChains * affected.rounds * (kThreads / 32) *
+            static_cast<double>(sm_count) * kWaves / (affected_ms * 1e6);
+        const double control_ops =
+            2.0 * 16 * 8 * control.k * kChains * control.rounds * (kThreads / 32) *
+            static_cast<double>(sm_count) * kWaves / (control_ms * 1e6);
+        ratios.push_back(affected_ops / control_ops);
+    }
+    CUDA_CHECK(cudaEventDestroy(start));
+    CUDA_CHECK(cudaEventDestroy(stop));
+    CUDA_CHECK(cudaFree(a_buffer));
+    CUDA_CHECK(cudaFree(b_buffer));
+    if (ratios.empty()) { return; }
+    std::sort(ratios.begin(), ratios.end());
+    out.value  = ratios[ratios.size() / 2];
+    out.spread = out.value > 0.0 ? (ratios.back() - ratios.front()) / out.value : 0.0;
+}
+
 // "<mode> <ordinary> <high>" lines. A mode without one cannot be classified.
 std::map<std::string, std::pair<double, double>> parse_reference(const std::string& text) {
     std::map<std::string, std::pair<double, double>> out;
@@ -261,6 +318,15 @@ ThroughputProbe run_throughput_probe(int device, int repeats, const std::string&
     measure<2>(kModes[2], device, repeats, fp16h);
     measure<3>(kModes[3], device, repeats, s8);
     probe.modes = {bf16, fp16, fp16h, s8};
+
+    // Paired ratios: the same intervals, so the clock cancels.
+    ThroughputRatio bf16_over_s8;
+    bf16_over_s8.name = "bf16/s8";
+    measure_ratio<0, 3>(kModes[0], kModes[3], device, repeats, bf16_over_s8);
+    ThroughputRatio fp16_over_s8;
+    fp16_over_s8.name = "fp16/s8";
+    measure_ratio<1, 3>(kModes[1], kModes[3], device, repeats, fp16_over_s8);
+    probe.ratios = {bf16_over_s8, fp16_over_s8};
 
     const auto bands = parse_reference(reference);
     std::vector<std::string> classified;
@@ -320,6 +386,10 @@ std::string format_throughput_probe(const ThroughputProbe& probe) {
         out << "  " << mode.name << ": " << mode.rate << (integer ? " TOP/s" : " TFLOP/s")
             << ", median " << mode.median_ms << " ms, spread " << (100.0 * mode.spread)
             << "%, outputs " << (mode.checked ? "exact" : "NOT checked") << "\n";
+    }
+    for (const ThroughputRatio& ratio : probe.ratios) {
+        out << "  ratio " << ratio.name << ": " << ratio.value << ", spread "
+            << (100.0 * ratio.spread) << "%\n";
     }
     out << "  verdict: " << probe.verdict << " (" << probe.rationale << ")\n";
     return out.str();

@@ -490,16 +490,26 @@ sampled over nine independent intervals of eight launches.
 
 ```
 throughput probe | NVIDIA GeForce RTX 4090 | SMs 128 | max clock 2535 MHz
-  bf16xf32: 284.839 TFLOP/s, median 2.89509 ms, spread 11.8476%, outputs exact
-  fp16xf32: 302.08 TFLOP/s, median 2.72986 ms, spread 5.51575%, outputs exact
-  fp16xf16: 290.92 TFLOP/s, median 0.708644 ms, spread 17.0382%, outputs exact
-  s8xs32: 602.183 TOP/s, median 2.73882 ms, spread 7.6544%, outputs exact
+  bf16xf32: 286.103 TFLOP/s, median 2.88229 ms, spread 12.6369%, outputs exact
+  fp16xf32: 309.79 TFLOP/s, median 2.66191 ms, spread 6.21675%, outputs exact
+  fp16xf16: 303.66 TFLOP/s, median 0.678912 ms, spread 14.0819%, outputs exact
+  s8xs32: 607.32 TOP/s, median 2.71565 ms, spread 8.602%, outputs exact
+  ratio bf16/s8: 0.520246, spread 12.3278%
+  ratio fp16/s8: 0.515996, spread 10.6059%
   verdict: indeterminate (no labelled reference bands: a stock card must stay on the stock plan)
 ```
 
+The **paired ratios** are the quantity to fit a band on: each sample times the affected and the
+control half back to back (four launches each, order alternating between samples), so whatever clock
+the card sits at cancels. Both land on 0.52 against the 0.50 the instruction shapes predict — an
+affected/control pair behaves exactly as the raw issue rate implies — and their dispersion fell from
+19% to 10.6–12.3% once the halves were lengthened and alternated. That is still not a classifier:
+the remaining spread needs clock telemetry to stratify, and the bands themselves need labelled
+boards.
+
 The absolute rates sit where this line's earlier independent measurements put the card (BF16
 8192-cubed GEMM 260–304 TFLOP/s, raw S8 MMA 636.9 TOP/s), and the FP16-accumulate control lands
-below the FP32-accumulating forms as the external pair predicts. The verdict is **indeterminate by
+close to the FP32-accumulating forms rather than above them. The verdict is **indeterminate by
 construction**: a classification needs labelled stock and high-rate boards, and
 `--probe-reference FILE` takes them as `<mode> <ordinary> <high>` lines, classifying a mode only
 when it lies clear of both bands and refusing every other case. Without labels the probe cannot and

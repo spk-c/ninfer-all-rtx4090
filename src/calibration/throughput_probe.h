@@ -24,12 +24,21 @@ struct ThroughputMode {
     bool checked     = false; // every output element equalled its closed form
 };
 
+// An affected/control pair measured inside the same interval: a ratio is robust to the clock ramp
+// that moves the absolute rates between samples, so it is the quantity a band should be fitted on.
+struct ThroughputRatio {
+    const char* name = ""; // "bf16/s8", "fp16/s8"
+    double value     = 0.0;
+    double spread    = 0.0; // (max - min) / median over the paired samples
+};
+
 struct ThroughputProbe {
     int device           = 0;
     std::string name;         // the device's reported name
     int sm_count         = 0;
     int max_clock_mhz    = 0;
     std::vector<ThroughputMode> modes;
+    std::vector<ThroughputRatio> ratios;
     std::string verdict;      // "ordinary" | "high" | "indeterminate"
     std::string rationale;
 };
