@@ -1194,13 +1194,13 @@ and it is why the placement flags are a memory decision with no quality dimensio
 ## The drafter changes the speed and nothing else (roadmap 9.1)
 
 `bench/ops/spec_exactness.ps1` asks the same three questions of a greedy decoder twice — once with no
-drafter and once with `--spec dflash2 --draft-tokens 6 --draft-min-p 0.6` — and compares the answers:
+drafter and once with one (`--spec dflash2` or `--spec mtp`, `--draft-tokens 6 --draft-min-p 0.6`) — and
+compares the answers. Both drafters give the same result:
 
-```
-prompt 1: identical=True
-prompt 2: identical=True
-prompt 3: identical=True
-```
+| drafter | prompt 1 | prompt 2 | prompt 3 |
+|---|---|---|---|
+| `dflash2` | identical | identical | identical |
+| `mtp` | identical | identical | identical |
 
 Verification accepts only what the target model would have produced itself, so a greedy answer must not
 depend on whether a drafter proposed tokens. Three prompts at 48 tokens each is a law check, not a

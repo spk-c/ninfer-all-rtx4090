@@ -5,6 +5,7 @@ param(
     [string]$Runtime = "C:\coding\ninfer-sm89-unlock\build-134\apps\ninfer-serve.exe",
     [string]$ModelPath = "C:\coding\ninfer-all\runtime\models\Qwen4-Heretic-UD-IQ4_XS-v2-denseonly-Vision-MTP-DFlash2-Q8_0.ninfer",
     [string]$NgramPath = "C:\coding\ninfer-all\runtime\models\Qwen4-35B-A3B-ngram-table-IQ4_NL-ninfer-v3.ninfer",
+    [string]$Spec = "dflash2",
     [int]$Port = 18094
 )
 $ErrorActionPreference = 'Stop'
@@ -42,7 +43,7 @@ function Run-Arm([string]$spec) {
     return ,$answers
 }
 $plain = Run-Arm "none"
-$drafted = Run-Arm "dflash2"
+$drafted = Run-Arm $Spec
 for ($i = 0; $i -lt $prompts.Count; $i++) {
     $same = $plain[$i] -eq $drafted[$i]
     Write-Output ("prompt " + ($i + 1) + ": identical=" + $same)
