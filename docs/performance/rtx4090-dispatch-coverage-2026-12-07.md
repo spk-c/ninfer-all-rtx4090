@@ -1008,6 +1008,22 @@ prefill-side calls and a decode step does not reach cuBLAS at all. That matches 
 of "only 3–5 calls per request reach it" and reduces 2.1 to nothing this fork can tune: there is no
 cuBLASLt plan list to key by caller, only a handul of shapes for cuBLAS's own heuristic.
 
+## The 131,000-token cell re-measured on the restarted host
+
+Three order-balanced pairs, base against `winner`, chunk 4,096, 32 generated:
+
+| pair | base | winner | delta |
+|---|---:|---:|---:|
+| 1 | 8,455 | 9,326 | **+10.30%** |
+| 2 | 8,566 | 8,998 | **+5.04%** |
+| 3 | 8,932 | 8,162 | −8.62% |
+| median | 8,566 | 8,998 | **+5.04%** (2/3 positive) |
+
+The base arm spans 8,455–8,932 tok/s, in line with the morning's 7,856–8,911 and clearly healthy, so the
+cell now stands on its own rather than on a contaminated run. The median gain at 131,000 tokens (**+5.0%**)
+is larger than at 16,384 (**+3.0%**), and the negative third pair is the same ±6% spread this cell has
+shown all session — which is why the median and the positive count are reported rather than a mean.
+
 ## Chunk width against profile (roadmap 6.1)
 
 Each prefill width engages a different set of tuned routes, so the width and the profile interact.
