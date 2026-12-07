@@ -277,8 +277,28 @@ twelve-task suite, multi-turn tool error/retry, compaction and branch restore.
 Blocking a default: Linux/12.9, stock card, Vision/restore, other caches at long context, TP,
 concurrency > 1, endurance, energy, and the agentic task suite.
 
+### The state store dominates the incremental turn (measured)
+
+`state_transfers.*.seconds` was never filled: `store_image`/`restore_stored` counted bytes only. Now
+timed. At a 200,000-token history: image **store 9.10 GB / 0.870 s** (10.5 GB/s), 4.55 GB / 0.729 s,
+**restore 2.27 GB / 0.096 s** (24 GB/s). Per request, TTFT − prefill = 0.005 s (append),
+0.331 s (diverging edit), 0.466 s (return), 0.731 s (98,450-token displacement) — those gaps are
+the stores. The stored payload is **>4× the session's nominal 2.05 GB of INT8 KV**, so auditing what
+an image contains is the next lead, followed by a policy that stores less often.
+
+### The state store dominates the incremental turn (measured)
+
+`state_transfers.*.seconds` was never filled: `store_image`/`restore_stored` counted bytes only. Now
+timed. At a 200,000-token history: image **store 9.10 GB / 0.870 s** (10.5 GB/s), 4.55 GB / 0.729 s,
+**restore 2.27 GB / 0.096 s** (24 GB/s). Per request, TTFT − prefill = 0.005 s (append),
+0.331 s (diverging edit), 0.466 s (return), 0.731 s (98,450-token displacement) — those gaps are
+the stores. The stored payload is **>4× the session's nominal 2.05 GB of INT8 KV**, so auditing what
+an image contains is the next lead, followed by a policy that stores less often.
+
 ## Next actionable steps
 
+0. Audit what a context image contains (9.10 GB stored for a 2.05 GB INT8 KV) and whether every
+   turn must store one; it is now the largest measured component of an incremental turn.
 1. Qualify selective staging (roadmap 3.2) beyond INT8/DFlash2: BF16 and FP16 caches, MTP widths,
    Vision and a restored image, pool exhaustion, and tensor parallelism; then decide whether it can
    be a default or must stay opt-in. Also count the union size on the device for the ledger.
