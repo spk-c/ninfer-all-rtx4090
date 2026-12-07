@@ -127,7 +127,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 5.3 Fuse GDN output normalization | P3 | not started | |
 | 6.1 Capacity vs submitted chunk size | P1 | not started | route-set disjointness is direct evidence for 6.1 |
 | 6.2 Select qualified kernels by work and budget | P1 | not started | |
-| 7.1 Price draft length by committed tokens | P1 | not started | |
+| 7.1 Price draft length by committed tokens | P1 | in progress | measured K2/K4/K6/K7 on the agentic suite: wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%; K7 is −3.0% against the default K6, deterministic between rounds |
 | 7.2 Verification critical path, backend choice | P1 | not started | |
 | 8.1 Continuation restore and divergent edits | P1 | not started | |
 | 8.2 Hide Engram row waits | P2 | not started | |
@@ -260,6 +260,15 @@ tok/s, identical 3,968/9,876 drafts), 95.8% of 297,010 prompt tokens served from
 ~70 ms.
 Not covered: functional correctness of the generated code, HumanEval/MBPP, the historical
 twelve-task suite, multi-turn tool error/retry, compaction and branch restore.
+
+### Draft width by wall time (7.1, partial)
+
+Six-task agentic suite at a 146,315-token context, DFlash2 widths 2/4/6/7 (two rounds at 2/4/6, three
+at 7; draft counts identical between rounds): wall **36.93 / 35.45 / 34.58 / 33.53 s**, acceptance
+**68.9 / 51.0 / 40.2 / 35.7%**, decode median flat at 210–218 tok/s. Wider drafts win because they
+need fewer verification rounds (1,172 at K2 against 802 at K7) for more committed tokens, so
+acceptance is the wrong objective. **K7 is −3.0% against the default K6** with identical submitted
+results; not changed as a default, pending prose/short-reply traffic and the stochastic strata.
 
 ### Read-only throughput probe (1.1, partial)
 

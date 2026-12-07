@@ -12,6 +12,7 @@ ap.add_argument("--mode",choices=["base","exact","winner"],required=True)
 ap.add_argument("--selective-stage",action="store_true",help="enable NINFER_KV_SELECTIVE_STAGE for this arm")
 ap.add_argument("--chunk",type=int,default=4096)
 ap.add_argument("--fixture-lines",type=int,default=600,help="lines of unrelated repository context")
+ap.add_argument("--draft-tokens",type=int,default=6,help="DFlash2 drafts a round (1..7)")
 args=ap.parse_args()
 out=P(args.output);out.mkdir(parents=True,exist_ok=True)
 tasks=json.loads(P(args.tasks).read_text(encoding="utf-8-sig"))[:args.count]
@@ -46,7 +47,7 @@ tools=[
 system="You are a coding agent working in a simulated Python repository. Use tools, not prose, to read issue.md and implementation.py, then write the full corrected implementation.py, call check_syntax, and submit. Only modify implementation.py. Use standard library only. Never read arbitrary paths, run shell commands or invoke external services. Hidden functional tests are unavailable. A syntax pass is not a functional pass."
 # Deterministic unrelated repository-like context, not hidden cases. Long enough to reach a full 4096 prefill chunk.
 fixture="\n".join(f"def fixture_{i}(value): return (value * {i%97+1} + {i%123}) % 65521 # unchanged helper {i}" for i in range(args.fixture_lines))
-cmd=[str(P(args.runtime).resolve()),args.model,"--ngram-table",args.ngram,"--model-id","qwen4-35b-a3b","--host","127.0.0.1","--port",str(port),"--device","0","--max-context","204800","--max-concurrency","1","--prefill-chunk",str(args.chunk),"--kv-dtype","int8","--kv-resident","32768","--expert-residency","device","--ngram-residency","ram","--host-cache-mib","20480","--device-profile","auto","--spec","dflash2","--draft-tokens","6","--draft-min-p","0.6","--cuda-graph","--default-reasoning-effort","none","--log-level","info","--log-colours","off","--log-stats-panel","off"]
+cmd=[str(P(args.runtime).resolve()),args.model,"--ngram-table",args.ngram,"--model-id","qwen4-35b-a3b","--host","127.0.0.1","--port",str(port),"--device","0","--max-context","204800","--max-concurrency","1","--prefill-chunk",str(args.chunk),"--kv-dtype","int8","--kv-resident","32768","--expert-residency","device","--ngram-residency","ram","--host-cache-mib","20480","--device-profile","auto","--spec","dflash2","--draft-tokens",str(args.draft_tokens),"--draft-min-p","0.6","--cuda-graph","--default-reasoning-effort","none","--log-level","info","--log-colours","off","--log-stats-panel","off"]
 ensure_idle()
 path_out=out/f"{mode}.jsonl"
 if path_out.exists():raise FileExistsError(path_out)

@@ -530,6 +530,30 @@ labels: bands far above the measurement read `ordinary`, bands that straddle it 
 bands at all refuse. That is the property a stock card depends on — a 10% noisy sample cannot
 promote it past a band, and a fast card still needs its labels to be told apart.
 
+## Draft width on task traffic
+
+The bounded agentic suite ran at four DFlash2 widths, six tasks per round, 146,315-token repository
+context, two rounds at K2/K4/K6 and three at K7. The draft/accepted counts repeat exactly between
+rounds, so the comparison is deterministic rather than a sample:
+
+| drafts a round | wall total | vs K6 | decode median | accepted / proposed |
+|---:|---:|---:|---:|---|
+| 2 | 36.93 s | +6.8% | 213.9 tok/s | 1,616 / 2,344 (68.9%) |
+| 4 | 35.45 s | +2.5% | 217.7 tok/s | 1,867 / 3,660 (51.0%) |
+| **6 (default)** | **34.58 s** | — | 213.5 tok/s | 1,984 / 4,938 (40.2%) |
+| **7** | **33.53 s** | **−3.0%** | 210.4 tok/s | 2,005 / 5,614 (35.7%) |
+
+Acceptance falls monotonically with width — 69% at K2 to 36% at K7 — and wall time falls with it.
+The reason is rounds: K2 spends 1,172 verification rounds to commit 1,616 drafted tokens, K7 spends
+802 to commit 2,005, and the per-round cost (target verification, commit, graph launch) is what a
+task pays. **Acceptance is therefore the wrong objective on this workload**, and the width should be
+chosen by committed tokens per round and wall time, which is what roadmap 7.1 asks for.
+
+K7 is −3.0% against the default K6 with identical submitted results, so it is a candidate default
+change; it is not changed here. What it needs: prose and short-reply traffic, where a wide draft
+proposes more tokens that a low-survival run rejects, plus the stochastic-quality and tool-call
+strata the release contract lists.
+
 ## Route decision table
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
