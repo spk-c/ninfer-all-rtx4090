@@ -144,7 +144,16 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 
 ## Failed experiments and causes
 
-None yet on this branch this session.
+* **Selective staging's first mapping (round 4).** The mark kernel treated the indexer's output as
+  positions; it holds four-position block indices, so it marked a quarter of the pages the attention
+  reads. The op test encoded the same mistake and passed. Detection: a profile arm combining the
+  switch with the tuned sparse kernel produced a different response hash; isolating
+  `base`+selective against `winner`+contiguous showed the switches were innocent. Fixed in
+  `1f01cfb71`, and all numbers from the buggy build are withdrawn from the report.
+  **Do not reuse** `build-unlock/ab-winner/`, `ab-isolate/`, `ab-c1024-hc/`,
+  `ab-attr-204k/` or `cached/{S*,T*,B*}` timing rows as evidence for selective staging; they
+  predate the fix. (`ab-c1024-hc` and `ab-attr-204k` ran *without* selective staging and remain
+  valid for the hyper-connection and sparse claims.)
 
 ## Benchmark results
 
