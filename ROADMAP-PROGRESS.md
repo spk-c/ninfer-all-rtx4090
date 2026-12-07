@@ -311,6 +311,9 @@ Two alternative rules were implemented and measured: the budget still remaining 
 fixed 6 drafts (162) because its gate never fires before a 128-token reply is spent, and gives only
 1%. Both were reverted; the whole-budget rule stays.
 
+With `--adaptive-mtp` set the policy stays out (the controller owns the width): 128 tokens draft 145
+and take 365.9 ms, the controller's result, not the policy's 175 and 322.4.
+
 A **concurrent server must not use it**: two requests at once to `--max-concurrency 2` made the lone
 first round widen before its peer joined (66 drafted against 70, 128.7/129.9 ms against 124.5/124.4).
 The choice is now gated on `--max-concurrency 1`; under the gate the same pair is identical to
@@ -366,6 +369,14 @@ Twenty consecutive 64-token appends at a 200,000-token history are identical und
 57 computed tokens and 130 ms of prefill per turn, 2.60 s against 2.61 s of prompt time. One live
 slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
 benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
+
+### Open stability finding: FP16 KV at 131,072 tokens
+
+The reply-width cell at `--kv-dtype fp16`, a 131,072-token prompt and 128 generated tokens closes the
+connection mid-request (client: "the remote host closed the connection"). Not yet reproduced with the
+server's output captured, so its cause is unknown; no FP16 long-context number exists and the
+draft-width result is **not** shown to be FP16-independent. Next: reproduce with the server log, then
+decide whether the crash is the width policy's, the stage path's, or the store's.
 
 ### Store policy: low-gain images skipped (opt-in, implemented)
 

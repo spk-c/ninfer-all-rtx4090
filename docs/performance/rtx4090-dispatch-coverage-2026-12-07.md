@@ -693,10 +693,21 @@ against 124.5/124.4. The choice is now gated on `--max-concurrency 1`, and the s
 gate is identical to the policy-off run — 70/70 drafted, 124.3/125.4 ms — while a single request on
 a single-request server still widens (175 drafted) for **322.4 ms** at 128 tokens.
 
+With `--adaptive-mtp` also set, the policy stays out of the round (the controller owns the width): a
+128-token reply drafts 145 and takes 365.9 ms, the controller's own result, not the policy's 175 and
+322.4 ms.
+
 The policy is left **opt-in**: its premise is that the requested budget predicts the reply, so a
 caller who asks for thousands of tokens and gets a thirty-token answer pays the width-7 penalty on
 that answer — 1.5% at worst here, and nothing at 64 tokens — and another artifact has not been
 covered.
+
+**An uncovered stability finding.** The same 128-token cell on `--kv-dtype fp16` at a 131,072-token
+prompt does not complete: the server closes the connection mid-request and the client sees the
+remote host end it. That cell was meant to check whether the width gain carries into a wider KV
+format; instead it needs a reproduction with the server's own output captured before it can be
+called anything. No FP16 long-context measurement was taken, and nothing here says the draft-width
+result is FP16-independent.
 
 ## Route decision table
 
