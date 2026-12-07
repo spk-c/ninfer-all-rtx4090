@@ -1618,6 +1618,40 @@ the first six digits of each rate, which fails when the same value prints with d
 busier machine. The test now builds that document itself with the rates it wants, so it no longer depends
 on formatting at all. Verified: the test passes alone and in the group.
 
+## Release-gate summary for review
+
+What this branch would ship, and what is not verified. No merge and no Stable release has been made; this
+is the artefact for that decision.
+
+**Shipped as behaviour (on by default, with a documented switch to revert):**
+
+* **Page-selective KV staging** for calls of 1,024 tokens or fewer (`NINFER_KV_SELECTIVE_STAGE=0` pins the
+  contiguous copy): a cached turn on a 200,000-token history is **6.8 % faster** (median of three
+  order-balanced pairs, every pair better), perplexity identical to six decimals, and the ledger shows the
+  path engaged with no environment variable set.
+* **Diagnostics and instrumentation** that cost nothing when off: the dispatch ledger, the device headroom
+  report, the store-gain policy and store guard, the throughput probe with `--probe-out`/`--probe-baseline`,
+  the expert histogram, and the calibration catalog's dense-tile candidates.
+
+**Measured and recorded, not shipped as changes:** every experiment in this report — the switch bundle at
+16K, 131K and 500+ pairs of evidence, the attention candidates (split removal −16 % decode, empty-split exit
++0.09 %), the tensor-core offer (never ran on this card), the store policy numbers, the chunk ladder
+(2,048 > 1,024 by 15 %, 4,096 the widest measured), and the dense-tile sweep that confirmed the built-in
+choice.
+
+**Quality evidence:** teacher-forced logprob parity at 164K/199K, corpus perplexity identical on two domains
+and across all nine switch arms, per-KV-format cost (int8 +0.04 %), expert placement and CPU share neutral,
+both drafters exact for greedy, streamed KV output-neutral, prefix cache neutral and not stale, sampling
+laws, and a functional score of 10/10 on code and 4/4 on tool use.
+
+**Verified again at this gate:** **268 of 268 tests pass** (the two slow ones need 197.7 s and 116.6 s, above
+the grouped runner's 90 s limit and passing when given the time).
+
+**Not verified, with the prerequisite named:** 204,000-token cells on a host that can hold them; tensor
+parallelism (a second GPU); Linux and CUDA 12.9; a stock card; 24-hour endurance and energy per token (the
+committed roadmap still asks for them); the disk-residency Engram prefetch; and a goodness-of-fit test of the
+sampling distributions.
+
 ## Verification
 
 The full suite passes: four numbered ranges under a 90 s per-test timeout give 100% for tests 1–180 and
