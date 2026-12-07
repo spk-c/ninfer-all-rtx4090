@@ -127,12 +127,12 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 5.3 Fuse GDN output normalization | P3 | not started | |
 | 6.1 Capacity vs submitted chunk size | P1 | not started | route-set disjointness is direct evidence for 6.1 |
 | 6.2 Select qualified kernels by work and budget | P1 | not started | |
-| 7.1 Price draft length by committed tokens | P1 | decided | measured fixed 2/4/6/7 across three workloads; the automatic rule was removed after it lost 7.8% on a short reply |
- measured K2/K4/K6/K7 on the agentic suite: wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%; K7 is −3.0% against the default K6, deterministic between rounds |
+| 7.1 Price draft length by committed tokens | P1 | decided | fixed 2/4/6/7 measured across three workloads (wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%); K7 −3.0% against the default; the automatic rule was implemented, measured and removed after it lost 7.8% on a short reply |
 | 7.2 Verification critical path, backend choice | P1 | not started | |
-| 8.1 Continuation restore and divergent edits | P1 | not started | |
+| 8.1 Continuation restore and divergent edits | P1 | decided against | the image store is write-only in this workload: `state_transfers.d2h.count = 6`, `state_operations.restores = 0` over a whole cached-turn run. What pays is not storing — the store-gain policy (−81% of store time) and the store guard (−15% on a return) |
 | 8.2 Hide Engram row waits | P2 | not started | |
-| 9.3 Stress mixed Vision, residency and energy | P0 | not started | |
+| 9.3 Stress mixed Vision, residency and energy | P0 | partial | Vision qualified end to end (102 prompt tokens, correct colour); residency runs at 96% of the card and stalls at 204,000 tokens; energy needs a meter |
+| 10.1 Integrate and qualify a release | P0 | not started | every candidate is opt-in; the switch ledger lists what each one measured |
 | 10.1 Integrate and qualify a release | P0 | blocked | needs accepted tasks through Phase 9 and release authorization |
 
 ## Implemented changes
