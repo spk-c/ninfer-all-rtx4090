@@ -133,16 +133,17 @@ tokens, DFlash2 K6:
 
 | Prompt | `base` prefill median | `all` prefill median | Paired median | Decode | Drafts | Text |
 |---:|---:|---:|---|---|---|---|
-| 16,384 | 8,319.1 | 8,802.6 | **+5.27%** (+3.25…+7.50) | unchanged | 91/210 | identical |
+| 16,384 | 8,723.5 | 9,079.8 | **+3.95%** (+3.85…+4.49, 6 pairs) | unchanged | 91/210 | identical |
 | 204,000 | 7,596.8 | 7,862.7 | **+3.40%** (+2.96…+3.55) | unchanged | 100/162 | identical |
 
 Attribution at 204,000 (2 order-reversed rounds each): `lt` +0.28%, `sparse` +1.19%, `hc`
 (`HC_FUSE` only at T=4096) +2.97%, `exact` +3.60%. The fused hyper-connection epilogue carries
 ~82% of the gain; the parts are sub-additive (4.44% of isolated parts ≠ 3.60% together).
 
-Caveats: the 16,384 cell is position-sensitive (the two rounds where `all` ran first report
-+4.15%/+3.25%, the two where `base` ran first +6.39%/+7.50%). Decode, draft acceptance and greedy
-text are unchanged, so this is a prefill-phase gain only — not yet evidence for time-to-solved-task.
+The 16,384 cell needed six interleaved pairs to settle: its first four pairs spanned +3.25…+7.50%
+by run order, and the six-pair block gives +3.85…+4.49% (median +3.95%), so the spread was
+position, not effect. Decode, draft acceptance and greedy text are unchanged, so this is a
+prefill-phase gain only — not yet evidence for time-to-solved-task.
 
 Cached/incremental turns (200,000-token history, `cache_prompt=true`, two order-reversed rounds
 per arm): cold is 2.5–3.4% faster for `hc`/`all` (reproducing the 204,000 result); the 64-token

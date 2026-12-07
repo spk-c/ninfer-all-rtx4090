@@ -83,14 +83,14 @@ tokens. Paired within a round, so each pair ran back to back on one host.
 
 | Prompt | `base` prefill median (range) | `all` prefill median (range) | Paired `all`−`base` | Decode median | Drafts | Text |
 |---:|---:|---:|---|---:|---|---|
-| 16,384 | 8,319.1 (8,222.2–8,490.2) | 8,802.6 (8,669.5–8,845.4) | +6.39%, +4.15%, +7.50%, +3.25%; median **+5.27%** | 354.9 / 355.0 | 91/210 both | identical |
-| 204,000 | 7,596.8 (7,592.3–7,637.9) | 7,862.7 (7,842.9–7,867.4) | +2.96%, +3.25%, +3.54%, +3.55%; median **+3.40%** | 381.9 / 381.7 | 100/162 both | identical |
+| 16,384 | 8,723.5 (8,682.5–8,770.4) | 9,079.8 (9,054.4–9,112.2) | +3.92, +3.98, +4.49, +3.90, +3.85, +4.24%; median **+3.95%** | 354.8 / 354.0 | 91/210 both | identical |
+| 204,000 | 7,596.8 (7,592.3–7,637.9) | 7,862.7 (7,842.9–7,867.4) | +2.96, +3.25, +3.54, +3.55%; median **+3.40%** | 381.9 / 381.7 | 100/162 both | identical |
 
-The 204,000-token cell is tight and order-insensitive. The 16,384-token cell is not: the two
-rounds where `all` ran first report +4.15% and +3.25%, the two where `base` ran first +6.39% and
-+7.50%, so roughly 2–4 points of the 16K delta is first-run position rather than the switches.
-Decode rate, draft counts and generated text are unchanged in both cells, consistent with the
-coverage tables: at chunk 4096 the changed routes are all prefill-side.
+The 16,384-token cell started as four pairs whose deltas spanned +3.25% to +7.50% depending on
+which arm ran first; six pairs in an interleaved ABBA order (three each way) collapsed that to
++3.85…+4.49% with median +3.95%, so the earlier spread was position, not effect. The 204,000-token
+cell was tight from the start. Decode rate, draft counts and generated text are unchanged in both
+cells, consistent with the coverage tables: at chunk 4096 the changed routes are all prefill-side.
 
 ## Which route produces the 204,000-token gain
 
