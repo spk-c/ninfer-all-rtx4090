@@ -23,8 +23,29 @@ milestone.
   Host medians were 8.329 ms per round, 1.566 ms for target submission, 5.119 ms
   in stream wait and 0.190 ms for commit submission. The target's projected GPU
   span had a 6.698 ms median. Projections may overlap host intervals and these
-  mixed-fixture medians are not additive. The 16K/200K traces for fixed DFlash2
-  and MTP are still needed before choosing an optimization.
+  mixed-fixture medians are not additive.
+- The production serving trace used one request per cell, the primary artifact,
+  INT8 KV, 4,096-token chunks, CUDA Graphs, device experts, RAM n-gram and
+  128 generated tokens with fixed K7. Graceful shutdown preserved GPU activity,
+  which was missing when the first server trace was terminated abruptly.
+  The reports are under `build-134/qwen4-{dflash2,mtp}-{16k,200k}-graceful.nsys-rep`.
+
+  | Backend | Prompt tokens | Traced rounds | Median host round | Median projected target GPU span | Request decode |
+  |---|---:|---:|---:|---:|---:|
+  | DFlash2 | 16,384 | 23 | 11.908 ms | 10.186 ms | 265.4 ms |
+  | MTP | 16,384 | 41 | 12.005 ms | 8.739 ms | 488.9 ms |
+  | DFlash2 | 200,000 | 27 | 13.330 ms | 11.608 ms | 344.5 ms |
+  | MTP | 200,000 | 45 | 13.890 ms | 10.184 ms | 635.0 ms |
+
+  The trace includes the first speculative round during the first-token interval
+  as well as decode. The target span dominates all four cells. These captures
+  attribute work and do not satisfy the balanced A/B promotion gate.
+- The combined-profile runner now clears inherited selective-staging overrides for
+  the engine-default arm, gives that arm a separate output tag, and records the
+  actual configured context ceiling. The 16K smoke started with an inherited
+  override, removed it, and recorded `unset` and 204,800 in the result. Its base
+  model answered the incidental Python XOR check incorrectly (27 instead of 15);
+  this was a single baseline response, not a paired quality result.
 - Both the standalone CLI and Engine enter `calibrate_device_routes`, which removes the
   current device's installed profile before its first measurement. The Engine's explicit
   calibration mode also bypasses disk selection. A sweep can use prerequisite routes measured
