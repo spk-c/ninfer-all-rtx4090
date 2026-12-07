@@ -270,8 +270,12 @@ need fewer verification rounds (1,172 at K2 against 802 at K7) for more committe
 acceptance is the wrong objective. **K7 is −3.0% against the default K6** with identical submitted
 results. A second, decode-dominated cell agrees: at a 204,000-token prompt generating 128 tokens, the
 decode median is **269.8 / 337.2 / 381.6 / 390.6 tok/s** for K2/K4/K6/K7 (+2.4% for K7 over K6) with
-prefill unchanged at 7,512–7,579 tok/s. Two independent workloads agree, so K7 is a well-supported
-candidate; it stays opt-in pending short replies (32 tokens) and the stochastic strata.
+prefill unchanged at 7,512–7,579 tok/s. Two independent workloads agree, so K7 looked like a well-supported
+candidate. The short-reply cell then decided against a default change: at a 204,000-token prompt
+generating 32 tokens the decode phase takes **138.5 / 122.8 / 118.5 / 120.2 ms** for K2/K4/K6/K7 —
+K7 proposes 70 drafts to commit the same 21 tokens K6 commits with 60, so it is 1.4% slower. **The
+default stays 6**; the three cells (agentic wall, 128-token decode, 32-token decode) show a fixed
+width cannot win all three, and they are the inputs a length-adaptive controller needs.
 
 ### Read-only throughput probe (1.1, partial)
 

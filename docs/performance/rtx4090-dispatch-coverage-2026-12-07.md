@@ -569,9 +569,32 @@ Two independent workloads — a five-call agentic task on a 146K context and a 1
 time), with prefill unchanged. K2 costs 31% of the decode rate, which is the cost of pricing drafts
 by acceptance rather than by committed tokens and rounds.
 
-Short replies (32 tokens) and stochastic sampling are still unmeasured, and they are where a wider
-draft could lose: the fixed per-round cost dominates most there, but a run that rejects every
-proposal pays a wider verification for nothing.
+The short-reply cell is where a wide draft loses. At a 204,000-token prompt generating 32 tokens,
+two runs per width, the decode phase takes:
+
+| drafts a round | decode ms (runs) | median | accepted / proposed |
+|---:|---|---:|---|
+| 2 | 137.1, 139.8 ms | 138.5 ms | 17 / 26 |
+| 4 | 122.3, 123.2 ms | 122.8 ms | 20 / 40 |
+| **6 (default)** | 117.4, 119.5 ms | **118.5 ms** | 21 / 60 |
+| 7 | 120.8, 119.6 ms | 120.2 ms | 21 / 70 |
+
+K7 proposes 70 drafts to commit 21 tokens where K6 proposes 60 for the same 21, and the extra
+verification is not repaid: **K7 is 1.4% slower, K4 3.6% and K2 16.9%**. So the width is
+workload-dependent in a specific way — wider pays when the reply is long enough for the round
+savings to outweigh the extra proposals, and at 32 tokens it does not.
+
+**Disposition: the default stays 6.** Across the three cells the picture is:
+
+| workload | K2 | K4 | K6 | K7 |
+|---|---:|---:|---:|---:|
+| agentic task, 146K context, ≈300-token replies | +6.8% | +2.5% | — | **−3.0%** |
+| decode 128 tokens at 204K | −29.1% | −11.6% | — | **+2.4%** |
+| decode 32 tokens at 204K | −14.4% | −3.6% | — | −1.4% |
+
+A fixed width cannot win all three; 6 is the best fixed choice, and the adaptive controller roadmap
+7.1 asks for should pick 7 for long replies and 6 for short ones. These three cells give it the
+inputs and the control.
 
 ## Route decision table
 

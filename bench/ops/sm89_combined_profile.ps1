@@ -1,10 +1,10 @@
-param([ValidateSet("dflash2","mtp","none")][string]$Spec="dflash2",[ValidateSet("base","lt","mmq","moe","exact","all","exact-moe","exact-lt","exact-mmq","hc","sparse","fixed","winner")][string]$Mode="base",[string]$Lengths="16384",[int]$Chunk=1024,[string]$Round="A",[switch]$SelectiveStage,[int]$DraftTokens=6,[Parameter(Mandatory=$true)][string]$Runtime,[Parameter(Mandatory=$true)][string]$ModelPath,[Parameter(Mandatory=$true)][string]$NgramPath,[Parameter(Mandatory=$true)][string]$OutputDir)
+param([ValidateSet("dflash2","mtp","none")][string]$Spec="dflash2",[ValidateSet("base","lt","mmq","moe","exact","all","exact-moe","exact-lt","exact-mmq","hc","sparse","fixed","winner")][string]$Mode="base",[string]$Lengths="16384",[int]$Chunk=1024,[string]$Round="A",[switch]$SelectiveStage,[int]$DraftTokens=6,[int]$Generate=128,[Parameter(Mandatory=$true)][string]$Runtime,[Parameter(Mandatory=$true)][string]$ModelPath,[Parameter(Mandatory=$true)][string]$NgramPath,[Parameter(Mandatory=$true)][string]$OutputDir)
 $ErrorActionPreference='Stop'
 $bin=(Resolve-Path -LiteralPath $Runtime).Path
 $dir=[IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Force $dir | Out-Null
 $selective = if ($SelectiveStage) { '1' } else { '0' }
-$tag="$Round-$Spec-$Mode-c$Chunk-k$DraftTokens-sel$selective"
+$tag="$Round-$Spec-$Mode-c$Chunk-k$DraftTokens-g$Generate-sel$selective"
 $port=18080
 if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){throw 'Benchmark port occupied'}
 if(Get-Process ninfer,ninfer-serve -ErrorAction SilentlyContinue){throw 'Another NInfer process is running; will not stop it'}
@@ -75,7 +75,7 @@ try{
   $ids=@($all[0..($n-$suffix.Count-1)])+@($suffix)
   $gpuBefore=(& nvidia-smi --query-gpu=memory.used,power.draw,temperature.gpu --format=csv,noheader|Out-String).Trim()
   $sw=[Diagnostics.Stopwatch]::StartNew()
-  $r=Post '/completion' @{prompt=$ids;n_predict=128;temperature=0;seed=123;cache_prompt=$false;ignore_eos=$true} 550
+  $r=Post '/completion' @{prompt=$ids;n_predict=$Generate;temperature=0;seed=123;cache_prompt=$false;ignore_eos=$true} 550
   $sw.Stop()
   $gpuAfter=(& nvidia-smi --query-gpu=memory.used,power.draw,temperature.gpu --format=csv,noheader|Out-String).Trim()
   Save @{mode=$Mode;flags=$settings;spec=$Spec;chunk=$Chunk;configured_context=204800;requested_prompt_tokens=$n;wall_seconds=$sw.Elapsed.TotalSeconds;gpu_before=$gpuBefore;gpu_after=$gpuAfter;response=$r} "$dir\$tag-$n.json"
