@@ -413,6 +413,13 @@ is the right shape of rule. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### Switch and knob ledger (release-gate artefact)
+
+The report now carries one table with a row per switch this session touched — effect, where it was
+measured, and disposition — including the retired pair (`MMQ_TUNE`, `SPARSE_STREAM_TUNE`: zero calls),
+`FIXED_TUNE` (0.0%, left off), `UNLOCK_LT` (+0.28%, no action), the removed reply-width rule, and
+`--adaptive-mtp` (not recommended). Every optimisation row stays off by default.
+
 ### Vision qualified (first cell of the session)
 
 `--vision --vision-residency resident` plus a 1,320-byte PNG with a red square: prompt 102 tokens,
