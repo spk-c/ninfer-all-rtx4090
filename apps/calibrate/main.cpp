@@ -4,6 +4,7 @@
 // compiled table.
 
 #include "calibration/device_calibration.h"
+#include "calibration/throughput_probe.h"
 #include "calibration/route_catalog.h"
 #include "core/device_launch.h"
 #include "core/io_priority.h"
@@ -32,6 +33,7 @@ namespace {
         "usage: %s [--config FILE] [--device N] [--out PATH] [--print] [--repeat N]\n"
         "          [--margin F] [--no-ternary] [--no-groupwise] [--no-nvfp4] [--no-attention]\n"
         "          [--no-linear-attention] [--only PREFIX] [--detail] [--quiet]\n"
+        "          [--probe] [--probe-reference PATH] [--probe-repeat N]\n"
         "  Times every route a device profile can steer on this GPU and stores the profile\n"
         "  at PATH (default: $NINFER_DEVICE_PROFILES, else the user cache), stamped with\n"
         "  this build's route catalog. --only limits it to the route keys starting with\n"
@@ -48,6 +50,9 @@ struct Arguments {
     std::filesystem::path out;
     bool print = false;
     bool quiet = false;
+    bool probe = false;                  // rate the arithmetic regime and exit
+    std::string probe_reference;         // "<mode> <ordinary> <high>" lines, optional
+    int probe_repeat = 7;
     ninfer::calibration::CalibrationOptions options;
 };
 
@@ -82,6 +87,12 @@ Arguments parse_arguments(const std::vector<std::string>& arguments,
             out.options.repeat = std::max(3, std::atoi(value()));
         } else if (arg == "--margin") {
             out.options.margin = std::atof(value());
+        } else if (arg == "--probe") {
+            out.probe = true;
+        } else if (arg == "--probe-reference") {
+            out.probe_reference = value();
+        } else if (arg == "--probe-repeat") {
+            out.probe_repeat = std::max(3, std::atoi(value()));
         } else if (arg == "--only") {
             out.options.only = value();
         } else {
@@ -113,6 +124,14 @@ int main(int argc, char** argv) {
     ninfer::calibration::CalibrationOptions& options = arguments.options;
     try {
         CUDA_CHECK(cudaSetDevice(device));
+        if (arguments.probe) {
+            // Read-only: rate the arithmetic regime, print it and stop before any profile work.
+            const ninfer::calibration::ThroughputProbe probe =
+                ninfer::calibration::run_throughput_probe(device, arguments.probe_repeat,
+                                                          arguments.probe_reference);
+            std::fputs(ninfer::calibration::format_throughput_probe(probe).c_str(), stdout);
+            return 0;
+        }
         cudaDeviceProp properties{};
         CUDA_CHECK(cudaGetDeviceProperties(&properties, device));
         if (!arguments.quiet) {

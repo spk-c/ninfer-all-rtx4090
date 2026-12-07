@@ -481,6 +481,34 @@ It is a *time-to-submit* measurement with syntax-only scoring — it says nothin
 implementations are correct, which needs a functional harness that executes candidate code in an
 isolated worker.
 
+## Read-only throughput probe (roadmap 1.1)
+
+`ninfer-calibrate --probe` now rates the arithmetic regime with dense, register-resident warp MMA:
+eight independent accumulator chains per warp, 12 blocks per SM (the SM's whole 1,536-thread warp
+budget), four modes, every output checked against its closed form before any timing, and each mode
+sampled over nine independent intervals of eight launches.
+
+```
+throughput probe | NVIDIA GeForce RTX 4090 | SMs 128 | max clock 2535 MHz
+  bf16xf32: 284.839 TFLOP/s, median 2.89509 ms, spread 11.8476%, outputs exact
+  fp16xf32: 302.08 TFLOP/s, median 2.72986 ms, spread 5.51575%, outputs exact
+  fp16xf16: 290.92 TFLOP/s, median 0.708644 ms, spread 17.0382%, outputs exact
+  s8xs32: 602.183 TOP/s, median 2.73882 ms, spread 7.6544%, outputs exact
+  verdict: indeterminate (no labelled reference bands: a stock card must stay on the stock plan)
+```
+
+The absolute rates sit where this line's earlier independent measurements put the card (BF16
+8192-cubed GEMM 260–304 TFLOP/s, raw S8 MMA 636.9 TOP/s), and the FP16-accumulate control lands
+below the FP32-accumulating forms as the external pair predicts. The verdict is **indeterminate by
+construction**: a classification needs labelled stock and high-rate boards, and
+`--probe-reference FILE` takes them as `<mode> <ordinary> <high>` lines, classifying a mode only
+when it lies clear of both bands and refusing every other case. Without labels the probe cannot and
+must not route a card; it reports what it measured and leaves the stock plan in place.
+
+Dispersion is the weak point of the number, not of the check: 5.5–17% across nine samples, driven by
+clock movement on a stock 450 W limit. A qualification would stratify by clock or interleave an
+affected/control pair, which is the remaining design work in 1.1 and needs the labelled boards.
+
 ## Route decision table
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
