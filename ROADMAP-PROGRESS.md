@@ -441,6 +441,15 @@ with every output exact and ratios 0.524/0.490 — the same rates as the morning
 prefill is not in the tensor pipes, which is further evidence that it is machine state rather than the
 engine, and it is the first thing this probe has paid for.
 
+### GPU measurement is blocked: the host needs a restart
+
+Five calibration attempts across an hour read 6,844, 6,984, 6,970, 6,976 and then — on the fifth — the
+16,384-token request never returned at all: the run's log stops after the warm request, the JSON was
+never written, and the card afterwards sits at 14% utilisation and 52 W with 1,161 MiB in use and no
+engine process alive. Against 8,900 tok/s in the morning that is not a measurement I can take, so
+**every GPU cell stops here** until the host is restarted or moved. The cells that were waiting on it
+are chunk 4,096's third row, a fresh union distribution, and the 131,000-token re-check.
+
 ### The machine has not recovered (confirmed a third time), so measurement stops for now
 
 A calibration run at 16:40 read **6,970 tok/s** on the 16,384-token base arm, the same ~22% loss as at

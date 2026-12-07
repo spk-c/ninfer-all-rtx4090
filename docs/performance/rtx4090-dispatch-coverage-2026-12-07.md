@@ -946,7 +946,15 @@ the ledger records the reason a route declined as well as the launch it made, wh
 asked for — so those counts describe how often the route was *considered*, not executed.
 
 Only the MoE total moves — every launch had been recorded twice — while the matrix, fixed-reduction,
-hyper-connection, sparse and LT totals reproduce exactly. The coverage *conclusions* are unaffected
+hyper-connection, sparse and LT totals reproduce exactly.
+
+What each route's rows mean, for reading the counts: `mmq_matrix` = a dense GGUF product, tagged with
+the ggml type and whether a measured table chose the tile; `mmq_moe` = the same for routed experts,
+tagged with the type, whether the last tile takes a tail, and whether a table or calibration pinned it;
+`moe_fixed` = the fixed reduction's variant; `hyper_connection` = plain, grouped inject or fused
+norm+inject; `sparse_attention` = page shift in the high byte and whether the call split; `unlock_lt` =
+an outcome code (0 hit, 1 off, 2 geometry, 3 alignment, 4 capture, 5 no plan, 6 invalid, 7 submit
+failed) — so a row with a non-zero outcome is a decline, and the numbers above are all outcome 1. The coverage *conclusions* are unaffected
 (which routes run at which width, and that the tuned switch either fires or does not), but the MoE
 count in the tables above is halved and the numbers here supersede it.
 
@@ -1081,6 +1089,7 @@ piece rather than a vague one:
 | Linux + CUDA 12.9 | a Linux host with that toolkit | this build is Windows/WDDM, CUDA 13.4 |
 | a stock (non-unlocked) RTX 4090 | the card itself | every number here is from one unlocked card; the probe refuses to classify without labels |
 | 24-hour endurance, energy per token | a dedicated host and a power meter | not measured in any cell here |
+| any further GPU measurement this session | a restarted or replaced host | five calibrations over an hour read 6,844–6,984 tok/s against 8,900, and the fifth hung on its 16,384-token request |
 | functional agentic scoring (HumanEval/MBPP) | an isolated code executor | the suite here scores syntax and submission only |
 
 ## Vision, qualified end to end
