@@ -401,6 +401,22 @@ An earlier revision of this section said "9 GB, four times the nominal KV"; that
 four-store interval by one store and is corrected here. The preceding statement that the counters
 were "not instrumented" is likewise superseded by the timing above.
 
+**The answer, from the telemetry that was already being collected.** Every interval event carries the
+context cache's counters, so the question did not need a new probe. Over a whole cached-turn run —
+seven intervals including a 98,450-token displacement and the return — the totals are:
+
+| counter | value |
+|---|---:|
+| `state_transfers.d2h.count` | **6** (six image stores, matching the measured store count) |
+| `state_transfers.h2d.count` | 1 |
+| `state_operations.restores` | **0** |
+| `state_operations.forks` / `moves` | 0 / 0 |
+
+So images are **stored six times and restored never**: the store path is write-only in this workload,
+returns resolve the sequence's own host KV, and roadmap 8.1's host-page sharing would optimise a path
+this traffic does not take. The valuable change here was the opposite one — not storing, which is what
+the store-gain policy does (five of six stores skipped, 1.4 s of a five-turn scenario).
+
 **A correction on how the restore question was read.** This section earlier argued from a
 `materialization` counter that stayed zero that returns reuse the sequence's own host KV rather than
 a stored image. That counter belongs to the Engine's *admission* materialization
