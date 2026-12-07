@@ -807,6 +807,24 @@ at 32K and 204K, so **int8 streaming is fine and fp16 streaming is not**, at rou
 the resident cost where a two-byte element would explain two. FP16 long context is therefore unusable
 on this path, independent of the draft-width work, which has no FP16 long-context number.
 
+## The selective stage's real union
+
+The gate on selective staging is a token count (1,024) because the quantity that decides whether the
+copy pays — how many distinct pages a call reads — was not measured. It is now counted on the device,
+and the first cell (32,768-token prompt, 64 generated, selective staging on, ledger at a one-second
+interval so the file lands before the harness stops the server) reports:
+
+```
+kv_stage,2,0,3200,19,0,9     the selective route, 9 calls
+kv_stage,3,0,1,19,0,5        its union: 1 page, 5 calls
+kv_stage,3,0,0,19,0,4        the first calls, before the one-call-late readback had landed
+```
+
+A decode call on a 32,768-token context reads **one 64-position page** — not the hundreds a
+token-count gate imagines — so the token threshold is a poor proxy for the work, and a gate on the
+union itself would be both simpler and more generous. The zero rows are real too: the readback is one
+call behind by design, so the first call of a run always reports the counter's initial value.
+
 ## Blocked cells and their exact prerequisites
 
 Ten months of roadmap cells stay open for reasons outside this host, and each has a concrete missing

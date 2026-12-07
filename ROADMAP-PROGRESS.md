@@ -378,6 +378,16 @@ Twenty consecutive 64-token appends at a 200,000-token history are identical und
 slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
 benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
 
+### The selective stage's real union: one page
+
+The union counter (device atomic in `copy_pages_kernel`, read back one call late) reports, for a
+32,768-token prompt generating 64 tokens with selective staging on:
+`kv_stage,3,0,1,19,0,5` — **one 64-position page per decode call**, against the 1,024-token threshold
+the gate uses, plus `kv_stage,3,0,0,19,0,4` for the calls before the late readback landed. The token
+count is therefore a poor proxy for the copy's work; gating on the union itself is the next change.
+The ledger needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
+stops the server leaves no file.
+
 ### Vision qualified (first cell of the session)
 
 `--vision --vision-residency resident` plus a 1,320-byte PNG with a red square: prompt 102 tokens,

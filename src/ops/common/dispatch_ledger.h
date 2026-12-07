@@ -22,7 +22,10 @@
 //   Route::SparseAttention tag = (page_shift << 8) | split;         a,b,c,d = tokens,group,page_tokens,heads
 //   Route::HyperConnection tag = 1 plain | 2 grouped inject | 3 fused norm+inject;
 //                          a,b,c,d = tokens,hidden,streams,0
-//   Route::KvStage        tag = 1;                        a,b,c,d = first_position,pages,KiB_per_plane,planes
+//   Route::KvStage        tag = 1 contiguous | 2 selective | 3 the previous selective call's union
+//                                                           a,b,c,d = first_position,pages,
+//                                                                    KiB_per_plane (1,2) or the union
+//                                                                    in pages (3), planes or tokens
 //   Route::KvRead         tag = 1 pooled | 2 staged;      a,b,c,d = tokens,first_position,page_tokens,heads
 #include <atomic>
 #include <chrono>
