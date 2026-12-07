@@ -232,6 +232,7 @@ sentinel.
 | DFlash2 K6 | append 64 (57 computed) | 131.8, 129.2 ms | 68.9, 70.1 ms | **−47%** |
 | DFlash2 K6 | diverging edit (659 computed) | 971.6, 864.2 ms | 772.7, 763.9 ms | **−16%** |
 | MTP K6 | cold / append / diverging | 29,383.5 / 138.9 / 994.0 ms | 28,127.1 / 70.7 / 865.2 ms | −4.3% / −49% / −13% |
+| BF16 KV, 32,768 history, chunk 1024 | cold / append / diverging | 4,411.0 / 69.5 / 298.9 ms | 4,194.3 / 52.5 / 262.3 ms | −4.9% / −24% / −12% |
 
 Every run's generated text is byte-identical inside its case (same SHA-256 of the response text
 across the four DFlash2 runs and across the two MTP runs), and the cached counts are identical
@@ -242,9 +243,16 @@ reads is materially smaller than its prefix, i.e. the indexer's selections are c
 than spread over the whole history. That is a property of the indexer worth measuring directly, and
 it is why this change helps long prompts as well as cache turns.
 
-Not yet covered: other KV storages (a BF16-KV pair was started and had not finished its 200,000
-token prefill when this was written), Vision, a restored image, pool exhaustion, and the interaction
-with `--tensor-parallel`.
+The BF16 pair covers a second storage with different plane widths and no scale planes in the same
+positions; its response hashes differ from the INT8 run's, which is the cache format's own
+semantics and not this change. Not yet covered: FP16, the rotated and NVFP4 caches, Vision, a
+restored image, pool exhaustion, and `--tensor-parallel`.
+
+**Side observation.** A BF16-KV cold prefill of 200,000 tokens at chunk 4096 ran at 819.6 tok/s in
+the throughput line before it was abandoned, against roughly 7,500 tok/s for INT8 at the same
+geometry. One observation under a partially completed request, so it is a pointer for the KV-format
+work rather than a measurement, but the direction is large enough to matter for anyone choosing
+`--kv-dtype bf16` at long context.
 
 ## The fused hyper-connection gate at the default chunk width
 
