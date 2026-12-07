@@ -315,12 +315,12 @@ best fixed width, and reverted.
 **Conclusion:** the wide and narrow windows score within ~3% of each other (0.31 against 0.30) while
 the controller pays whole rounds to explore that difference, so no tuning of prior, ramp or start
 point changes the balance; `--adaptive-mtp` cannot beat the best fixed width here and the default
-stays 6. The length-aware choice is now implemented in the core as `NINFER_MTP_REPLY_WIDTH` (default off):
-a lone request takes seven drafts when its reply may run 96 tokens or more and six otherwise. It
-reproduces the best fixed width everywhere measured — agentic suite **33.48 s** against 34.58 fixed 6
-and 33.53 fixed 7; 128-token decode **323.9 ms** against 336.3 and 328.2; 32-token decode
-**117.2 ms** against 118.0 and 119.8 — that is −3.2%, −3.7% and −0.7% against the default with 6/6
-submitted. Threshold checked on both sides: at 64 tokens both widths are identical (176.7 ms, 84
+stays 6. A length-aware rule (`NINFER_MTP_REPLY_WIDTH`, seven drafts above a 96-token reply budget and
+six below) was implemented, measured and then **removed**: in the harness where it was first measured
+it reproduced the best fixed width (agentic suite **33.48 s** against 34.58 fixed 6 and 33.53 fixed 7;
+128-token decode **323.9 ms** against 336.3 and 328.2; 32-token decode **117.2 ms** against 118.0 and
+119.8), but re-measured on one harness across prompt lengths it had no reproducible gain and one clear
+loss (131,072 tokens with 32 generated: 95.9 ms fixed seven against 103.4 under the rule, +7.8%). Threshold checked on both sides: at 64 tokens both widths are identical (176.7 ms, 84
 drafted — `round_drafts` caps the round by what the row needs), at 96 the policy takes seven (126
 drafted against 114) for 237.6 ms against 242.5, and a 256-token reply runs 601.5 ms (425.6 tok/s).
 Two alternative rules were implemented and measured: the budget still remaining agrees inside the
@@ -438,6 +438,13 @@ informational only: the same line appears for `--host-cache-mib 4096` (115–183
 is nearly full either way once the engine has reserved, so the figure describes headroom rather than
 tracking the knob. An automatic reduction is the next step and needs its own measurement.
 
+### FP16 investigation: a trail, not findings
+
+**The conclusion is elsewhere**: FP16 KV at a 131,072-token prompt prefills at 8,019 tok/s on a clean
+GPU and is qualified. Everything in this subsection and the two below it — "intermittent", "pacing",
+"per-chunk", "depends on generation length" — was measured while a previous probe's server still held
+96% of the card, and each is withdrawn as the trail reaches it.
+
 ### FP16 streamed: intermittent, about a third to two thirds of runs
 
 Three repeats of one cell (32,768-token prompt, 16 generated tokens, fresh server each time):
@@ -462,7 +469,7 @@ cost must sit. This supersedes the earlier "pacing, not arithmetic" reading — 
 looked like a fix because it changed when that work happened relative to the timer. Next: instrument
 the first decode rounds per format (graph capture, draft, verify) rather than the prompt chunks.
 
-### FP16 streamed prefill: a pacing defect, not arithmetic
+### FP16 streamed prefill: a pacing defect, not arithmetic (withdrawn — see the correction above)
 
 Timing the attention alone (guarded to prompt chunks so no decode graph is disturbed) changes the
 picture: the attention over a whole 32,768-token prefill is **848 ms in fp16 against 992 in int8**, and
