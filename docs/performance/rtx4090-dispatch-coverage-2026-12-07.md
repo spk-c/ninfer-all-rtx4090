@@ -18,6 +18,7 @@ on "the code looks right".
 | the sampler obeys its laws | `sampling_laws.ps1` | greedy deterministic, seed reproducible, 6/6 distinct at T = 0.9 and 1.5, `top_k = 1` equals greedy | script output |
 | selective KV staging copies exactly what it should | `test_kv_stream.cpp` | the four selected pages staged, nothing else copied, union counter reads 4 | `ninfer_kv_stream_test` |
 | each KV format's cost | same corpus, only `--kv-dtype` changed | fp16 PPL 10.383078, bf16 10.386227 (+0.03%), int8 10.387290 (+0.04%) | table below |
+| expert placement is numerically neutral | same corpus, device / host / host with half the misses on CPU | 2.340583 NLL, 10.387290 PPL in all three | table below |
 | the whole suite still passes | `build-unlock/ci/all-tests.ps1` | 268 of 268 | grouped ctest run |
 | the ledger counts launches, not queries | re-measured coverage | MoE totals halve; every other route reproduces | corrected table above |
 
@@ -1171,6 +1172,22 @@ perplexity — the smallest quantity in this report, and now stated rather than 
 monotone (fp16 best, bf16 between, int8 last) as a format's precision would predict, which is the check
 that matters: had int8 come out ahead of fp16, one of the two paths would be wrong rather than merely
 different. The rates are single runs from the slow period and are not a throughput claim.
+
+## Expert placement changes nothing numerically (roadmap 9.1)
+
+The engine claims a CPU thread computes a decode call's expert misses bit for bit as the GPU would.
+Scored end to end on the same corpus slice (`pg19/00.txt`, 65,484 tokens, int8 cache):
+
+| placement | CPU share of misses | mean NLL | PPL |
+|---|---:|---:|---:|
+| device | — | 2.340583 | 10.387290 |
+| pinned host | 0 | 2.340583 | 10.387290 |
+| pinned host | **half** | 2.340583 | 10.387290 |
+
+Identical to six decimals across all three, including the arm where half of every decode call's expert
+misses ran on CPU threads. That is the claim in the architecture document — bit-for-bit equality between
+the CPU and GPU expert products — holding over 65,484 scored tokens rather than over a synthetic pair,
+and it is why the placement flags are a memory decision with no quality dimension.
 
 ## Sampling laws (roadmap 9.1)
 
