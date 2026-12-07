@@ -370,6 +370,19 @@ Twenty consecutive 64-token appends at a 200,000-token history are identical und
 slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
 benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
 
+### Corrected: the "FP16 collapse" was overlapping servers
+
+Three runs from a clean GPU (no other server; 549–551 MiB of the card in use) give **8,946, 8,951 and
+8,938 tok/s** and 55.1–55.9 ms of decode — stable. The collapsed runs all happened while a previous
+probe's server was still alive, and one such server holds **23,660 MiB of 24,564** at the default
+`--host-cache-mib 20480` (WDDM charges pinned host memory against the card). A second instance pages,
+and a two-byte KV trips it sooner. **All "FP16 streamed" defect claims are withdrawn** as an artifact;
+the measurement rule is one server at a time, confirmed by `nvidia-smi` before each run.
+
+What survives: with streamed KV and the default host cache the engine leaves about 4% of a 24 GB card,
+so any concurrent GPU work pages it. A startup check over pinned host allocations against free device
+memory (warn or reduce the host cache) is the fix to make.
+
 ### FP16 streamed: intermittent, about a third to two thirds of runs
 
 Three repeats of one cell (32,768-token prompt, 16 generated tokens, fresh server each time):

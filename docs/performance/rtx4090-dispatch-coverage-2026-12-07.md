@@ -720,6 +720,21 @@ The cost is paid **per prompt chunk**: the same 32,768-token prompt with `--pref
 101.4 to 360.7 ms, while int8 moves only from 8,688 to 9,603 tok/s. Per-chunk, prefix-proportional work
 that fp16 pays and int8 does not is therefore the shape of the defect.
 
+**Correction: the penalty was my own overlapping servers.** Three runs of the same cell, each
+starting from a clean GPU (no other server, 549–551 MiB of the card in use), report **8,946, 8,951 and
+8,938 tok/s** with 55.1–55.9 ms of decode — no instability at all. The runs that collapsed were taken
+while a previous probe's server was still alive; one such server holds **23,660 MiB of the card's
+24,564** at the default `--host-cache-mib 20480`, because on Windows/WDDM a pinned host allocation is
+mapped into the GPU's address space and charged against it. A second instance therefore forces paging,
+and a two-byte KV — which doubles both the host KV and its staging copy — trips it sooner. Every
+"intermittent FP16 collapse" measurement above is withdrawn as an artifact of that overlap; the
+per-chunk, per-length and pacing readings that preceded it are withdrawn with it.
+
+The operational finding that survives is real and worth acting on: **with streamed KV and the default
+host cache the engine leaves about 4% of a 24 GB card free**, so any other work on the GPU pages it
+catastrophically. A startup check that compares the pinned host allocations against free device memory
+and warns (or reduces the host cache) is the shape of the fix.
+
 **The penalty is intermittent, and fp16-only.** Three repeats of the same cell — a 32,768-token prompt,
 16 generated tokens, identical configuration, one fresh server each time — give fp16 **185, 137 and
 8,925 tok/s** while int8 gives **8,541, 8,599 and 8,673**. A bisection across eight, twelve, sixteen
