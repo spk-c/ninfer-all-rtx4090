@@ -131,6 +131,104 @@ TASKS = [
 BLOCK = re.compile(r"```(?:python)?\s*(.*?)```", re.DOTALL)
 
 
+TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "get_weather",
+            "description": "Current weather for a city",
+            "parameters": {
+                "type": "object",
+                "properties": {"city": {"type": "string"}, "unit": {"type": "string"}},
+                "required": ["city"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "add_numbers",
+            "description": "Add two numbers",
+            "parameters": {
+                "type": "object",
+                "properties": {"a": {"type": "number"}, "b": {"type": "number"}},
+                "required": ["a", "b"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "count_words",
+            "description": "Count the words of a text",
+            "parameters": {
+                "type": "object",
+                "properties": {"text": {"type": "string"}},
+                "required": ["text"],
+            },
+        },
+    },
+]
+
+# (prompt, expected tool name or None, argument checks)
+TOOL_CASES = [
+    ("What is the weather in Berlin?", "get_weather", {"city": lambda v: "berlin" in str(v).lower()}),
+    ("Add 17 and 25.", "add_numbers", {"a": lambda v: float(v) == 17, "b": lambda v: float(v) == 25}),
+    ("How many words are in 'one two three'?", "count_words", {"text": lambda v: str(v).strip("'\" ") == "one two three"}),
+    ("Reply with the single word: hello. Do not call any function.", None, {}),
+]
+
+
+def ask_tools(port: int, prompt: str, tools) -> dict:
+    body = json.dumps(
+        {
+            "model": "qwen4-35b-a3b",
+            "messages": [{"role": "user", "content": prompt}],
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": 0,
+            "max_tokens": 256,
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/chat/completions",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=600) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def grade_tools(port: int) -> int:
+    passed = 0
+    for prompt, expected, checks in TOOL_CASES:
+        answer = ask_tools(port, prompt, TOOLS)
+        message = answer["choices"][0]["message"]
+        calls = message.get("tool_calls") or []
+        if expected is None:
+            ok = not calls
+            detail = "no call" if ok else f"called {calls[0]['function']['name']}"
+        elif not calls:
+            ok, detail = False, "no tool call"
+        else:
+            call = calls[0]["function"]
+            name = call.get("name", "")
+            if name != expected:
+                ok, detail = False, f"called {name}, expected {expected}"
+            else:
+                try:
+                    arguments = json.loads(call.get("arguments") or "{}")
+                except json.JSONDecodeError as error:
+                    arguments = {}
+                    detail = f"arguments are not JSON: {error}"
+                ok = all(check(arguments.get(key)) for key, check in checks.items())
+                detail = f"{name}({arguments})"
+        passed += 1 if ok else 0
+        print(f"tool {prompt[:34]!r}: {'pass' if ok else 'FAIL'} ({detail})")
+    print(f"tool-use score: {passed}/{len(TOOL_CASES)}")
+    return passed
+
+
 def ask(port: int, prompt: str, max_tokens: int = 700) -> str:
     body = json.dumps({
         "model": "qwen4-35b-a3b",
@@ -184,7 +282,12 @@ def main() -> int:
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--timeout", type=float, default=6.0)
     parser.add_argument("--tasks", type=int, default=len(TASKS))
+    parser.add_argument("--mode", choices=("code", "tools", "both"), default="both")
     arguments = parser.parse_args()
+    if arguments.mode in ("tools", "both"):
+        grade_tools(arguments.port)
+        if arguments.mode == "tools":
+            return 0
     passed = 0
     chosen = TASKS[: arguments.tasks]
     for task in chosen:

@@ -1559,6 +1559,20 @@ Four tasks, greedy decoding, on the restarted host:
 | `parse_pairs` | `"a=1;b=2"` to a dict, `ValueError` on malformed input | 3 | **pass** |
 | `matrix_transpose` | transpose, empty input gives empty | 2 | **pass** |
 
+Tool use is graded the same way, through `--mode tools`: each case offers three functions the server
+declares, and the check reads the returned `tool_calls`:
+
+| prompt | expected | got | result |
+|---|---|---|---|
+| "What is the weather in Berlin?" | `get_weather` with the city | `get_weather({'city': 'Berlin'})` | **pass** |
+| "Add 17 and 25." | `add_numbers` with both numbers | `add_numbers({'a': 17, 'b': 25})` | **pass** |
+| "How many words are in 'one two three'?" | `count_words` with the text | `count_words({'text': 'one two three'})` | **pass** |
+| "Reply with the single word: hello. Do not call any function." | no call | no call | **pass** |
+
+**4 of 4**, including the negative case where the right behaviour is to call nothing — a model that always
+emits a call would fail that one. The arguments arrive as parsed JSON with the right types, not as a string
+to be repaired.
+
 **10 of 10.** The later six were added to make the suite test something: they cover boundaries (empty
 list, reversed bounds, malformed input), error paths the answer has to *raise* rather than tolerate, and
 two different string/data transforms — and all ten pass. The answers are also the shape the prompts asked for — trial division for the primes, a
