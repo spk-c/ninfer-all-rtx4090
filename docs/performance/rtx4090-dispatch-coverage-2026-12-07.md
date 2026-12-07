@@ -376,12 +376,26 @@ back-to-back turns never wait for it. Two runs per pacing at a 200,000-token his
 | none (back to back) | 6, 6 | 1.346, 1.388 s | 13.65 GB | **224.3, 231.3 ms** |
 | 5 s idle before each turn | 7, 7 | 1.170, 1.172 s | 14.80 GB | **167.2, 167.4 ms** |
 
-The same image is written 27% faster once the pages are pinned, from 9.9 GB/s to 12.7 GB/s, and the
-requests' TTFT−prefill gaps follow (the fourth and fifth requests fall from 0.59/0.41 s to
-0.27/0.20 s). Benchmarks and tight tool loops therefore see the *unpinned* rate, and a real agentic
-session with seconds between turns sees the faster one. Closing that gap in-request — pinning the
-destination before the copy, or staging through a pinned ring — is the concrete next step; it needs
-to be measured against the cost of registering 2.3 GB mid-request.
+The same image is written 27% faster once the pages are already pinned, from 9.9 GB/s to 12.7 GB/s,
+and the requests' TTFT−prefill gaps follow (the fourth and fifth requests fall from 0.59/0.41 s to
+0.27/0.20 s). The code shows why: `take_pages` pins on demand when the free pinned pages fall
+short, so a back-to-back turn pays the pinning of a fresh 2.3 GB chunk (~57 ms) inside its store,
+while an idle-worker `pin_ahead` has already paid it.
+
+**The store also duplicates the streamed layers' KV.** An image region is "device memory, or a
+streamed layer's host copy" (`executor.cpp`, `ImageRegion`), and with `--kv-resident 32768` every
+sparse layer's authoritative KV already lives in host memory. About 2.05 GB of the 2.27 GB image is
+therefore copied *from host to host* into the store's pages, at the 13.6 GB/s the store shows — the
+rate a host-side copy gets, not the 24 GB/s the load path reaches from pinned memory. Making the
+image reference the sequence's immutable host pages, with copy-on-write for the last partial page,
+would remove roughly 2 GB of copying per turn; that is exactly the sibling-image page sharing
+roadmap 8.1 asks to evaluate against WaveCut #674/#677, and it is a page-ownership change, not a
+tuning knob.
+
+A supporting A/B — the same store with the sparse layers device-resident, where the copy becomes
+device→host — did not run: this harness's 98,450-token displacement prompt exceeds a 32,768-position
+context, and the case list has no small-displacement variant. The duplication claim therefore rests
+on the region source in the code and on the measured copy rate, not on a completed pair.
 
 An earlier revision of this section said "9 GB, four times the nominal KV"; that divided a
 four-store interval by one store and is corrected here. The preceding statement that the counters
