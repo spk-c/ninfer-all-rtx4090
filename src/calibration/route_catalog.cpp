@@ -47,10 +47,14 @@ std::vector<RouteCatalogEntry> build_catalog(ops::DeviceTier tier) {
         for (const char* format :
              {"q4_k", "q5_k", "q4_0", "q5_0", "q8_0", "iq4_nl", "q2_0", "iq4_xs", "nvfp4"}) {
             add(std::string("gguf_matrix/") + format, {"async"});
+        // Roadmap 4.2: the column tiles the dense kernel can force, so a profile's tile choice is
+        // measurable instead of assumed. select_matrix_launch accepts exactly these four strings.
+        add(std::string("gguf_matrix_tile/") + format, {"16", "32", "64", "128"});
             add(std::string("gguf_moe_matrix/") + format, {"async"});
         }
         add("gguf_moe_matrix/iq1_m", {"async"});
         add("gguf_matrix/ptq1_0", {"async"}); // dense products only
+    add("gguf_matrix_tile/ptq1_0", {"16", "32", "64", "128"});
         // Routed experts over BF16 and MXFP8 rows (ops/moe_experts/dense_rows.h): CUDA cores
         // against tensor cores per call width in pairs.
         add("moe_dense_rows/bf16", {"simt", "mma"});

@@ -59,6 +59,26 @@ Both are reverted; the kernel carries a comment saying so, and prefill is back t
 constraint for the next attempt is therefore concrete — a device-side histogram over the right array,
 with no synchronisation in the hot path — instead of an open question.
 
+## The dense tile question, answered (roadmap 4.2)
+
+The catalog now carries the four column tiles the dense kernel can force, and the calibrator sweeps them
+under their own key. On IQ4_XS, the format this model uses, in microseconds per product:
+
+| width | 16 | 32 | 64 | 128 | compiled route |
+|---:|---:|---:|---:|---:|---:|
+| 1,536 | 6,029 | 3,677 | 3,114 | **2,789** | 2,671 |
+| 2,048 | 7,921 | 4,905 | 4,042 | **3,423** | 3,198 |
+| 3,072 | 11,616 | 7,533 | 5,974 | **4,873** | 4,937 |
+| 4,096 | 15,758 | 10,619 | 7,930 | **6,681** | 6,680 |
+
+**The widest tile wins at every width**, and the compiled route matches or beats it — so the built-in
+choice is confirmed rather than merely unexamined, and no tile change exists that would reach the 2 %
+threshold: the next tile down is 20–45 % slower and 16 is 2.3–2.4× slower. nvfp4 was measured first in the
+same run and behaves the same way (at 4,096: 20,280 / 12,431 / 10,138 / **8,351** against 8,368 compiled).
+
+That closes 4.2 with an answer instead of a plan, and leaves a calibrator that can re-ask the question on
+any other card.
+
 ## Two dead ends to a dense-tile measurement (roadmap 4.2)
 
 4.2 needs the per-shape tile choice to be checkable. Neither available route works:

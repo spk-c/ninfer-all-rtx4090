@@ -629,8 +629,13 @@ void calibrate_gguf_matrix(ops::DeviceRouteProfile& profile, Timer& timer,
     constexpr std::int32_t max_tokens = 4096;
     const std::vector<std::int32_t> widths = {9,    16,   17,   32,   33,   64,   65,   128, 129,
                                               256,  512,  768,  1024, 1280, 1536, 2048, 3072, 4096};
-    const std::string key = std::string("gguf_matrix/") + format.name;
-    if (!format.dense || (!options.only.empty() && key.rfind(options.only, 0) != 0)) { return; }
+    const std::string key      = std::string("gguf_matrix/") + format.name;
+    const std::string tile_key = std::string("gguf_matrix_tile/") + format.name;
+    // An --only filter may select either the schedule key or the tile key; returning on the first
+    // alone made the tile sweep below unreachable.
+    const bool want_schedule = options.only.empty() || key.rfind(options.only, 0) == 0;
+    const bool want_tile     = options.only.empty() || tile_key.rfind(options.only, 0) == 0;
+    if (!format.dense || (!want_schedule && !want_tile)) { return; }
     SyntheticWeight wide    = gguf_vector_weight(format.qtype, 17408, 5120);
     SyntheticWeight tall    = gguf_vector_weight(format.qtype, 5120, 17408);
     DeviceBuffer wide_input = bf16_buffer(static_cast<std::size_t>(5120) * max_tokens);
@@ -664,10 +669,26 @@ void calibrate_gguf_matrix(ops::DeviceRouteProfile& profile, Timer& timer,
                 output.p, static_cast<std::size_t>(17408 + 5120) * tokens};
         },
         {}};
+    if (want_schedule) {
     auto bands = sweep(family, timer, options);
     if (!bands.empty()) {
         profile.routes[family.key] = std::move(bands);
         ops::install_device_route_profile(std::make_shared<const ops::DeviceRouteProfile>(profile));
+    }
+    }
+    // Roadmap 4.2: the same products again under the tile key, so the four column tiles the kernel
+    // can force become measurable candidates of their own. select_matrix_launch maps exactly the
+    // strings 16, 32, 64 and 128 onto forced_tile; without this the catalog held no tile candidates
+    // and --only gguf_matrix_tile reported nothing, which left a built-in profile tile choice
+    // unexaminable.
+    if (want_tile) {
+        const Family tile_family{tile_key, widths, family.run, family.output, {}};
+        auto tile_bands = sweep(tile_family, timer, options);
+        if (!tile_bands.empty()) {
+            profile.routes[tile_family.key] = std::move(tile_bands);
+            ops::install_device_route_profile(
+                std::make_shared<const ops::DeviceRouteProfile>(profile));
+        }
     }
 }
 
