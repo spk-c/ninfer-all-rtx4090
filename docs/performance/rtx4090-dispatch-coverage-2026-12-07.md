@@ -1155,6 +1155,22 @@ logprobs on eval requests. This is the strongest quality evidence the profile ha
 the model's distribution, and it scores 1.1–1.2% faster while doing so. The perplexity tool's own prompt
 chunk is 1,024, which is also the width the candidate's fused hyper-connection path was widened to.
 
+## What each KV format costs (roadmap 9.1)
+
+The same corpus and profile, only the cache format changed (`pg19/00.txt`, 65,484 scored tokens):
+
+| KV format | mean NLL | PPL | against fp16 | score rate |
+|---|---:|---:|---:|---:|
+| `fp16` | 2.340177 | **10.383078** | — | 3,350 tok/s |
+| `bf16` | 2.340481 | 10.386227 | +0.03% | 3,490 tok/s |
+| `int8` | 2.340583 | 10.387290 | **+0.04%** | 3,246 tok/s |
+
+So the int8 cache the long-context cells were measured with costs four hundredths of a percent of
+perplexity — the smallest quantity in this report, and now stated rather than assumed. The order is
+monotone (fp16 best, bf16 between, int8 last) as a format's precision would predict, which is the check
+that matters: had int8 come out ahead of fp16, one of the two paths would be wrong rather than merely
+different. The rates are single runs from the slow period and are not a throughput claim.
+
 ## Sampling laws (roadmap 9.1)
 
 `bench/ops/sampling_laws.ps1` holds the sampler to the laws that are checkable without a statistical
