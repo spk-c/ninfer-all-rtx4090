@@ -413,6 +413,19 @@ is the right shape of rule. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### Final profile: six paired runs each, one cell clean and one not
+
+`winner` = {SPARSE_TUNE, HC_TUNE, HC_FUSE} at chunk 4096, 32 generated tokens, order-balanced pairs:
+
+* **16,384 tokens: +3.38% median, 6/6 pairs positive** (+1.22, +3.63, +1.79, +7.74, +7.42, +3.12).
+* 204,000 tokens: median +2.54% with 4/6 positive, but the base arm fell to 4,817–7,586 tok/s in four
+  of the six pairs against 8,225–8,527 in the other two — the machine degraded during the run, so this
+  cell's median means nothing. The two pairs at full speed give +2.8% and −1.1%. **The 204,000 number
+  needs a clean re-run** and is not claimed here.
+
+The 16,384 result replaces the earlier +3.95% from the four-switch bundle; this profile is smaller and
+its gain is measured the same way.
+
 ### HC_TUNE isolated: no measurable effect, and chunk 1024 is noisy
 
 Three paired runs at chunk 1024 with 16,384-token prompts: prefill **8,538.5 → 8,574.2 (+0.4%)**,

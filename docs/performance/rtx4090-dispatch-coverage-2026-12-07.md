@@ -873,7 +873,7 @@ Every "off" default here is an opt-in flag, as the roadmap's release gate requir
 
 | knob | what it changes | measured effect | disposition |
 |---|---|---|---|
-| the eight SM89 experiment switches, together | route selection across the families | **+3.95%** at 16,384 tokens and **+3.40%** at 204,000 (chunk 4096, medians of six and four balanced pairs) | candidate, off by default |
+| `winner` = {SPARSE_TUNE, HC_TUNE, HC_FUSE} | route selection for the three families that matter here | **+3.38% median at 16,384 tokens, 6/6 pairs positive** (chunk 4096, order-balanced, paired deltas +1.22/+3.63/+1.79/+7.74/+7.42/+3.12). At 204,000 the median of six pairs is +2.54% with 4/6 positive, but four of those six ran at degraded base rates (4,817–7,586 tok/s against 8,225–8,527 in the first two), so that cell is **not** a usable number and needs a clean re-run | candidate, off by default |
 | `HC_FUSE` alone | fused hyper-connection norm + inject | **+2.97%** at 204K; **+1.25%** at 16K on chunk 1024, 8/8 pairs positive; logits bit-identical at 159,088 tokens | candidate |
 | `SPARSE_TUNE` alone | sparse-attention tier list | **+1.19%** at 204K | candidate |
 | `UNLOCK_LT` alone | tensor-core LT projections | +0.28% at 204K | negligible, no action |
