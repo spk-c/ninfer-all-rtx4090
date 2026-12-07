@@ -128,6 +128,19 @@ That measurement is from an A6000 and a different expert format, not this card; 
 rebuilding the atomic variant, and it would start from a documented negative rather than an open
 question. The row is closed with that evidence and the caveat attached.
 
+## The GDN norm-plus-packing fusion: half of it exists, and the missing half is 0.3 % (roadmap 5.3)
+
+The item asks for the normalization to be fused **with the activation packing**, and a reconciliation against
+the roadmap corrected the earlier reading: `ops::gated_rmsnorm` fuses the gate and the normalization, but the
+packing fusion is a separate pass, `launch_gated_rmsnorm_int8_quantize`
+(`vfp4_int8_fused_norm_quant.cu:35`), which turns a 6,144-wide GDN output into int8 codes and scales in the
+same kernel — and **no caller in the tree uses it**.
+
+Sized before wiring it: the pass would remove one read and one write of the bf16 activation, which is
+`6,144 x T` bf16 per layer — about 50 MB per layer at T = 4,096, 2 GB over 40 layers, roughly **1.5–2 ms of a
+460 ms chunk, or 0.3–0.4 %**. Under the 2 % rule it stays unwired, and the arithmetic is written down so the
+decision can be re-checked rather than trusted.
+
 ## GDN output normalization is already one op (roadmap 5.3)
 
 The item asks to fuse the GDN output's gate with its normalization. It is already fused: `executor.cpp`
