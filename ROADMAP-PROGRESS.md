@@ -233,6 +233,16 @@ linked against another build tree; the 16K "loss" was not attributable and does 
 `ninfer_hyper_connection_test`, `ninfer_kv_stream_test` and `ninfer_wide_math_test` pass after the
 gate change (27.8 s total); the tree builds at 1,860/1,860 targets.
 
+### Cache turns beyond the append (8.1, partial)
+
+Two runs per arm at a 200,000-token history, INT8, chunk 4096: append 131.2 / 132.0 → 98.5 / 97.7 ms
+(−25%), return to the original history after a divergent edit and an unrelated prompt 250.7 / 253.7
+→ 225.7 / 221.9 ms (−11.6%), diverging edit −3%, cold and a fresh 2,723-token prompt unchanged.
+The return is a **live reuse** (the request log's `materialization` block is zero), so a real
+evicted-image restore is still unexercised. A 2,723-token prompt that follows a 200,000-token
+session costs ~910 ms in both arms — image management, not token work, and a fixed cost of cache-
+heavy sessions.
+
 ### Task-level effect (9.2, partial)
 
 `sm89_agentic_eval.py` with a local six-task fixture (`sm89_agentic_tasks.json`; syntax-only

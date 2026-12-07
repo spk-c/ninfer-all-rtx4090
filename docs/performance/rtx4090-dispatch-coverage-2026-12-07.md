@@ -328,6 +328,28 @@ quality gate asks for this class of change, but it covers only these routes at t
 zero-coverage switches cannot be judged by it, and no corpus perplexity, sampling distribution,
 tool-call or agentic-task quality was measured.
 
+## Cache turns: append, divergent edit, displacement and return
+
+Two runs per arm at a 200,000-token history (the sequence cache is reused, `cache_prompt=true`),
+INT8 KV, chunk 4096, DFlash2 K6, text hashes identical inside every case:
+
+| case | cached / computed | contiguous | selective | change |
+|---|---|---:|---:|---:|
+| cold 200,000 | 0 / 200,000 | 26,526.1, 26,578.8 ms | 26,539.0, 26,644.5 ms | ≈0 |
+| append 64 | 200,007 / 57 | 131.2, 132.0 ms | 98.5, 97.7 ms | **−25%** |
+| diverging edit | 199,424 / 659 | 850.9, 859.3 ms | 830.0, 835.5 ms | −3% |
+| unrelated 2,723-token prompt | 0 / 2,723 | 911.1, 922.6 ms | 907.7, 909.5 ms | −1% |
+| return to the original history | 199,936 / 64 | 250.7, 253.7 ms | 225.7, 221.9 ms | **−11.6%** |
+
+Two observations matter beyond the staging question. First, a **2,723-token prompt that follows a
+200,000-token session costs 911 ms** — about 3,000 tok/s, against 7,800 tok/s for a cold 200,000
+token prefill — and no switch moves it (907–911 ms with selective staging). That is image
+management, not token work, and it is a fixed cost any cache-heavy agentic session pays when a
+sequence is displaced. Second, the return case reuses 199,936 tokens for 250 ms, but the request
+log's `materialization` block is zero for it, so this was a live reuse of the sequence's own KV
+rather than a restore from a stored image. A genuine evicted-image restore is therefore **still
+unexercised** (roadmap 8.1), and the −11.6% here is a live-hit number.
+
 ## Task-level effect: a bounded agentic suite
 
 `bench/ops/sm89_agentic_eval.py` drives six repository-fix tasks through the OpenAI tool-call API
