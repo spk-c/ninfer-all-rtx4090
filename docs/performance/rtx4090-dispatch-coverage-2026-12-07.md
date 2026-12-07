@@ -19,6 +19,7 @@ on "the code looks right".
 | selective KV staging copies exactly what it should | `test_kv_stream.cpp` | the four selected pages staged, nothing else copied, union counter reads 4 | `ninfer_kv_stream_test` |
 | each KV format's cost | same corpus, only `--kv-dtype` changed | fp16 PPL 10.383078, bf16 10.386227 (+0.03%), int8 10.387290 (+0.04%) | table below |
 | expert placement is numerically neutral | same corpus, device / host / host with half the misses on CPU | 2.340583 NLL, 10.387290 PPL in all three | table below |
+| speculative decoding is exact for greedy | same three prompts with and without `--spec dflash2` | all three answers identical | `spec_exactness.ps1` |
 | the whole suite still passes | `build-unlock/ci/all-tests.ps1` | 268 of 268 | grouped ctest run |
 | the ledger counts launches, not queries | re-measured coverage | MoE totals halve; every other route reproduces | corrected table above |
 
@@ -1188,6 +1189,22 @@ Identical to six decimals across all three, including the arm where half of ever
 misses ran on CPU threads. That is the claim in the architecture document — bit-for-bit equality between
 the CPU and GPU expert products — holding over 65,484 scored tokens rather than over a synthetic pair,
 and it is why the placement flags are a memory decision with no quality dimension.
+
+## The drafter changes the speed and nothing else (roadmap 9.1)
+
+`bench/ops/spec_exactness.ps1` asks the same three questions of a greedy decoder twice — once with no
+drafter and once with `--spec dflash2 --draft-tokens 6 --draft-min-p 0.6` — and compares the answers:
+
+```
+prompt 1: identical=True
+prompt 2: identical=True
+prompt 3: identical=True
+```
+
+Verification accepts only what the target model would have produced itself, so a greedy answer must not
+depend on whether a drafter proposed tokens. Three prompts at 48 tokens each is a law check, not a
+sweep: it shows the accept/reject path is exact, and says nothing about sampled decoding, where
+exactness depends on the acceptance correction and has not been tested here.
 
 ## Sampling laws (roadmap 9.1)
 
