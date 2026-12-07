@@ -292,10 +292,11 @@ pinned ring) is the next prototype, measured against the cost of registering 2.3
 
 ## Next actionable steps
 
-0. Close the pinning gap: the same image store costs 224–231 ms unpinned against 167 ms pinned.
-   Prototype pinning the destination before an in-request store (or staging through a pinned ring)
-   and measure against the registration cost; then revisit store frequency on a realistic multi-turn
-   trace (the agentic suite already produces one).
+0. Remove the store's host-to-host duplication: with streamed layers the image re-copies ~2.05 GB of
+   KV that already lives in host memory (the store shows 13.6 GB/s, a host-copy rate). Prototype the
+   sibling-image sharing of immutable host pages with copy-on-write for the last partial page
+   (roadmap 8.1 / WaveCut #674-#677), which would cut roughly 2 GB of copying per turn. The pinning
+   share (57 ms of the 224 ms) is secondary and already avoided when the idle worker pins ahead.
 1. Qualify selective staging (roadmap 3.2) beyond INT8/DFlash2: BF16 and FP16 caches, MTP widths,
    Vision and a restored image, pool exhaustion, and tensor parallelism; then decide whether it can
    be a default or must stay opt-in. Also count the union size on the device for the ledger.
