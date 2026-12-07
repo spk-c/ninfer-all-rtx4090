@@ -298,8 +298,13 @@ best fixed width, and reverted.
 **Conclusion:** the wide and narrow windows score within ~3% of each other (0.31 against 0.30) while
 the controller pays whole rounds to explore that difference, so no tuning of prior, ramp or start
 point changes the balance; `--adaptive-mtp` cannot beat the best fixed width here and the default
-stays 6. The next change is a length-aware choice in the core, which already knows each request's
-remaining budget: 7 from about 96 tokens of reply upward, 6 below, with these cells as the test.
+stays 6. The length-aware choice is now implemented in the core as `NINFER_MTP_REPLY_WIDTH` (default off):
+a lone request takes seven drafts when its reply may run 96 tokens or more and six otherwise. It
+reproduces the best fixed width everywhere measured — agentic suite **33.48 s** against 34.58 fixed 6
+and 33.53 fixed 7; 128-token decode **323.9 ms** against 336.3 and 328.2; 32-token decode
+**117.2 ms** against 118.0 and 119.8 — that is −3.2%, −3.7% and −0.7% against the default with 6/6
+submitted. Opt-in because its premise is that the requested budget predicts the reply (a short answer
+to a large request pays the width-7 penalty, 1.5% measured), and concurrency above one is uncovered.
 
 ### Read-only throughput probe (1.1, partial)
 

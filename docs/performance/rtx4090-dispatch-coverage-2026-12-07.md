@@ -645,9 +645,21 @@ with whole rounds. There is no tuning of its prior, its ramp or its starting poi
 balance, and all three were measured and reverted. **`--adaptive-mtp` therefore cannot beat the best
 fixed width on this workload**, and the fixed default of 6 stands.
 
-A length-aware choice does not need the controller: the core knows each request's remaining output
-budget, and the two cells are monotone in it — 7 wins from about 96 tokens of reply upward, 6 below.
-That is the change to make next, and these cells are its acceptance test.
+A length-aware choice does not need the controller. `NINFER_MTP_REPLY_WIDTH=1` picks the width from
+the request's own output budget instead — seven drafts when the reply may run 96 tokens or more, six
+otherwise, on a lone request — and it reproduces the best fixed width on all three measured cells:
+
+| workload | fixed 6 (default) | fixed 7 | reply-width policy |
+|---|---:|---:|---:|
+| agentic suite wall (six tasks) | 34.58 s | 33.53 s | **33.48 s** |
+| 204K prompt, 128 generated tokens | 336.3 ms | 328.2 ms | **323.9 ms** |
+| 204K prompt, 32 generated tokens | 118.0 ms | 119.8 ms | **117.2 ms** |
+
+Against the default that is −3.2% of a coding task, −3.7% of a 128-token reply and −0.7% of a
+32-token one, with 6/6 tasks submitted and the same draft counts as the fixed arms it matches. The
+policy is left **opt-in**: its premise is that the requested budget predicts the reply, so a caller
+who asks for thousands of tokens and gets a short answer pays the width-7 penalty on that answer —
+1.5% measured here — and neither concurrency above one nor another artifact has been covered.
 
 ## Route decision table
 
