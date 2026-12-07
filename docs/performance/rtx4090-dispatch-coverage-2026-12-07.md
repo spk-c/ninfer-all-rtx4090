@@ -515,9 +515,13 @@ construction**: a classification needs labelled stock and high-rate boards, and
 when it lies clear of both bands and refusing every other case. Without labels the probe cannot and
 must not route a card; it reports what it measured and leaves the stock plan in place.
 
-Dispersion is the weak point of the number, not of the check: 5.5–17% across nine samples, driven by
-clock movement on a stock 450 W limit. A qualification would stratify by clock or interleave an
-affected/control pair, which is the remaining design work in 1.1 and needs the labelled boards.
+Dispersion is the weak point of the number, not of the check. On an idle host the same probe reports
+1.6–6.7% across the four modes, while runs taken beside builds and benchmarks reported 5–17%: the
+spread tracks competing load and clock movement on the stock 450 W limit, not the measurement
+itself. A qualification would stratify by clock, and `tests/ops/test_throughput_probe.cpp` now
+guards the contract that matters — every mode exact, every rate and ratio positive, and an
+`indeterminate` verdict whenever no labels are given — skipping with 77 on a box without a usable
+device.
 
 ## Route decision table
 

@@ -51,6 +51,12 @@ foreach(op IN LISTS ninfer_op_tests)
     LIBRARIES ninfer_ops)
 endforeach()
 
+# The read-only arithmetic-throughput probe (roadmap 1.1) lives in the calibration library, and
+# its contract is that every output is checked before timing and that no label means no verdict.
+ninfer_add_test(ninfer_throughput_probe_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_throughput_probe.cpp"
+  LIBRARIES ninfer_calibration)
+
 ninfer_add_op_test(ninfer_q8_1_value_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_q8_1_value.cu"
   LIBRARIES ninfer_ops)

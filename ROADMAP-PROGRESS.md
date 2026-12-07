@@ -114,7 +114,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 0.2 Attribute the critical path and ablate switches | P0 | in progress | coverage measured; per-replay attribution, request-phase spans and a repeated A/B remain |
 | 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done; corpus PPL, sampling laws and agentic quality open |
 | 9.2 Grade functional code and tool-use outcomes | P0 | not started | |
-| 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe`: bf16 286.1 / fp16 309.8 / fp16-acc 303.7 TFLOP/s, s8 607.3 TOP/s, all exact; paired ratios bf16/s8 0.520, fp16/s8 0.516; verdict indeterminate without labelled boards; GPU CTest still to add |
+| 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe`: bf16 ~286 / fp16 ~285–310 / fp16-acc ~299–304 TFLOP/s, s8 ~605–607 TOP/s, all exact; paired ratios bf16/s8 0.514, fp16/s8 0.509; verdict indeterminate without labelled boards; CTest added (skips with 77 without a device) |
 | 1.2 Cache measured capabilities | P1 | not started | |
 | 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
 | 2.2 Identify limiting instruction/memory level | P2 | not started | |
@@ -277,6 +277,11 @@ On this card **bf16/s8 = 0.520** and **fp16/s8 = 0.516** against the 0.50 the in
 predict, and the ratio's dispersion fell from 19% to **10.6–12.3%** once the halves were lengthened
 and alternated. The ratio is what a band should be fitted on; the residual spread needs clock
 telemetry to stratify, and the bands need labelled boards.
+
+`tests/ops/test_throughput_probe.cpp` guards the contract: every mode exact, every rate and ratio
+positive, `indeterminate` whenever no labels are passed, and a 77 skip on a box without a usable
+device. On an idle host the same probe reports 1.6–6.7% dispersion against 5–17% beside builds and
+benchmarks, so the spread tracks competing load rather than the measurement.
 
 ### Route decision table (this session's evidence)
 
