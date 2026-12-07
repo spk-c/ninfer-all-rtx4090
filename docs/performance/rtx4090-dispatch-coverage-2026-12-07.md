@@ -1116,7 +1116,8 @@ showed the one-page figure and what would size a per-shape rule built on a per-s
 
 The host ran at its usual rate (about 8,900 tok/s on a 16,384-token prefill) until roughly 15:40, then
 settled about 22% lower — 6,970 tok/s — and did not recover through three cooldowns, the last at 16:40
-with the card idle at 34 °C. Every table above states its own base rate, so a reader can tell which
+with the card idle at 34 °C; by 17:24 the same gate read **119 tok/s**, so the decay was progressive
+rather than a plateau. Every table above states its own base rate, so a reader can tell which
 regime a number came from; nothing measured after 15:40 is compared against a morning figure, and the
 cells that could not be measured at all are named in the blocked list rather than filled with a
 degraded baseline.

@@ -484,6 +484,10 @@ the stop and spent no cell on it.
 
 ### GPU measurement is blocked: the host needs a restart
 
+The degradation is **progressive**, not a stable plateau: after an hour between 6,844 and 7,032 tok/s the
+same gate read **119 tok/s** at 17:24 — the pathological state seen once before at 319 tok/s — so the
+host is now worse than 25× its morning rate and getting worse, not merely slow.
+
 Five calibration attempts across an hour read 6,844, 6,984, 6,970, 6,976 and then — on the fifth — the
 16,384-token request never returned at all: the run's log stops after the warm request, the JSON was
 never written, and the card afterwards sits at 14% utilisation and 52 W with 1,161 MiB in use and no
