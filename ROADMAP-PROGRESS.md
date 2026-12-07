@@ -277,6 +277,13 @@ twelve-task suite, multi-turn tool error/retry, compaction and branch restore.
 Blocking a default: Linux/12.9, stock card, Vision/restore, other caches at long context, TP,
 concurrency > 1, endurance, energy, and the agentic task suite.
 
+### Store policy bounded by a many-turn loop
+
+Twenty consecutive 64-token appends at a 200,000-token history are identical under both settings:
+57 computed tokens and 130 ms of prefill per turn, 2.60 s against 2.61 s of prompt time. One live
+slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
+benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
+
 ### Store policy: low-gain images skipped (opt-in, implemented)
 
 `store_image` now skips an image whose prefix adds fewer than `NINFER_KV_MIN_STORE_GAIN` tokens
