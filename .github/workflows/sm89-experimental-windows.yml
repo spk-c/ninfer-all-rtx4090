@@ -33,6 +33,11 @@ jobs:
       CCACHE_DEPEND: 'true'
       CCACHE_COMPRESSLEVEL: '5'
       HF_HUB_DISABLE_TELEMETRY: '1'
+      ARCHS: '89'
+      CUDA_VERSION: ${{ inputs.cuda }}
+      HF_CACHE_TARGET_REF: ${{ github.ref }}
+      HF_CI_SHARD: '${{ matrix.shard }}'
+      CI_CACHE_FAMILY: rtx4090-ci-windows-cuda${{ inputs.cuda }}-sm89-v1-shard-${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -53,7 +58,19 @@ jobs:
           if (-not $env:HF_TOKEN) { exit 0 }
           python .github/scripts/hf-build-cache.py restore --optional --directory "$env:CCACHE_DIR" --family "rtx4090-windows-cuda$env:CUDA_VERSION-sm89-v1-shard-$env:SHARD" --source-ref refs/heads/master
           if ($LASTEXITCODE -ne 0) { throw 'Optional cache restore failed' }
+      - name: Restore development compiler checkpoint
+        id: dev-cache
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: |
+          if (-not $env:HF_TOKEN) { exit 0 }
+          python .github/scripts/hf-build-cache.py restore --directory "$env:CCACHE_DIR" --family "$env:CI_CACHE_FAMILY" --source-ref "$env:HF_CACHE_TARGET_REF"
+          if ($LASTEXITCODE -ne 0) { throw 'Development cache restore failed' }
+          "enabled=true" >> $env:GITHUB_OUTPUT
       - name: Compile full-graph object subset
+        id: build
         timeout-minutes: 305
         env:
           SHARD: ${{ matrix.shard }}
@@ -61,6 +78,16 @@ jobs:
           ccache --zero-stats
           python .github/scripts/run-cached-build.py --log build-release/build.log --timeout-seconds 18000 -- python .github/scripts/build-object-shard.py --ci --build build-release --shard $env:SHARD --count 4 --jobs 2
           if ($LASTEXITCODE -ne 0) { throw 'Object compilation failed' }
+      - name: Save development compiler checkpoint
+        if: always() && steps.dev-cache.outputs.enabled == 'true' && steps.build.outcome != 'skipped' && steps.build.outcome != ''
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: |
+          if (-not $env:HF_TOKEN -or -not (Test-Path "$env:CCACHE_DIR")) { exit 0 }
+          python .github/scripts/hf-build-cache.py save --directory "$env:CCACHE_DIR" --family "$env:CI_CACHE_FAMILY"
+          if ($LASTEXITCODE -ne 0) { throw 'Development cache save failed' }
       - name: Pack exact-revision object subset
         env:
           SHARD: ${{ matrix.shard }}
@@ -103,6 +130,10 @@ jobs:
       CCACHE_DEPEND: 'true'
       CCACHE_COMPRESSLEVEL: '5'
       HF_HUB_DISABLE_TELEMETRY: '1'
+      ARCHS: '89'
+      CUDA_VERSION: ${{ inputs.cuda }}
+      HF_CACHE_TARGET_REF: ${{ github.ref }}
+      CI_CACHE_FAMILY: rtx4090-ci-windows-cuda${{ inputs.cuda }}-sm89-v1
     steps:
       - uses: actions/checkout@v7
         with:
@@ -112,6 +143,17 @@ jobs:
           cuda: ${{ inputs.cuda }}
           testing: 'ON'
           hf-cache-token: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+      - name: Restore development compiler checkpoint
+        id: dev-cache
+        continue-on-error: true
+        timeout-minutes: 15
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: |
+          if (-not $env:HF_TOKEN) { exit 0 }
+          python .github/scripts/hf-build-cache.py restore --directory "$env:CCACHE_DIR" --family "$env:CI_CACHE_FAMILY" --source-ref "$env:HF_CACHE_TARGET_REF"
+          if ($LASTEXITCODE -ne 0) { throw 'Development cache restore failed' }
+          "enabled=true" >> $env:GITHUB_OUTPUT
       - uses: actions/download-artifact@v8
         with:
           pattern: experimental-win-${{ inputs.cuda }}-objects-*
@@ -128,6 +170,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Shard restore failed' }
           Remove-Item -Recurse -Force incoming-shards
       - name: Build all programs and tests
+        id: build
         timeout-minutes: 280
         run: |
           python -m pip install --disable-pip-version-check pytest jinja2 numpy safetensors
@@ -151,6 +194,16 @@ jobs:
           }
           ctest --test-dir build-release --parallel 2 --output-on-failure --output-junit build-release/ctest.xml
           if ($LASTEXITCODE -ne 0) { throw 'CTest failed' }
+      - name: Save development compiler checkpoint
+        if: always() && steps.dev-cache.outputs.enabled == 'true' && steps.build.outcome != 'skipped' && steps.build.outcome != ''
+        continue-on-error: true
+        timeout-minutes: 20
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+        run: |
+          if (-not $env:HF_TOKEN -or -not (Test-Path "$env:CCACHE_DIR")) { exit 0 }
+          python .github/scripts/hf-build-cache.py save --directory "$env:CCACHE_DIR" --family "$env:CI_CACHE_FAMILY" --verify-upload
+          if ($LASTEXITCODE -ne 0) { throw 'Development cache save failed' }
       - name: Preserve build and test diagnostics
         if: always()
         uses: actions/upload-artifact@v7

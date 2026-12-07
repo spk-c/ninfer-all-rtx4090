@@ -39,7 +39,7 @@ jobs:
       CI_CACHE_AGGREGATE: rtx4090-ci-linux-cuda${{ inputs.cuda }}-sm89-v1
       CI_CACHE_FAMILY: rtx4090-ci-linux-cuda${{ inputs.cuda }}-sm89-v1-shard-${{ matrix.shard }}
       HF_CI_SHARD: '${{ matrix.shard }}'
-      CI_CACHE_SAVES: ${{ github.repository == 'spk-c/ninfer-all-rtx4090' && (github.event_name == 'push' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master') }}
+      CI_CACHE_SAVES: ${{ github.repository == 'spk-c/ninfer-all-rtx4090' && (github.event_name == 'push' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/sm89-tensor-unlock' && github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock') }}
       HF_CACHE_TARGET_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || github.ref }}
     strategy:
       fail-fast: false
@@ -184,7 +184,7 @@ jobs:
       ARCHS: "89"
       CUDA_VERSION: ${{ inputs.cuda }}
       CI_CACHE_FAMILY: rtx4090-ci-linux-cuda${{ inputs.cuda }}-sm89-v1
-      CI_CACHE_SAVES: ${{ github.repository == 'spk-c/ninfer-all-rtx4090' && (github.event_name == 'push' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master') }}
+      CI_CACHE_SAVES: ${{ github.repository == 'spk-c/ninfer-all-rtx4090' && (github.event_name == 'push' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/perf/sm89-tensor-unlock' && github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock') }}
       HF_CACHE_TARGET_REF: ${{ github.event_name == 'pull_request' && format('refs/heads/{0}', github.head_ref) || github.ref }}
     steps:
       - name: Reserve time for tests and diagnostics
@@ -289,6 +289,7 @@ jobs:
         run: >-
           python3.11 .github/scripts/hf-build-cache.py save --directory .cache/objects
           --family "$CI_CACHE_FAMILY" --exclude-baseline build-cache-baseline.tsv
+          ${{ github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock' && '--verify-upload' || '' }}
       - name: Preserve build diagnostics
         if: always()
         uses: actions/upload-artifact@v7

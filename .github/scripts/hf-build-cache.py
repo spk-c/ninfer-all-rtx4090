@@ -413,6 +413,28 @@ def require_cache_writer(family, ref):
     for the branch it builds: master, a ci/ branch, or a pull request's head branch. A pull request
     from a fork receives no bucket credential."""
     workflow = os.environ.get('GITHUB_WORKFLOW_REF', '').split('@')[0]
+    if workflow == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml':
+        # Reusable jobs see the caller workflow. Only the exact development ref
+        # may publish, never master/release families or another job's shard.
+        dev = 'refs/heads/perf/sm89-tensor-unlock'
+        cuda = os.environ.get('CUDA_VERSION', '')
+        runner = os.environ.get('RUNNER_OS', '')
+        job = os.environ.get('GITHUB_JOB', '')
+        shard = os.environ.get('HF_CI_SHARD', '')
+        platform = {'Linux': 'linux', 'Windows': 'windows'}.get(runner)
+        base = f'rtx4090-ci-{platform}-cuda{cuda}-sm89-v1'
+        owned = ((job == 'link' and family == base) or
+                 (job == 'objects' and shard in ('0', '1', '2', '3')
+                  and family == f'{base}-shard-{shard}'))
+        if (os.environ.get('GITHUB_REPOSITORY') != 'spk-c/ninfer-all-rtx4090' or
+                os.environ.get('GITHUB_WORKFLOW_REF') != f'{workflow}@{dev}' or
+                os.environ.get('GITHUB_REF') != dev or ref != dev or
+                os.environ.get('GITHUB_EVENT_NAME') not in ('push', 'workflow_dispatch') or
+                cuda not in ('12.9.2', '13.4.3') or platform is None or
+                os.environ.get('ARCHS') != '89' or not owned or
+                not os.environ.get('GITHUB_RUN_ID', '').isdecimal()):
+            raise ValueError('Invalid SM89 experimental cache writer')
+        return
     if workflow == 'spk-c/ninfer-all-rtx4090/.github/workflows/rtx4090-release-matrix.yml':
         if os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch' or os.environ.get('GITHUB_REF') != MASTER:
             raise ValueError('Matrix must run on trusted master')

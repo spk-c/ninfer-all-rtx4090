@@ -557,6 +557,65 @@ class CacheOwnershipTests(unittest.TestCase):
         self.assertTrue(CACHE.active_rtx4090_slot(CACHE.ROOT, CACHE.ref_key(CACHE.MASTER),
                                                  base + '-shard-2'))
 
+    def test_experimental_matrix_owns_only_its_dev_platform_toolkit_and_shard(self):
+        dev = 'refs/heads/perf/sm89-tensor-unlock'
+        workflow = 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml'
+        for runner, platform in (('Linux', 'linux'), ('Windows', 'windows')):
+            for cuda in ('12.9.2', '13.4.3'):
+                for event in ('push', 'workflow_dispatch'):
+                    env = dict(self.env, GITHUB_REF=dev, GITHUB_EVENT_NAME=event,
+                               GITHUB_REPOSITORY='spk-c/ninfer-all-rtx4090',
+                               GITHUB_WORKFLOW_REF=f'{workflow}@{dev}', RUNNER_OS=runner,
+                               CUDA_VERSION=cuda, ARCHS='89', GITHUB_JOB='objects',
+                               HF_CI_SHARD='2')
+                    base = f'rtx4090-ci-{platform}-cuda{cuda}-sm89-v1'
+                    with self.subTest(runner=runner, cuda=cuda, event=event), \
+                            patch.dict(os.environ, env, clear=True):
+                        CACHE.require_cache_writer(base + '-shard-2', dev)
+                        for family in (base, base + '-shard-1', base + '-shard-3',
+                                       'rtx4090-windows-cuda13.4.3-sm89-v1-package',
+                                       'rtx4090-linux-debian13-cuda13.4.3-sm89-v1',
+                                       f'rtx4090-ci-{"windows" if platform == "linux" else "linux"}-cuda{cuda}-sm89-v1-shard-2',
+                                       f'rtx4090-ci-{platform}-cuda{"12.9.2" if cuda == "13.4.3" else "13.4.3"}-sm89-v1-shard-2'):
+                            with self.assertRaises(ValueError):
+                                CACHE.require_cache_writer(family, dev)
+                        with self.assertRaises(ValueError):
+                            CACHE.require_cache_writer(base + '-shard-2', CACHE.MASTER)
+                        for override in (dict(GITHUB_REF=CACHE.MASTER),
+                                         dict(GITHUB_REPOSITORY='someone/fork'),
+                                         dict(GITHUB_WORKFLOW_REF=f'{workflow}@refs/heads/other'),
+                                         dict(GITHUB_EVENT_NAME='pull_request'),
+                                         dict(GITHUB_EVENT_NAME='schedule'),
+                                         dict(ARCHS='86'), dict(HF_CI_SHARD='1'),
+                                         dict(GITHUB_RUN_ID='bad'), dict(RUNNER_OS='unknown')):
+                            with patch.dict(os.environ, override), self.assertRaises(ValueError):
+                                CACHE.require_cache_writer(base + '-shard-2', dev)
+                        with patch.dict(os.environ, GITHUB_JOB='link'):
+                            CACHE.require_cache_writer(base, dev)
+                            with self.assertRaises(ValueError):
+                                CACHE.require_cache_writer(base + '-shard-2', dev)
+                        self.assertNotEqual(CACHE.prefix(base, dev), CACHE.prefix(base, CACHE.MASTER))
+
+    def test_experimental_cache_roundtrip_leaves_stable_checkpoint_intact(self):
+        dev = 'refs/heads/perf/sm89-tensor-unlock'
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'objects'
+            source.mkdir()
+            for platform in ('linux', 'windows'):
+                for cuda in ('12.9.2', '13.4.3'):
+                    family = f'rtx4090-ci-{platform}-cuda{cuda}-sm89-v1'
+                    bucket = Bucket()
+                    (source / 'object').write_text('stable')
+                    CACHE.save(bucket, source, family, CACHE.MASTER, verify=True)
+                    before = bucket.files.copy()
+                    (source / 'object').write_text('development')
+                    CACHE.save(bucket, source, family, dev, verify=True)
+                    target = root / f'{platform}-{cuda}'
+                    self.assertTrue(CACHE.restore(bucket, target, family, dev, required=True))
+                    self.assertEqual((target / 'object').read_text(), 'development')
+                    self.assertEqual({key: bucket.files[key] for key in before}, before)
+
     def test_native_writers_write_only_their_own_branch(self):
         env = dict(self.env, GITHUB_JOB='linux',
                    GITHUB_WORKFLOW_REF='iamwavecut/ninfer-all/.github/workflows/native-release.yml@refs/heads/master')
