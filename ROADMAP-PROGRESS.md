@@ -322,12 +322,12 @@ policy-off (70/70, 124.3/125.4 ms) and a single request still widens (175 drafte
 answer to a large request pays the width-7 penalty, at most 1.5% measured), and another artifact is
 uncovered.
 
-**Corrected by instrumentation:** a 32-token reply at a 131,072-token prompt reports `steps=6` every
-round, so the rule does engage; the 42 drafts both arms show is seven six-wide rounds against six
-seven-wide ones, the same total, and a draft count cannot separate the widths when the round counts
-differ by one. That cell does show the rule's cost there: one extra round, decode 102.5 ms against
-fixed seven's 95.5 in int8 and 112.7 against 105.3 in fp16 — 3–7% the wrong way, where it was
-slightly ahead at a 204,000-token prompt.
+**Removed:** with every cell on one harness the rule has no reproducible gain and one clear loss —
+131,072 prompt with 32 generated tokens is **95.9 ms fixed against 103.4 ms policy (+7.8%)**, and
+159,780 gives 91.7 against 91.1 (−0.7%, inside the spread). Its earlier wins came from the profile
+runner and the agentic suite and do not reproduce; a long reply only ever asked it for the ceiling
+that `--draft-tokens 7` already sets. The engine is back to the width `--draft-tokens` names, and the
+instrumentation that showed `steps=6` is what proved the rule engaged before it was removed.
 
 ### Read-only throughput probe (1.1, partial)
 

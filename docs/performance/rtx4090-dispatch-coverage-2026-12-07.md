@@ -831,9 +831,21 @@ At 32 generated tokens both arms draft 42 — and that is arithmetic, not a rule
 instrumented, every round reports `steps=6` for a 32-token reply, and seven six-wide rounds draft the
 same 42 as six seven-wide ones. The earlier "does not engage in this harness" reading was wrong for
 exactly that reason: a draft total cannot separate the two widths when their round counts differ by
-one. What the cell does show is the policy's cost at this length: one extra round, 102.5 ms of decode
-against 95.5 for fixed seven in int8 and 112.7 against 105.3 in fp16, 3–7% the wrong way, where the
-same rule was slightly ahead at a 204,000-token prompt.
+one.
+
+With every cell on one harness the rule has **no reproducible gain and one clear loss**:
+
+| prompt | fixed seven | policy (six) | delta |
+|---:|---:|---:|---:|
+| 131,072, 32 generated | **95.9 ms** | 103.4 ms | **+7.8% slower** |
+| 159,780, 32 generated | 91.7 ms | 91.1 ms | −0.7%, inside the spread |
+
+Its earlier "wins" came from a different harness (the profile runner's 204,000-token cells and the
+agentic suite) and do not reproduce here. Since a long reply only ever asked it for the ceiling — the
+width `--draft-tokens 7` already sets — the rule adds nothing an operator cannot set directly, and can
+cost 8% on a short reply. **It is therefore removed from the engine**: the batching, drafting and
+verification code is back to the width `--draft-tokens` names, and the measurements above are what
+replaced it.
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
 WDDM, CUDA 13.4. "Effect" is a prefill-rate delta against the same-binary `base` arm; decode rate,
