@@ -1042,7 +1042,30 @@ decode**: with eight queries the position range really does need several CTAs, e
 short, because one CTA cannot fill the card. The switch stays as a measurement knob, off by default,
 documented with this result so the same change is not proposed twice.
 
-### A second attempt, reverted: the empty split is not free to skip
+### A second attempt: found the bug, fixed it, and it still does not pay
+
+The first version of the empty-split exit was reverted because every server start failed with
+`non-finite masked draft confidence`. The cause turned out to be simple and is worth recording: a CTA
+covers `Group` query heads, one per warp, and the exit published a zero-sum slot for **warp 0 only** —
+so the other heads' slots kept their garbage, their sums looked positive to the merge, and `expf` of a
+garbage maximum produced a non-finite attention output. Publishing one slot per warp fixed it: the
+server starts, and perplexity is again identical to six decimals (2.256461 / 9.549237).
+
+Then the measurement, three order-balanced pairs at 131,000 tokens:
+
+| pair | exit on | exit off | delta |
+|---|---:|---:|---:|
+| 1 | 427.3 tok/s | 427.2 | +0.02% |
+| 2 | 424.0 | 422.4 | +0.38% |
+| 3 | 423.2 | 422.8 | +0.09% |
+
+**Median +0.09%, which is below this cell's noise.** The saving is real in principle — an empty split no
+longer loads and rotates a 256-wide query — but it is not measurable end to end, so by this report's own
+rule it is **not retained**: the kernel is back to writing every slot, and its comment records why the
+second code path is not there.
+
+So the earlier text below is superseded twice over: the change broke the draft path, and once fixed it
+earned no measurable gain.
 
 The next idea was narrower — an empty split publishes a zero-sum slot and returns *before* loading and
 rotating its query, since the merge already ignores a slot whose running sum is zero. It builds, the
