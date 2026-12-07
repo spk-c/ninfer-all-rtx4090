@@ -115,7 +115,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done; corpus PPL, sampling laws and agentic quality open |
 | 9.2 Grade functional code and tool-use outcomes | P0 | not started | |
 | 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe`: bf16 ~286 / fp16 ~285–310 / fp16-acc ~299–304 TFLOP/s, s8 ~605–607 TOP/s, all exact; paired ratios bf16/s8 0.514, fp16/s8 0.509; verdict indeterminate without labelled boards; CTest added (skips with 77 without a device) |
-| 1.2 Cache measured capabilities | P1 | in progress | `ninfer-calibrate --probe --probe-out PATH` writes the measurement as JSON (device, SMs, clock, per-mode rate/median/spread/checked, paired ratios, verdict and rationale) so a later run can be compared with it; nothing reads it back yet |
+| 1.2 Cache measured capabilities | P1 | done for this card | `--probe-out PATH` writes the measurement as JSON and `--probe-baseline PATH` compares a later run against it, mode by mode, against the larger measured spread — measured: bf16 +0.8% inside a 4.2% band, fp16 +0.4% inside 8.7%, fp16-accumulate −5.2% inside 11.6%, s8 −0.3% inside 4.5%, verdict "unchanged". That is a same-card change detector; it still refuses to classify a regime without labelled boards |
 | 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
 | 2.2 Identify limiting instruction/memory level | P2 | not started | |
 | 3.1 Sparse-attention traversal at real widths | P1 | not started | shift-2 T≤7 split and shift-6 wide calls are the two real geometries |

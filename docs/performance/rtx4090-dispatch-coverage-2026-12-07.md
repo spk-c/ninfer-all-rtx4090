@@ -592,7 +592,22 @@ with its rate, median, spread and result check, the paired ratios, and the verdi
 so a later run on the same card can be compared with it and a labelled board's numbers can be kept
 beside the probe that produced them (roadmap 1.2).
 
-That artefact also separates this host's slow afternoon from its arithmetic: during the degraded
+`--probe-baseline PATH` closes the loop: it compares the run against such a file and reports, per mode,
+how far the rate moved against the larger of the two measured spreads:
+
+```
+  bf16xf32: 292.7 against 290.5 (+0.8%, inside the 4.2% band)
+  fp16xf32: 291.3 against 290.0 (+0.4%, inside the 8.7% band)
+  fp16xf16: 286.9 against 302.7 (-5.2%, inside the 11.6% band)
+  s8xs32: 612.5 against 614.2 (-0.3%, inside the 4.5% band)
+  same-card verdict: unchanged within the measured spreads
+```
+
+That is the one classification this probe can make without labelled boards — whether the card's
+arithmetic regime has changed since a measurement it took itself — and it still refuses to say which
+regime the card is in.
+
+The same artefact separates this host's slow afternoon from its arithmetic: during the degraded
 period the probe still reads **bf16 290.5 TFLOP/s and s8 614.2 TOP/s** with exact outputs, the same
 rates as the morning, so the 22% loss in prefill is not in the tensor pipes.
 
