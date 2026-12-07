@@ -1017,7 +1017,14 @@ Three order-balanced pairs per cell at 16,384 tokens:
 |---:|---:|---:|---:|---:|---|
 | 1,024 | 7,249 tok/s | 7,394 | **+2.01%** | 2/3 | yes |
 | 2,048 | **8,007** | 8,294 | **+2.97%** | 3/3 | yes |
-| 4,096 | 4,847 | 5,288 | +15.21% (42.7, 3.1, 15.2) | 3/3 | **no — base collapsed** |
+| 4,096 | 4,847 → **9,085** (re-run) | 5,288 → **9,709** | +15.21% (contaminated) → **+3.03%** (1.07, 3.03, 17.00) | 3/3 | yes, after the re-run |
+
+The 4,096 row was re-measured after the host was restarted: base 9,125, 9,350 and 8,779 tok/s against
+winner 9,223, 9,634 and 10,271, a **median +3.03%** with all three pairs positive. The earlier figure in
+this row came from a degraded baseline and is kept beside it only to show what was replaced. With the
+row filled in, the profile's gain is 2.0% at chunk 1,024, 3.0% at 2,048 and 3.0% at 4,096 — flat across
+the widths, and the base ladder is 7,249 / 8,007 / 9,085, so **the wider the chunk the faster the
+prefill**, monotonically, on a healthy host.
 
 Two things are readable. The profile helps at every width it was tried — +2.0% at 1,024 and +3.0% at
 2,048, on top of the +3.38% measured at 4,096 earlier — so its gain is not specific to one chunk size.

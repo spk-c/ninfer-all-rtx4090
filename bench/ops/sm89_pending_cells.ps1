@@ -69,7 +69,8 @@ $env:NINFER_KV_SELECTIVE_STAGE = "1"
 $env:NINFER_DISPATCH_LEDGER = "1"
 $env:NINFER_DISPATCH_LEDGER_OUT = (Join-Path $OutputDir "union-ledger.json")
 $env:NINFER_DISPATCH_LEDGER_INTERVAL_S = "1"
-Write-Output (Run-Cell "base" 4096 "union" 64 32768)
+# The context must exceed the profile resident tokens, or nothing streams and the ledger has no staging rows.
+Write-Output (Run-Cell "base" 4096 "union" 64 131072)
 $env:NINFER_KV_SELECTIVE_STAGE = ""
 $env:NINFER_DISPATCH_LEDGER = ""
 $env:NINFER_DISPATCH_LEDGER_OUT = ""
