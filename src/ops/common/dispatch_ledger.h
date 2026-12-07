@@ -47,6 +47,7 @@ enum class Route : std::uint16_t {
     HyperConnection,
     KvStage,
     KvRead,
+    CublasGemm, // a dense product that leaves for cuBLAS: roadmap 2.1's "which callers"
     Count,
 };
 
@@ -60,6 +61,7 @@ inline const char* route_name(Route route) noexcept {
     case Route::HyperConnection: return "hyper_connection";
     case Route::KvStage: return "kv_stage";
     case Route::KvRead: return "kv_read";
+    case Route::CublasGemm: return "cublas_gemm";
     case Route::Count: break;
     }
     return "unknown";

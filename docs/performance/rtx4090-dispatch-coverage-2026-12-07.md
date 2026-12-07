@@ -984,6 +984,25 @@ failed) — so a row with a non-zero outcome is a decline, and the numbers above
 (which routes run at which width, and that the tuned switch either fires or does not), but the MoE
 count in the tables above is halved and the numbers here supersede it.
 
+## Dense products that leave for cuBLAS (roadmap 2.1)
+
+The roadmap asks how many cuBLASLt plans each caller needs. This engine calls **`cublasGemmEx`**, not
+`cublasLtMatmul` — eighteen call sites, none of them Lt — so the answerable question is which products
+reach cuBLAS at all and with what geometry. The ledger now records them (`cublas_gemm`, tag 1 = the
+bf16 linear path), measured on an 8,192-token prompt at chunk 1,024 with 32 generated:
+
+| rows | columns | k | float output | calls |
+|---:|---:|---:|---:|---:|
+| 2,048 | 1,024 | 2,048 | no | 5 |
+| 8,192 | 1,024 | 2,048 | no | 5 |
+| 640 | 1,024 | 2,048 | no | 49 |
+
+Three directibilities, five calls each for the first two and forty-nine for the 640-wide one, all at
+`k = 2,048` and all with a bf16 destination; the 1,024 column count is the prompt chunk, so these are
+prefill-side calls and a decode step does not reach cuBLAS at all. That matches the roadmap's own guess
+of "only 3–5 calls per request reach it" and reduces 2.1 to nothing this fork can tune: there is no
+cuBLASLt plan list to key by caller, only a handul of shapes for cuBLAS's own heuristic.
+
 ## Chunk width against profile (roadmap 6.1)
 
 Each prefill width engages a different set of tuned routes, so the width and the profile interact.

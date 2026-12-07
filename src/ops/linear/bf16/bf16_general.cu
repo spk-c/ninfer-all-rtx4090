@@ -2,6 +2,7 @@
 #include "core/device_launch.h"
 #include "ops/linear/bf16/bf16_dispatch.h"
 #include "ops/linear/bf16/bf16_vector.h"
+#include "ops/common/dispatch_ledger.h"
 #include "ops/common/sm89_unlock_lt.h"
 
 #include <cublas_v2.h>
@@ -65,6 +66,11 @@ void bf16_cublas_gemm(const Tensor& x, const Weight& weight, Tensor& out, cudaSt
     if (status != CUBLAS_STATUS_SUCCESS) {
         throw std::runtime_error("bf16 linear: cublasGemmEx failed");
     }
+    // Roadmap 2.1: which callers leave for cuBLAS, and with what geometry. This engine calls
+    // cublasGemmEx rather than cuBLASLt, so the question is which products reach it at all.
+    ::ninfer::detail::dispatch_ledger::record(
+        ::ninfer::detail::dispatch_ledger::Route::CublasGemm, 1, weight.n, x.ne[1], weight.k,
+        out.dtype == DType::FP32 ? 1 : 0);
 }
 
 template <int T, class Out>
