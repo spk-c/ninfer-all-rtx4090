@@ -60,6 +60,72 @@ TASKS = [
             "assert run_lengths([]) == []",
         ],
     },
+    {
+        "name": "binary_search",
+        "prompt": "Write a Python function `binary_search(items, target)` that returns the index of "
+                  "target in a sorted list, or -1. Reply with the function only, in one ```python block.",
+        "tests": [
+            "assert binary_search([1, 3, 5, 7], 5) == 2",
+            "assert binary_search([1, 3, 5, 7], 4) == -1",
+            "assert binary_search([], 1) == -1",
+        ],
+    },
+    {
+        "name": "roman",
+        "prompt": "Write a Python function `roman(n)` that converts an integer from 1 to 20 to a Roman "
+                  "numeral and raises ValueError below 1. Reply with the function only, in one "
+                  "```python block.",
+        "tests": [
+            "assert roman(4) == \"IV\"",
+            "assert roman(19) == \"XIX\"",
+            "assert roman(20) == \"XX\"",
+            "try:\n    roman(0)\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError",
+        ],
+    },
+    {
+        "name": "flatten_once",
+        "prompt": "Write a Python function `flatten_once(items)` that flattens one level of nesting, "
+                  "leaving non-list items as they are. Reply with the function only, in one "
+                  "```python block.",
+        "tests": [
+            "assert flatten_once([1, [2, 3], 4]) == [1, 2, 3, 4]",
+            "assert flatten_once([]) == []",
+            "assert flatten_once([[1], [2]]) == [1, 2]",
+        ],
+    },
+    {
+        "name": "clamp",
+        "prompt": "Write a Python function `clamp(value, low, high)` that raises ValueError when "
+                  "low > high and otherwise returns value limited to the range. Reply with the function "
+                  "only, in one ```python block.",
+        "tests": [
+            "assert clamp(5, 1, 3) == 3",
+            "assert clamp(-5, 1, 3) == 1",
+            "assert clamp(2, 1, 3) == 2",
+            "try:\n    clamp(1, 3, 1)\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError",
+        ],
+    },
+    {
+        "name": "parse_pairs",
+        "prompt": "Write a Python function `parse_pairs(text)` for input like \"a=1;b=2\" that returns "
+                  "a dict of str to int, and raises ValueError if a part has no \"=\" or a non-integer "
+                  "value. Reply with the function only, in one ```python block.",
+        "tests": [
+            "assert parse_pairs(\"a=1;b=2\") == {\"a\": 1, \"b\": 2}",
+            "try:\n    parse_pairs(\"a\")\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError",
+            "try:\n    parse_pairs(\"a=x\")\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError",
+        ],
+    },
+    {
+        "name": "matrix_transpose",
+        "prompt": "Write a Python function `transpose(matrix)` that returns the transpose of a list of "
+                  "equal-length lists, and an empty list for an empty input. Reply with the function "
+                  "only, in one ```python block.",
+        "tests": [
+            "assert transpose([[1, 2, 3], [4, 5, 6]]) == [[1, 4], [2, 5], [3, 6]]",
+            "assert transpose([]) == []",
+        ],
+    },
 ]
 
 BLOCK = re.compile(r"```(?:python)?\s*(.*?)```", re.DOTALL)

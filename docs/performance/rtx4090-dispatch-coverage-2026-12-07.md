@@ -1301,8 +1301,16 @@ Four tasks, greedy decoding, on the restarted host:
 | `merge_sorted` | merge two sorted lists without `sorted` | 3 | **pass** |
 | `word_counts` | lowercase word counts, punctuation at word ends ignored | 2 | **pass** |
 | `run_lengths` | run-length pairs | 2 | **pass** |
+| `binary_search` | index or −1, including the empty list | 3 | **pass** |
+| `roman` | 1–20 to numerals, `ValueError` below 1 | 4 | **pass** |
+| `flatten_once` | one level of nesting | 3 | **pass** |
+| `clamp` | limit to a range, `ValueError` when the bounds are reversed | 4 | **pass** |
+| `parse_pairs` | `"a=1;b=2"` to a dict, `ValueError` on malformed input | 3 | **pass** |
+| `matrix_transpose` | transpose, empty input gives empty | 2 | **pass** |
 
-**4 of 4.** The answers are also the shape the prompts asked for — trial division for the primes, a
+**10 of 10.** The later six were added to make the suite test something: they cover boundaries (empty
+list, reversed bounds, malformed input), error paths the answer has to *raise* rather than tolerate, and
+two different string/data transforms — and all ten pass. The answers are also the shape the prompts asked for — trial division for the primes, a
 two-pointer merge with no sort call, `str.strip(".,!?;:\"'()[]{}")` for the punctuation rule, in-place
 run extension for the pairs — so the score reflects the model's coding rather than a forgiving checker.
 This is the first functional coding measurement on this branch, and it is the metric the roadmap cares
