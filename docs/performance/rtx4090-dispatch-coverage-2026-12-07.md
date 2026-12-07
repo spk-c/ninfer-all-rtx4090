@@ -249,11 +249,22 @@ they describe a computation that read stale KV pages, and the text identity they
 a fixture whose 8–32 token continuations did not flip. Only the numbers in the table above, taken
 after the fix with matching response hashes, describe this change.
 
-A wide call's union approaches its prefix, so the copy is now gated to calls of at most 1,024
-tokens: a 4,096-token prompt chunk was 1.7% slower with selective staging. The 2,816-token span a
-diverging edit recomputes was also faster with selective staging (−5%), but it sits above the gate
-and is left on the contiguous path; the threshold is a measured choice between a 57-token win and a
-4,096-token loss, and more cells would place it better.
+A width sweep with `NINFER_KV_SELECTIVE_STAGE_MAX_TOKENS` (the gate is 1,024 by default) puts the
+boundary in perspective:
+
+| case (200,000-token history, INT8, chunk 4096) | contiguous | selective, ≤1,024 | selective, ≤4,096 |
+|---|---|---:|---:|
+| cold 200,000 | 26,551.0, 26,653.6 ms | 26,512.1, 26,998.0, 27,063.3, 26,676.0 ms | 26,671.5, 26,825.0 ms |
+| append 64 (57 computed) | 130.3, 131.0 ms | **98.5, 97.2, 97.2 ms** | **97.4, 96.6 ms** |
+| diverging edit (2,816-token spans) | 938.1, 867.3 ms | 961.9, 824.9 ms | 821.2, 849.5 ms |
+
+Only the append cell separates: every selective run is about 97 ms against 130–131 ms for every
+contiguous one, a non-overlapping 25%. The cold and diverging cells span 820–962 ms and
+26,512–27,063 ms with the arms interleaved, so neither a loss nor a gain is demonstrable there at
+two to four runs per arm; the "+1.7% cold" and "−5% on 2,816-token spans" claimed in the previous
+revision of this section were run-to-run spread, not the gate. The gate stays at 1,024 because it
+confines the change to the one cell that shows an effect and leaves wide prompts on the path the
+rest of the engine was measured with.
 
 The BF16 pair from the withdrawn table is re-run after the fix and is reported separately below.
 Not yet covered: FP16, the rotated and NVFP4 caches (the op test covers all six storages), Vision,

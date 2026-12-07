@@ -3134,11 +3134,19 @@ struct Executor::Impl {
     // layer's previous chunk.
     // Selective staging: copy only the pages a call reads rather than its whole prefix. Opt-in
     // while it is being measured; the contiguous copy below stays the default and the fallback.
-    // The union approaches the prefix for a wide call, so the copy is only used up to this many
-    // tokens: measured at 200,000 tokens of history, a 57-token call saved 25% of its turn and a
-    // 659-token call 5%, while a 4,096-token prompt chunk was 1.7% slower than the contiguous
-    // copy.
-    static constexpr std::int32_t kSelectiveStageTokens = 1024;
+    // A wide call's union approaches its prefix, so the copy only pays for narrow calls: at
+    // 200,000 tokens of history a 57-token call saved 25% of its turn, while 2,816-token spans
+    // and 4,096-token prompt chunks showed no reproducible change in either direction. The limit
+    // therefore keeps wide calls on the contiguous path the rest of this engine was measured
+    // with, and the environment override exists to sweep it.
+    static std::int32_t selective_stage_max_tokens() {
+        static const std::int32_t limit = [] {
+            const char* text = std::getenv("NINFER_KV_SELECTIVE_STAGE_MAX_TOKENS");
+            const int parsed = text != nullptr ? std::atoi(text) : 0;
+            return parsed > 0 ? parsed : 1024;
+        }();
+        return limit;
+    }
     static bool selective_stage() {
         static const bool on = [] {
             const char* value = std::getenv("NINFER_KV_SELECTIVE_STAGE");
@@ -5153,7 +5161,7 @@ struct Executor::Impl {
         if (pooled_read) {
             ops::kv_stream_resolve(state.map, first, selected, counts, cache, read, s);
         } else if (streamed) {
-            if (selective_stage() && n <= kSelectiveStageTokens) {
+            if (selective_stage() && n <= selective_stage_max_tokens()) {
                 // The indexer has named the blocks this call reads, so the staging copy takes
                 // only their pages: the host copy already holds the part's own positions.
                 ops::kv_stream_stage_selected(first, selected, counts, cache, read,

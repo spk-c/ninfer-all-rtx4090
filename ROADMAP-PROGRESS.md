@@ -119,7 +119,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
 | 2.2 Identify limiting instruction/memory level | P2 | not started | |
 | 3.1 Sparse-attention traversal at real widths | P1 | not started | shift-2 T≤7 split and shift-6 wide calls are the two real geometries |
-| 3.2 Reduce KV restaging and dual append | P1 | in progress | selective page staging implemented, first mapping bug found and fixed; −25% on a 57-token incremental turn, gated to ≤1,024-token calls |
+| 3.2 Reduce KV restaging and dual append | P1 | in progress | selective page staging implemented, first mapping bug found and fixed; −25% on a 57-token incremental turn (only cell with a demonstrable effect), gated to ≤1,024-token calls |
 | 4.1 Schedule routed work by expert histogram | P1 | not started | |
 | 4.2 Format/destination-specific MMQ | P2 | not started | |
 | 5.1 Consume HC gate logits in the up projection | P1 | not started | |
@@ -202,12 +202,15 @@ quarter of the pages it had to. The op test shared the wrong assumption and pass
 surfaced when a profile arm combining the switch with the tuned sparse kernel produced a different
 response hash. Isolating the factors showed the switches were innocent.
 
-After the fix (INT8, 200,000-token history, chunk 4096, two runs per arm, text hashes identical):
-cold 26,551.0 / 26,653.6 → 26,998.0 / 27,063.3 ms (**+1.7% slower**), the 57-token append 130.3 /
-131.0 → 97.2 / 99.6 ms (**−25%**), the 659-token diverging edit 938.1 / 867.3 → 837.3 / 840.7 ms
-(−5.5%). The copy is therefore gated to calls of at most 1,024 tokens, which keeps the incremental
-win and removes the wide-chunk loss. The pre-fix numbers (−47% append, −3.5% cold, the MTP and BF16
-rows) are **withdrawn**.
+After the fix (INT8, 200,000-token history, chunk 4096, text hashes identical everywhere) the only
+cell that separates is the 57-token append: **130.3 / 131.0 ms contiguous against 96.6–99.6 ms
+selective across five runs** — a non-overlapping −25%. Cold prefill (26,512–27,063 vs 26,551–26,654
+ms) and the diverging edit's 2,816-token spans (821–962 vs 867–938 ms) interleave across arms, so
+neither gain nor loss is demonstrable there at this sample size; a width sweep with
+`NINFER_KV_SELECTIVE_STAGE_MAX_TOKENS` confirmed that. The copy is gated at 1,024 tokens so the
+change stays on the one cell that shows an effect. The pre-fix numbers (−47% append, −3.5% cold, the
+MTP and BF16 rows) are **withdrawn**, and the earlier "+1.7% cold" and "−5% on 2,816-token spans"
+are withdrawn as run-to-run spread.
 
 BF16 KV at 32,768 history, chunk 1024: no difference (4,366.1 / 69.7 / 304.2 vs 4,390.5 / 70.9 /
 301.5 ms), as expected for a 512-page prefix. The op test covers all six storages (bf16, int8, fp8,
