@@ -399,10 +399,16 @@ on the region source in the code and on the measured copy rate, not on a complet
 
 An earlier revision of this section said "9 GB, four times the nominal KV"; that divided a
 four-store interval by one store and is corrected here. The preceding statement that the counters
-were "not instrumented" is likewise superseded by the timing above. Second, the request log's `materialization` block is **zero for every request
-in both runs**, including the returns, so the 199,936-token reuse comes from the sequence's own
-host KV copy being re-resolved rather than from a stored context image. The return's cost tracks the
-displacement (250 ms after 2,723 tokens, 518 ms after 98,450), which fits that mechanism.
+were "not instrumented" is likewise superseded by the timing above.
+
+**A correction on how the restore question was read.** This section earlier argued from a
+`materialization` counter that stayed zero that returns reuse the sequence's own host KV rather than
+a stored image. That counter belongs to the Engine's *admission* materialization
+(`MaterializingRequest` in `engine_core.h`) and never described the context image at all, so it
+settles nothing. The image-restore telemetry is `state_h2d_count` / `state_h2d_bytes` /
+`state_h2d_seconds`, fed by `observe_transfer` in `context_cache/resource_manager.h`, and it was
+not read in that experiment. What is measured is the cost: a return after a 98,450-token displacement
+takes 484–518 ms, and the store and load paths cost 167 ms and 96 ms for a 2.27 GB image.
 
 Roadmap 8.1's image store/restore path is therefore **not exercised by this harness**: its triggers
 (multiple concurrent anchors, eviction under pressure, compaction) need a different workload, and

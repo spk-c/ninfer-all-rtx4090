@@ -244,9 +244,13 @@ The displace request's own breakdown: prefill 0.318 s, decode 0.012 s, TTFT **0.
 five state d2h transfers and a 12.2 GB host-KV footprint where earlier intervals show none, but
 `state_transfers.d2h.seconds` is zero (not instrumented), so this is attribution by elimination.
 A 98,450-token displacement raises the return to 518.1 / 484.0 ms (−6.6% selective), and
-`materialization` stays zero for **every** request in both runs, so the reuse is the sequence's own
-host KV being re-resolved, not a stored image. Roadmap 8.1's store/restore path is not triggered by
-this workload; its conditions (several concurrent anchors, pressure, compaction) are the open cell.
+**Corrected:** the earlier argument from a zero `materialization` counter is void — that counter is the
+Engine's *admission* materialization (`MaterializingRequest`) and says nothing about context images.
+The image-restore telemetry is `state_h2d_count/bytes/seconds` (`observe_transfer` in
+`context_cache/resource_manager.h`) and was not read here. Measured: a return after a 98,450-token
+displacement takes 484–518 ms; the store and load paths cost 167 ms and 96 ms for a 2.27 GB image.
+Whether a stored image is restored in this workload is therefore still open, and reading those counters
+on a two-request sequence is the next step.
 
 ### Task-level effect (9.2, partial)
 
