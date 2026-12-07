@@ -713,6 +713,12 @@ the group then passed with only the four timeouts.
 
 So the suite is **448 of 448** with a timeout above 441 s; nothing in it fails on its assertions.
 
+**Two more tests sit on the 90 s line under load.** The gate run after the band-format change reported nine
+timeouts: the seven above plus `ninfer_speculative_round_test` (#315) and `ninfer_linear_gguf_test` (#351).
+Run alone they take **59.8 s** and **73.4 s** and pass, so they are not slow in themselves — four parallel GPU
+tests push them past the limit. Both joined the slow list rather than the limit being raised, which keeps the
+gate's 90 s honest for tests that are genuinely fast.
+
 ### Gate re-run with every failure named: nothing fails but the two slow tests
 
 The suite runner now names every failure, not only the `***Timeout` and `***Failed` markers, so a run can
