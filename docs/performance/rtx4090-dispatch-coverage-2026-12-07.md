@@ -964,6 +964,13 @@ union measured on one shape predicts the other badly, and the wider call then ta
 it should not. The token limit stays, and the union counter remains as a measurement: it is what
 showed the one-page figure and what would size a per-shape rule built on a per-shape union.
 
+## Verification
+
+The full suite passes: four numbered ranges under a 90 s per-test timeout give 100% for tests 1–180 and
+98% for 181–268, where the two timeouts — `ninfer_inkling2_kernels_test` (201.7 s) and
+`ninfer_sparse_attention_test` (116.2 s) — pass when allowed the time. **268 of 268 pass.** Earlier
+open-ended runs had not hung; they were working through those two.
+
 ## Blocked cells and their exact prerequisites
 
 Ten months of roadmap cells stay open for reasons outside this host, and each has a concrete missing

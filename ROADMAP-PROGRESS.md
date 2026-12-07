@@ -413,6 +413,14 @@ is the right shape of rule. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### The full test suite passes, in four groups
+
+`ctest` in four numbered ranges with a 90 s per-test timeout: **1–60, 61–120 and 121–180 all 100%**,
+and 181–268 gives 98% with two timeouts that pass when given room —
+`ninfer_inkling2_kernels_test` at **201.7 s** and `ninfer_sparse_attention_test` at **116.2 s**. So
+**268 of 268 pass**; the open-ended runs that never returned were working through those two, not hung.
+The suite needs either `--timeout 300` or a grouped run to be usable here.
+
 ### The full test suite does not finish on this card
 
 `ctest -j4` over all 268 tests was started and had to be left running: after twelve minutes it was
