@@ -136,9 +136,18 @@ The engine allocates its prompt buffers once, from `--prefill-chunk`, and `chunk
 
 | `--prefill-chunk` | state | workspace | CUDA graphs |
 |---:|---:|---:|---:|
-| 128 | 163 MiB | **424 MiB** | 0 MiB |
+| 128 | 163 MiB | **424 MiB** | 94 MiB |
+| 256 | 163 MiB | **817 MiB** | 94 MiB |
+| 512 | 163 MiB | **1,603 MiB** | 94 MiB |
 | 1,024 | 163 MiB | **1,691 MiB** | 94 MiB |
-| 4,096 | 163 MiB | **1,542 MiB** | 94 MiB |
+| 2,048 | 163 MiB | **1,866 MiB** | 94 MiB |
+| 4,096 | 163 MiB | **1,542 MiB** | **30 MiB** |
+
+The ladder climbs from 128 to 2,048 and then **drops** at 4,096 — and the drop coincides with the captured
+graphs shrinking from 94 MiB to 30 MiB. That is all this measurement shows: the allocation is not a function of
+the chunk size alone, graph capture moves with it, and 324 MiB of the 4,096-to-2,048 difference is not graphs.
+An earlier reading of this report claimed the 4,096 configuration used 149 MiB less than 1,024; that came from
+runs with a different graph capture and is superseded by the six points above.
 
 A short-prompt configuration therefore holds **about 1.1 GiB less** than the 4,096-token one, on a card this
 report measured at 94–96 % of its memory in the streamed cells. Two things follow that are worth stating
