@@ -9,6 +9,8 @@
 
 #include <cstdio>
 #include <exception>
+#include <sstream>
+#include <string>
 
 int main() {
     int device_count = 0;
@@ -91,19 +93,22 @@ int main() {
             std::fprintf(stderr, "throughput probe: its own document did not compare as unchanged\n");
             return 1;
         }
-        // A document whose rates are four times the measurement must read as changed: the probe
-        // has to notice a different regime rather than accept whatever it is handed.
-        std::string doubled = document;
-        for (const ninfer::calibration::ThroughputMode& mode : probe.modes) {
-            const std::size_t at = doubled.find(std::string("\"rate\":") +
-                                                std::to_string(mode.rate).substr(0, 6));
-            if (at == std::string::npos) { continue; }
-            const std::size_t begin = at + std::string("\"rate\":").size();
-            const std::size_t end   = doubled.find_first_of(",}", begin);
-            doubled.replace(begin, end - begin, std::to_string(mode.rate * 4.0));
+        // A document whose rates are four times the measurement must read as changed. The document is
+        // built here rather than edited out of the probe's own, so the comparison does not depend on
+        // how a measured rate happened to print: an earlier version searched the output for the first
+        // six digits of the rate, which failed when a slower machine printed the same number with
+        // different precision.
+        std::ostringstream quadrupled;
+        quadrupled << "{\"device\":\"test\",\"multiprocessors\":1,\"max_clock_mhz\":1,\"modes\":[";
+        for (std::size_t i = 0; i < probe.modes.size(); ++i) {
+            const ninfer::calibration::ThroughputMode& mode = probe.modes[i];
+            if (i != 0) { quadrupled << ","; }
+            quadrupled << "{\"name\":\"" << mode.name << "\",\"rate\":" << mode.rate * 4.0
+                       << ",\"median_ms\":1,\"spread\":0,\"checked\":true}";
         }
-        const std::string moved =
-            ninfer::calibration::compare_throughput_probe_json(probe, doubled);
+        quadrupled << "],\"ratios\":[],\"verdict\":\"indeterminate\",\"rationale\":\"\"}";
+        const std::string moved = ninfer::calibration::compare_throughput_probe_json(
+            probe, quadrupled.str());
         if (moved.find("changed since the baseline") == std::string::npos) {
             std::fprintf(stderr, "throughput probe: a fourfold baseline read as %s\n",
                          moved.c_str());

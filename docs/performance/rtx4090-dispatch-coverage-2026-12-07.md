@@ -1453,6 +1453,15 @@ reproducible per seed, stochastic when it should be, and that the truncation is 
 distributions themselves would need many hundreds of samples and is not what the roadmap's "sampling
 laws" gate asks for.
 
+## A test that depended on how a number printed
+
+One full-suite run reported `ninfer_throughput_probe_test` failing in 1.2 s; alone it passed, and the same
+group passed on re-run, so the failure was load-dependent. The cause was in the test, not the probe: to
+check that a baseline four times the measurement reads as changed, it searched the probe's own JSON for
+the first six digits of each rate, which fails when the same value prints with different precision on a
+busier machine. The test now builds that document itself with the rates it wants, so it no longer depends
+on formatting at all. Verified: the test passes alone and in the group.
+
 ## Verification
 
 The full suite passes: four numbered ranges under a 90 s per-test timeout give 100% for tests 1–180 and
