@@ -427,7 +427,19 @@ On the cached-turn scenario, two runs an arm:
 | **guard on** | **512.3, 521.4 ms** | 199,936 in both |
 
 So the guard takes 15% off the return with identical reuse — it removes the competition between a
-write and the request that follows it. It stays opt-in: it is only correct for a workload that writes
+write and the request that follows it. Sweeping the threshold (`NINFER_KV_STORE_GUARD_WRITES`, one run
+each) puts the default in the good region, and shows that guarding *earlier* is worse:
+
+| writes before the guard stops | return after the displacement |
+|---:|---:|
+| 2 | 589.2 ms |
+| 4 | 575.9 ms |
+| **8 (default)** | 512.3, 521.4 ms |
+| 16 | 519.7 ms |
+
+Eight and sixteen are equivalent within the spread, two and four are 12% worse — a lower threshold
+blocks a write the return then has to pay for some other way, even though the reported hit is the same
+199,936 tokens. It stays opt-in: it is only correct for a workload that writes
 more than it reads, which is what the eight-writes-no-restore condition detects, and the token-gain
 policy above is the direct control.
 

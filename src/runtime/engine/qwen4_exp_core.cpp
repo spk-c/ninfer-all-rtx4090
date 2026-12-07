@@ -64,7 +64,16 @@ namespace ninfer::runtime {
 namespace {
 
 // Prompt chunks in one prefill step while other requests decode (see prompt_step).
-constexpr std::uint32_t kStoreGuardWrites = 8; // stores a write-only workload may make before it stops
+// Stores a write-only workload may make before the guard stops it; NINFER_KV_STORE_GUARD_WRITES
+// overrides it for a sweep (2, 4, 8, 16 measured).
+[[nodiscard]] std::uint32_t store_guard_writes() {
+    static const std::uint32_t writes = [] {
+        const char* text = std::getenv("NINFER_KV_STORE_GUARD_WRITES");
+        const int parsed = text != nullptr ? std::atoi(text) : 0;
+        return parsed > 0 ? static_cast<std::uint32_t>(parsed) : 8U;
+    }();
+    return writes;
+}
 constexpr std::uint32_t kPeerSpanChunks = 2;
 
 using Clock = std::chrono::steady_clock;
@@ -1647,7 +1656,7 @@ struct Qwen4ExpCore::Impl {
         if (tokens.size() < kMinStoredTokens || !store.enabled()) { return; }
         {
             std::lock_guard lock(stats_mutex);
-            if (store_guard() && stats.state_d2h_count >= kStoreGuardWrites &&
+            if (store_guard() && stats.state_d2h_count >= store_guard_writes() &&
                 stats.state_h2d_count == 0) {
                 return;
             }
