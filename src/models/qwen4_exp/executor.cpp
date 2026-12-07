@@ -3135,9 +3135,6 @@ struct Executor::Impl {
         }
     }
 
-    // Before a prompt chunk of a streamed layer: the rank's staging copy holds the layer's
-    // positions before `first`, copied from its host copy unless the copy is still there from the
-    // layer's previous chunk.
     // Selective staging: copy only the pages a call reads rather than its whole prefix. Opt-in
     // while it is being measured; the contiguous copy below stays the default and the fallback.
     // A wide call's union approaches its prefix, so the copy only pays for narrow calls: at
@@ -3161,6 +3158,9 @@ struct Executor::Impl {
         return on;
     }
 
+    // Before a prompt chunk of a streamed layer: the rank's staging copy holds the layer's
+    // positions before `first`, copied from its host copy unless the copy is still there from the
+    // layer's previous chunk.
     void stage(const LayerState& state, RankState& rank, std::uint32_t first) {
         if (rank.kv_staged == &state && rank.kv_staged_end >= first) { return; }
         const std::uint64_t used = (std::uint64_t(first) + kPagedKVPageSize - 1) / kPagedKVPageSize;
