@@ -29,7 +29,13 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(json.loads((out/"python/ninfer_rtx4090/release.json").read_text()),manifest)
             self.assertIn('version = "1.2.3"', (out/"python/pyproject.toml").read_text())
             self.assertEqual(json.loads((out/"scoop/ninfer-rtx4090.json").read_text())["architecture"]["64bit"]["hash"],"a"*64)
-            self.assertIn("A"*64,(out/"winget/SPKC.NInferRTX4090.installer.yaml").read_text())
+            winget = (out/"winget/SPKC.NInferRTX4090.installer.yaml").read_text()
+            self.assertIn("A"*64, winget)
+            self.assertIn("ArchiveBinariesDependOnPath: true\n", winget)
+            self.assertIn("Dependencies:\n  PackageDependencies:\n    - PackageIdentifier: Microsoft.VCRedist.2015+.x64\n", winget)
+            for command in g.COMMANDS:
+                self.assertIn(f"/{command}.exe\n", winget)
+                self.assertIn(f"PortableCommandAlias: {command}\n", winget)
             self.assertIn("a"*64,(out/"chocolatey/tools/chocolateyinstall.ps1").read_text())
     def test_manifest_validation(self):
         with tempfile.TemporaryDirectory() as d:

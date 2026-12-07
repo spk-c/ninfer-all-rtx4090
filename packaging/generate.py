@@ -134,6 +134,10 @@ ManifestVersion: 1.28.0
     nested = "".join(f"      - RelativeFilePath: {default['root']}/{c}.exe\n        PortableCommandAlias: {c}\n" for c in COMMANDS)
     (winget / f"{identifier}.installer.yaml").write_text(common + f"""InstallerType: zip
 NestedInstallerType: portable
+ArchiveBinariesDependOnPath: true
+Dependencies:
+  PackageDependencies:
+    - PackageIdentifier: Microsoft.VCRedist.2015+.x64
 Installers:
   - Architecture: x64
     InstallerUrl: {p['url']}
