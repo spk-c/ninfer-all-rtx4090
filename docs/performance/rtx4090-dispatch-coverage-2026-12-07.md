@@ -715,6 +715,18 @@ connection" was its own timeout. Probing the boundary:
 | **fp16** | **32,768** | **32,768** | **>60 s (under 550 tok/s)** |
 | fp16 | 40,000 (prompt stays resident) | 32,768 | 6,100 tok/s |
 
+The cost is paid **per prompt chunk**: the same 32,768-token prompt with `--prefill-chunk 8192` instead of
+4096 (four chunks instead of eight) takes fp16 from under 550 to **1,475 tok/s** and its decode from
+101.4 to 360.7 ms, while int8 moves only from 8,688 to 9,603 tok/s. Per-chunk, prefix-proportional work
+that fp16 pays and int8 does not is therefore the shape of the defect.
+
+Three candidates are ruled out by the numbers: the page geometry is dtype-agnostic (`kHostPage`,
+`kBlocksPerPage`, `words = row_bytes / 8`), the appends and page copies work in 8- and 16-byte words
+whatever the element width, and `stage()`'s whole-prefix copy per layer per chunk accounts for roughly
+a tenth of int8's prefill time — twice that in fp16 still leaves an order of magnitude unexplained.
+Decode is unaffected (101.4 ms against int8's 107.9 at the same prompt), so the read path per token is
+fine. What remains needs a profiler rather than more inference.
+
 The defect is in the **streamed path only**, and it turns on exactly where the streamed path begins.
 With `--kv-resident 32768` a 8,192-token prompt prefills at 10,661 tok/s and a 16,384-token one at
 5,940, both with the KV still fully resident; a 32,768-token prompt — which the generation pushes past

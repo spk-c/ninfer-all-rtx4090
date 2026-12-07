@@ -388,8 +388,12 @@ The cliff sits exactly where streaming starts: with `--kv-resident 32768` a 8,19
 prefills at 10,661 tok/s and a 16,384-token one at 5,940 (both still resident), and a 32,768-token
 prompt — pushed past the window by its generation — falls under 550. int8 streams at 7,500–8,700
 tok/s throughout, so **int8 streaming is fine and fp16 streaming is not**, at about fifteen times the
-resident cost where two would be explained by the element width. Next task: the fp16 streamed write
-path itself.
+resident cost where two would be explained by the element width. The cost is per prompt chunk: the same 32,768-token prompt with `--prefill-chunk 8192` takes
+fp16 from under 550 to **1,475 tok/s** (decode 101.4 → 360.7 ms) while int8 moves only 8,688 → 9,603.
+Ruled out by the numbers: page geometry (dtype-agnostic), the 8/16-byte word copies, and `stage()`'s
+per-chunk prefix copy (about a tenth of int8's prefill — twice that in fp16 leaves an order of
+magnitude unexplained). Decode is unaffected, so the per-token read path is fine. Next task: an nsys
+profile of the 16K (fast) against 32K (slow) boundary, since inference has run out.
 
 ### Store policy: low-gain images skipped (opt-in, implemented)
 
