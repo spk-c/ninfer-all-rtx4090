@@ -590,6 +590,23 @@ Reading `dispatch_ledger.h` for concurrency found two defects:
 Build green; `kv_stream`, `context_image_store`, `throughput_probe`, `sparse_attention` and
 `hyper_connection` pass (150.8 s).
 
+### Phase-end regression after this block of changes
+
+The fast protocol asks for the full suite at the end of a phase, and this is one: the selective-staging
+default, the ledger and attention-tag fixes, the probe refactor and the expert counter all landed since
+the last full run.
+
+```
+group 1,60:    100% of 60
+group 61,120:  100% of 60
+group 121,180: 100% of 60
+group 181,268:  98% of 88 - two known-slow tests over the 90 s limit
+slow tests with room: ninfer_inkling2_kernels_test 195.93 s, ninfer_sparse_attention_test 114.49 s, both passed
+```
+
+**268 of 268 pass.** The two timeouts are the same two this report has carried since the first full run;
+nothing regressed.
+
 ### The full test suite passes, in four groups
 
 `ctest` in four numbered ranges with a 90 s per-test timeout: **1–60, 61–120 and 121–180 all 100%**,
