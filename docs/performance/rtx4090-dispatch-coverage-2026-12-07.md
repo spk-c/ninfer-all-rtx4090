@@ -1015,7 +1015,7 @@ draft counts and greedy text were unchanged in every cell unless noted.
 | `SPARSE_TUNE` | executes at the chunk width | **+1.19%** at 204,000 | 2 rounds | candidate, opt-in |
 | `FIXED_TUNE` | executes at T≤1024 | **0.0%** at 16,384, chunk 1024 | 2 pairs | executes, no gain: leave off |
 | `UNLOCK_LT` | 3–5 calls per request | +0.28% at 204,000 (inside noise) | 2 rounds | no value at this volume: leave off |
-| `HC_TUNE` | executes at T=1024/2048 | not isolated | — | unmeasured: leave off |
+| `HC_TUNE` | hyper-connection tiles, 713 calls at chunk 1024 | **+0.4%, +7.1%, −6.5%** over three pairs, base arm spanning 8,008–8,542 tok/s | leave off; chunk 1024 carries ~7% spread, so it needs many more pairs than 4096 does |
 | `MOE_TUNE` | only at chunk 512/2048 | not isolated | — | unmeasured: leave off |
 | `MMQ_TUNE` | **zero** at every width | — | ledger, 3 chunk widths | retire from the profile |
 | `SPARSE_STREAM_TUNE` | **zero** at every width | — | ledger, 3 chunk widths | retire from the profile |

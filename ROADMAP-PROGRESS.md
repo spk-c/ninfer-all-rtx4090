@@ -413,6 +413,18 @@ is the right shape of rule. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### HC_TUNE isolated: no measurable effect, and chunk 1024 is noisy
+
+Three paired runs at chunk 1024 with 16,384-token prompts: prefill **8,538.5 → 8,574.2 (+0.4%)**,
+**8,008.4 → 8,578.6 (+7.1%)**, **8,541.5 → 7,989.6 (−6.5%)**. The base arm alone spans 8,008–8,542
+tok/s, so this width carries roughly 7% run-to-run spread — far more than the 0.5–1% seen at chunk
+2048 and 4096 — and a three-pair design cannot resolve anything here. `HC_TUNE` therefore has no
+measurable effect, and any future chunk-1024 claim needs many more pairs.
+
+That closes the attribution: of the eight switches, only `HC_FUSE` (+2.97% at 204K, +1.25% at 16K) and
+`SPARSE_TUNE` (+1.19% at 204K) are demonstrated, `UNLOCK_LT` is marginal (+0.28%), and
+`FIXED_TUNE`, `MOE_TUNE` and `HC_TUNE` show nothing where they run.
+
 ### MOE_TUNE isolated: no measurable effect
 
 The one switch the ledger marked "exercised, not isolated" is now measured where it actually runs —
