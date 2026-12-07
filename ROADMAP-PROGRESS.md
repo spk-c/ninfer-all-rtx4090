@@ -279,26 +279,16 @@ concurrency > 1, endurance, energy, and the agentic task suite.
 
 ### The state store dominates the incremental turn (measured)
 
-`state_transfers.*.seconds` was never filled: `store_image`/`restore_stored` counted bytes only. Now
-timed. At a 200,000-token history: image **store 9.10 GB / 0.870 s** (10.5 GB/s), 4.55 GB / 0.729 s,
-**restore 2.27 GB / 0.096 s** (24 GB/s). Per request, TTFT − prefill = 0.005 s (append),
-0.331 s (diverging edit), 0.466 s (return), 0.731 s (98,450-token displacement) — those gaps are
-the stores. The stored payload is **>4× the session's nominal 2.05 GB of INT8 KV**, so auditing what
-an image contains is the next lead, followed by a policy that stores less often.
+The state-transfer seconds fields were never filled: store_image and restore_stored counted bytes only. Timed now, per interval: **4 stores / 0.870 s / 9.10 GB** and **2 stores / 0.729 s / 4.55 GB**, plus one load / 0.096 s / 2.27 GB; **one image is 2.27 GB and one store costs 0.22 s** at 10.4 GB/s, while loading it back runs at 24 GB/s. That size is exactly the design (200,000 positions x 10 sparse layers x 1 KiB plus the indexer pools = 2.3 GB), so nothing is redundant.
 
-### The state store dominates the incremental turn (measured)
-
-`state_transfers.*.seconds` was never filled: `store_image`/`restore_stored` counted bytes only. Now
-timed. At a 200,000-token history: image **store 9.10 GB / 0.870 s** (10.5 GB/s), 4.55 GB / 0.729 s,
-**restore 2.27 GB / 0.096 s** (24 GB/s). Per request, TTFT − prefill = 0.005 s (append),
-0.331 s (diverging edit), 0.466 s (return), 0.731 s (98,450-token displacement) — those gaps are
-the stores. The stored payload is **>4× the session's nominal 2.05 GB of INT8 KV**, so auditing what
-an image contains is the next lead, followed by a policy that stores less often.
+Per request, TTFT minus prefill is 0.005 s (append), 0.331 s (diverging edit), 0.466 s (return) and 0.731 s (98,450-token displacement) - those gaps are stores. **The cost is frequency, not payload**: four images in a five-request scenario, one per turn, about 0.22 s each against 5 ms of cached-append prefill.
 
 ## Next actionable steps
 
-0. Audit what a context image contains (9.10 GB stored for a 2.05 GB INT8 KV) and whether every
-   turn must store one; it is now the largest measured component of an incremental turn.
+0. Reduce image **store frequency**: one image per turn costs ~0.22 s and the image is already
+   minimal, so the gain is in the policy (which anchors are worth storing, and whether a turn's
+   store can be skipped when the previous image already covers its prefix). It is the largest
+   measured component of an incremental turn.
 1. Qualify selective staging (roadmap 3.2) beyond INT8/DFlash2: BF16 and FP16 caches, MTP widths,
    Vision and a restored image, pool exhaustion, and tensor parallelism; then decide whether it can
    be a default or must stay opt-in. Also count the union size on the device for the ledger.
