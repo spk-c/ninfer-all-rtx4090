@@ -610,10 +610,17 @@ against fixed 6's 162, and that costs it 9.5% — more verification rounds, each
 cost, which its survival-and-cost model did not price. Its `MtpAdaptiveSignal` tracks how far drafts
 survive; nothing in it knows how many tokens the request still has to produce.
 
-So `--adaptive-mtp` is not a drop-in here, and the fixed-width dilemma stands. The missing input is
-the request's remaining output budget: a policy that widens toward 7 while a long reply remains and
-narrows near its end would win both cells without new measurement, and the controller already has
-the width plumbing to execute such a window.
+Raising the controller's **startup window** from 3 to 6 was the first hypothesis, and it changes
+nothing measurable: 118.8 ms at 32 tokens with 33 drafts (114.6 and 33 before), and 372.4 ms at 128
+with 145–151 drafts (368.2 and 149). The controller settles at its *floor* of 3 in both cells, so
+where it starts is not the lever — its measured round-cost model prices a wider round as
+proportionally worse than a narrower one, which contradicts the fixed-width cells where width 7 is
+the fastest round on a 128-token reply. The startup knob was reverted rather than kept as a switch
+with no measured effect.
+
+So `--adaptive-mtp` is not a drop-in here, and the fixed-width dilemma stands. The lever is
+`MtpRoundCostModel`: pricing each width's round by its measured seconds so the score prefers 7 on a
+long reply and 6 on a short one, with the two cells above as its acceptance test.
 
 ## Route decision table
 

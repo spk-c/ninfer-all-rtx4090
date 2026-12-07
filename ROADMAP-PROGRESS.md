@@ -281,7 +281,12 @@ The engine's own `--adaptive-mtp` (ceiling 7) was then measured on the same cell
 **wins, 114.6 vs 118.0 ms (−2.9%)** by narrowing to 33 drafts for 20 committed tokens, but at 128
 tokens it **loses 9.5%** (368.2 vs 336.3 ms) because it narrows there too (149 drafts for 95) and
 pays more rounds. Its signal tracks draft survival, not the request's remaining output budget, which
-is the missing input: widen toward 7 while a long reply remains, narrow near its end.
+was the working hypothesis. Raising its **startup window** from 3 to 6 was then tried
+and changed nothing measurable (32 tokens 118.8 ms with 33 drafts; 128 tokens 372.4 ms with 145–151),
+because the controller settles at its **floor of 3**: `MtpRoundCostModel` prices a wider round as
+proportionally worse than a narrower one, which contradicts the fixed-width cells where 7 is fastest
+at 128 tokens. The startup knob was reverted (no measured effect); the cost model is the lever and
+the two cells are its acceptance test.
 
 ### Read-only throughput probe (1.1, partial)
 
