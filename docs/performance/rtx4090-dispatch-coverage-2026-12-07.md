@@ -702,12 +702,24 @@ caller who asks for thousands of tokens and gets a thirty-token answer pays the 
 that answer — 1.5% at worst here, and nothing at 64 tokens — and another artifact has not been
 covered.
 
-**An uncovered stability finding.** The same 128-token cell on `--kv-dtype fp16` at a 131,072-token
-prompt does not complete: the server closes the connection mid-request and the client sees the
-remote host end it. That cell was meant to check whether the width gain carries into a wider KV
-format; instead it needs a reproduction with the server's own output captured before it can be
-called anything. No FP16 long-context measurement was taken, and nothing here says the draft-width
-result is FP16-independent.
+**A real defect found on the way: FP16 KV stops streaming.** The same cell on `--kv-dtype fp16` at a
+131,072-token prompt never finished, and the server's own log showed it still prefilling after three
+and a half minutes — it was slow, not crashed; the client's earlier "remote host closed the
+connection" was its own timeout. Probing the boundary:
+
+| format | resident window | prompt | prefill |
+|---|---:|---:|---:|
+| int8 | 32,768 | 4,096 | 9,013 tok/s |
+| fp16 | 32,768 | 4,096 | 9,728 tok/s |
+| int8 | 32,768 | 32,768 | 8,688 tok/s |
+| **fp16** | **32,768** | **32,768** | **>60 s (under 550 tok/s)** |
+| fp16 | 40,000 (prompt stays resident) | 32,768 | 6,100 tok/s |
+
+The defect is in the **streamed path only**: with the whole prompt inside the resident window FP16
+prefills at 6,100 tok/s, and every other format this session streams at 7,500–8,700 tok/s at 32K and
+204K. So `--kv-dtype fp16` with a streamed KV is roughly fifteen times slower than the same format
+resident, and FP16 long context is effectively unusable on this path. That is independent of the
+draft-width work and needs its own fix; no FP16 long-context draft-width number exists.
 
 ## Route decision table
 

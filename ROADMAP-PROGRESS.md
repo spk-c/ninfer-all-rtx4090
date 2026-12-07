@@ -370,13 +370,24 @@ Twenty consecutive 64-token appends at a 200,000-token history are identical und
 slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
 benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
 
-### Open stability finding: FP16 KV at 131,072 tokens
+### Open defect: FP16 KV does not stream
 
-The reply-width cell at `--kv-dtype fp16`, a 131,072-token prompt and 128 generated tokens closes the
-connection mid-request (client: "the remote host closed the connection"). Not yet reproduced with the
-server's output captured, so its cause is unknown; no FP16 long-context number exists and the
-draft-width result is **not** shown to be FP16-independent. Next: reproduce with the server log, then
-decide whether the crash is the width policy's, the stage path's, or the store's.
+With the server's log captured the 131,072-token FP16 cell was still prefilling after three and a
+half minutes — slow, not crashed (the client's "remote host closed the connection" was its own
+timeout). Boundary probes:
+
+| format | resident | prompt | prefill |
+|---|---:|---:|---:|
+| int8 | 32,768 | 4,096 | 9,013 tok/s |
+| fp16 | 32,768 | 4,096 | 9,728 tok/s |
+| int8 | 32,768 | 32,768 | 8,688 tok/s |
+| **fp16** | **32,768** | **32,768** | **under 550 tok/s** |
+| fp16 | 40,000 | 32,768 | 6,100 tok/s |
+
+The streamed path is the culprit: FP16 resident is fine, and every other format streams at
+7,500–8,700 tok/s. `--kv-dtype fp16` with streamed KV is about fifteen times slower than the same
+format resident, so FP16 long context is unusable on this path. Independent of the draft-width work;
+next task is the FP16 stream stage itself.
 
 ### Store policy: low-gain images skipped (opt-in, implemented)
 
