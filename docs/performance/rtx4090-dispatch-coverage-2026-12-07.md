@@ -866,6 +866,28 @@ at 32K and 204K, so **int8 streaming is fine and fp16 streaming is not**, at rou
 the resident cost where a two-byte element would explain two. FP16 long context is therefore unusable
 on this path, independent of the draft-width work, which has no FP16 long-context number.
 
+## Switch and knob ledger
+
+One row per switch this session touched, with what it changes, what it measured, and where it stands.
+Every "off" default here is an opt-in flag, as the roadmap's release gate requires.
+
+| knob | what it changes | measured effect | disposition |
+|---|---|---|---|
+| the eight SM89 experiment switches, together | route selection across the families | **+3.95%** at 16,384 tokens and **+3.40%** at 204,000 (chunk 4096, medians of six and four balanced pairs) | candidate, off by default |
+| `HC_FUSE` alone | fused hyper-connection norm + inject | **+2.97%** at 204K; **+1.25%** at 16K on chunk 1024, 8/8 pairs positive; logits bit-identical at 159,088 tokens | candidate |
+| `SPARSE_TUNE` alone | sparse-attention tier list | **+1.19%** at 204K | candidate |
+| `UNLOCK_LT` alone | tensor-core LT projections | +0.28% at 204K | negligible, no action |
+| `FIXED_TUNE` alone | fixed-reduction variants | **0.0%** at 16K on chunk 1024 (7,305.0 against 7,306.5) | leave off |
+| `MMQ_TUNE`, `SPARSE_STREAM_TUNE` | quantized matrix / streaming tiles | **zero calls executed** at every chunk width | retired with evidence |
+| `MOE_TUNE` | MoE tile shapes | 394 calls at chunk 2048 only | exercised, not isolated |
+| selective staging | copies only the pages a call reads | **−25%** on a 57-token incremental turn, neutral on wide calls; union measured at 1 page for decode against hundreds for a chunk | opt-in, token gate stays |
+| store-gain policy | skips an image whose prefix grew little | **−81%** of store time, −53% on a diverging edit, −50% on a return | opt-in |
+| store guard | stops storing when a workload never restores | **−15%** on the return after a displacement | opt-in, threshold 8 |
+| reply-width rule | width from the request's budget | no reproducible gain, **+7.8% loss** at 131K with a 32-token reply | **removed** |
+| `--adaptive-mtp` | controller-chosen width | 32 tokens **−2.9%**, 128 tokens **+9.5%** | not recommended |
+| `--draft-tokens 7` | fixed wider draft | **−3.0%** task wall, **+2.4%** decode rate, but **−1.4%** on 32-token replies | operator's choice, default stays 6 |
+| `ninfer-calibrate --probe` | arithmetic-regime measurement | bf16 285–309, fp16 275–310, s8 590–613, paired ratios 0.51–0.52 | measurement only, verdict indeterminate without labels |
+
 ## The selective stage's real union
 
 The gate on selective staging is a token count (1,024) because the quantity that decides whether the
