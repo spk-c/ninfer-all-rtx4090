@@ -441,6 +441,13 @@ with every output exact and ratios 0.524/0.490 — the same rates as the morning
 prefill is not in the tensor pipes, which is further evidence that it is machine state rather than the
 engine, and it is the first thing this probe has paid for.
 
+### The three open cells are one command, behind the gate
+
+`bench/ops/sm89_pending_cells.ps1` runs the chunk-4,096 pairs, a fresh union distribution and the
+131,000-token pairs behind a 16,384-token base gate of 8,500 tok/s, waiting for the card to show under
+3 GiB between runs. Verified against this host in its degraded state: it read **6,964 tok/s**, printed
+the stop and spent no cell on it.
+
 ### GPU measurement is blocked: the host needs a restart
 
 Five calibration attempts across an hour read 6,844, 6,984, 6,970, 6,976 and then — on the fifth — the
