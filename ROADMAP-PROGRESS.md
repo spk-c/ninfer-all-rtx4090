@@ -436,6 +436,13 @@ footprint.
 The 16,384 result replaces the earlier +3.95% from the four-switch bundle; this profile is smaller and
 its gain is measured the same way.
 
+**A long-context cell that does hold.** The 204,000-token configuration is not measurable here, so
+the long cell was moved to 131,000 tokens with a pre-run headroom gate (start only when the card shows
+under 3 GiB in use) and six order-balanced pairs: base 7,990.0/8,910.8/8,289.9/8,534.8/7,866.2/7,856.0
+against winner 8,264.1/8,314.4/8,481.5/9,072.8/8,121.2/8,179.5 — **median +3.34%, 5/6 pairs positive**,
+with deltas +3.43, −6.69, +2.31, +6.30, +3.24, +4.12. Together with the 16,384 cell (+3.38%, 6/6) the
+candidate profile now has two clean lengths and twelve paired runs.
+
 ### HC_TUNE isolated: no measurable effect, and chunk 1024 is noisy
 
 Three paired runs at chunk 1024 with 16,384-token prompts: prefill **8,538.5 → 8,574.2 (+0.4%)**,
