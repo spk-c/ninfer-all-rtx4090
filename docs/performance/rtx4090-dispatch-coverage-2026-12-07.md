@@ -1110,6 +1110,23 @@ logprobs on eval requests. This is the strongest quality evidence the profile ha
 the model's distribution, and it scores 1.1–1.2% faster while doing so. The perplexity tool's own prompt
 chunk is 1,024, which is also the width the candidate's fused hyper-connection path was widened to.
 
+## Sampling laws (roadmap 9.1)
+
+`bench/ops/sampling_laws.ps1` holds the sampler to the laws that are checkable without a statistical
+fit — short prompts, so it runs on a host whose prefill rate is poor:
+
+| law | result |
+|---|---|
+| greedy (`temperature = 0`) is deterministic | three runs, one distinct completion |
+| a seed reproduces its stream | two runs at `temperature = 0.9, seed = 7`, identical |
+| temperature actually randomises | six seeds at `T = 0.9` gave **6 of 6** distinct completions; six at `T = 1.5` also 6 of 6 |
+| `top_k = 1` collapses to greedy | output identical to the greedy run |
+
+These are the laws, not a goodness-of-fit test: they show the sampler is deterministic when it must be,
+reproducible per seed, stochastic when it should be, and that the truncation is honoured. Fitting the
+distributions themselves would need many hundreds of samples and is not what the roadmap's "sampling
+laws" gate asks for.
+
 ## Verification
 
 The full suite passes: four numbered ranges under a 90 s per-test timeout give 100% for tests 1–180 and
