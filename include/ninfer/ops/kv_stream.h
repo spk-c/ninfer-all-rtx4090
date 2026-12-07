@@ -76,6 +76,17 @@ void kv_stream_resolve(const KvStreamMap& map, const Tensor& first_position,
 void kv_stream_evict(const KvStreamMap& map, std::int32_t first_block, std::int32_t end_block,
                      cudaStream_t stream);
 
+// Selective staging: copies into a fully resident paged view only the pages a call reads -- every
+// block of the indexer's selection and each query's own incomplete page -- instead of the whole
+// prefix. Pages outside that union keep whatever the previous call left there; no kernel reads
+// them, because the attention addresses exactly the selected positions plus the query's own page.
+// `visited` is a device byte array of `pages` entries and is cleared by this call.
+[[nodiscard]] std::size_t kv_stream_visited_bytes(std::int32_t pages);
+void kv_stream_stage_selected(const Tensor& first_position, const Tensor& selected,
+                              const Tensor& counts, const PagedKVLayerView& host,
+                              const PagedKVLayerView& staging, void* visited,
+                              cudaStream_t stream);
+
 struct KvStreamCounters {
     std::uint64_t calls = 0, lookups = 0, copies = 0;
     bool overflow = false; // a call needed more slots than the pool has (never with the minimum)

@@ -119,7 +119,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
 | 2.2 Identify limiting instruction/memory level | P2 | not started | |
 | 3.1 Sparse-attention traversal at real widths | P1 | not started | shift-2 T≤7 split and shift-6 wide calls are the two real geometries |
-| 3.2 Reduce KV restaging and dual append | P1 | not started | |
+| 3.2 Reduce KV restaging and dual append | P1 | in progress | selective page staging implemented and measured (−47% on the incremental turn); other storages and Vision open |
 | 4.1 Schedule routed work by expert histogram | P1 | not started | |
 | 4.2 Format/destination-specific MMQ | P2 | not started | |
 | 5.1 Consume HC gate logits in the up projection | P1 | not started | |
@@ -186,6 +186,18 @@ DFlash2 verification (≤7) does too, but its 57-token append is staged. A DFlas
 sequences (14 tokens) would fit the pool by arithmetic yet is staged because `stream_width` is the
 per-sequence width — unmeasured here (single sequence), recorded for the concurrency work.
 
+**Selective staging implemented (roadmap 3.2).** `kv_stream_stage_selected` stages only the
+pages a call's indexer selection reads, instead of the whole prefix, behind
+`NINFER_KV_SELECTIVE_STAGE` (default off; contiguous copy is the fallback). Measured at a
+200,000-token history, INT8 KV, chunk 4096, DFlash2 K6, two runs per arm: cold prefill 26,629.5 /
+26,761.6 → 25,396.8 / 25,717.7 ms (**−3.5%**), the 57-token append 131.8 / 129.2 → 68.9 / 70.1 ms
+(**−47%**), the 659-token diverging edit 971.6 / 864.2 → 772.7 / 763.9 ms (**−16%**). With MTP:
+29,383.5 / 138.9 / 994.0 → 28,127.1 / 70.7 / 865.2 ms. Generated text and cached counts are
+identical in every pair. The stage also drops the second append into staging, since the host copy
+already holds the part's own positions. Covered by a new case in `tests/ops/test_kv_stream.cpp`
+(selected and own pages staged across all INT8 planes, every other page keeps its sentinel).
+Open: other KV storages, Vision, restored images, pool exhaustion, tensor parallelism.
+
 **Structural finding — the profile is inert on the cached workload.** Every executing switch gates
 on an exact token count (128/512/1024/2048/4096). A cached turn recomputes an arbitrary remainder:
 57, 659, 2,816 or 2,048 tokens in these runs, all of which the ledger shows as `plain` rather than
@@ -205,10 +217,9 @@ gate change (27.8 s total); the tree builds at 1,860/1,860 targets.
 
 ## Next actionable steps
 
-1. Implement the union-resolve for streamed layers (roadmap 3.2): compute the distinct block union
-   a call selects, copy those blocks into the pool, read through the compaction table, and fall back
-   to contiguous staging when the union exceeds the slots. Measured target: replace ~1.95 GiB and
-   ~73 ms per incremental turn at 200K. Needs KV-ops work plus `tests/ops/test_kv_stream.cpp`.
+1. Qualify selective staging (roadmap 3.2) beyond INT8/DFlash2: BF16 and FP16 caches, MTP widths,
+   Vision and a restored image, pool exhaustion, and tensor parallelism; then decide whether it can
+   be a default or must stay opt-in. Also count the union size on the device for the ledger.
 2. Make the two winning routes shape-adaptive: measure `HC_FUSE` and the tuned sparse kernel across
    the arbitrary widths a cached turn produces (57, 659, 2,048, 2,816 …) and replace the exact-token
    gates with a measured band, or prove the band is not worth it (5.1, 6.2).

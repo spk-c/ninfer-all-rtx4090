@@ -950,6 +950,8 @@ struct RankState {
     // device copy (the four planes, every page), which holds `kv_staged`'s positions before
     // `kv_staged_end`; the layers of a span's attention phase keep it across the span's chunks.
     std::array<DeviceBuffer, 4> kv_staging;
+    // Selective staging (NINFER_KV_SELECTIVE_STAGE): the pages one call reads, marked on the device.
+    DeviceBuffer kv_visited;
     const LayerState* kv_staged = nullptr;
     std::uint32_t kv_staged_end = 0;
     // A looping loop adapter's pass states of a chunk's columns, on a rank that runs its core, and
@@ -3121,12 +3123,25 @@ struct Executor::Impl {
                 rank.kv_staging[i] = DeviceBuffer(kv_plane_bytes(i, kPagedKVPageSize, pages));
                 memory.ranks[rank.rank].workspace_bytes += rank.kv_staging[i].bytes;
             }
+            rank.kv_visited =
+                DeviceBuffer(ops::kv_stream_visited_bytes(static_cast<std::int32_t>(pages)));
+            memory.ranks[rank.rank].workspace_bytes += rank.kv_visited.bytes;
         }
     }
 
     // Before a prompt chunk of a streamed layer: the rank's staging copy holds the layer's
     // positions before `first`, copied from its host copy unless the copy is still there from the
     // layer's previous chunk.
+    // Selective staging: copy only the pages a call reads rather than its whole prefix. Opt-in
+    // while it is being measured; the contiguous copy below stays the default and the fallback.
+    static bool selective_stage() {
+        static const bool on = [] {
+            const char* value = std::getenv("NINFER_KV_SELECTIVE_STAGE");
+            return value != nullptr && value[0] == '1' && value[1] == '\0';
+        }();
+        return on;
+    }
+
     void stage(const LayerState& state, RankState& rank, std::uint32_t first) {
         if (rank.kv_staged == &state && rank.kv_staged_end >= first) { return; }
         const std::uint64_t used = (std::uint64_t(first) + kPagedKVPageSize - 1) / kPagedKVPageSize;
@@ -5118,11 +5133,8 @@ struct Executor::Impl {
                            static_cast<std::int32_t>(stream_slots), state.map.table,
                            state.map.blocks);
         } else if (streamed) {
-            stage(state, rank, in.first);
             read = kv_view([&](std::size_t i) { return rank.kv_staging[i].p; }, kPagedKVPageSize,
                            paged_count, rank.block_table.p, paged_count);
-            ops::kv_cache_append(ko, v3, positions, read, s);
-            rank.kv_staged_end = in.first + std::uint32_t(n);
         }
         ops::qsa_indexer_append(index, first, iw, config.rms_norm_eps, yarn, pooled, tail, s);
         Tensor selected(rank.selected, DType::I32,
@@ -5135,6 +5147,22 @@ struct Executor::Impl {
         }
         if (pooled_read) {
             ops::kv_stream_resolve(state.map, first, selected, counts, cache, read, s);
+        } else if (streamed) {
+            if (selective_stage()) {
+                // The indexer has named the blocks this call reads, so the staging copy takes
+                // only their pages: the host copy already holds the part's own positions.
+                ops::kv_stream_stage_selected(first, selected, counts, cache, read,
+                                              rank.kv_visited.p, s);
+                rank.kv_staged = nullptr;
+                ::ninfer::detail::dispatch_ledger::record(
+                    ::ninfer::detail::dispatch_ledger::Route::KvStage, 2,
+                    static_cast<std::int32_t>(in.first),
+                    static_cast<std::int32_t>(paged_count), n, 0);
+            } else {
+                stage(state, rank, in.first);
+                ops::kv_cache_append(ko, v3, positions, read, s);
+                rank.kv_staged_end = in.first + std::uint32_t(n);
+            }
         }
         Tensor attention(columns(p.attention, d * nq, column, 2), DType::BF16, {d, nq, n});
         {

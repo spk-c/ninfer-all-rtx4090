@@ -210,6 +210,42 @@ its whole prefix, falling back to contiguous staging when the union does not fit
 a KV-contract change (compaction table, capture-safe sizing, fallback) and was not attempted in
 this pass.
 
+## Selective staging of the pages a call reads (roadmap 3.2)
+
+The staged path used to copy a streamed layer's whole prefix from the host copy into one device
+staging buffer shared by every layer, on every wide call. The attention reads only the positions
+its indexer selected plus each query's own incomplete page, so the copy now takes exactly those
+pages: `kv_stream_stage_selected` marks the union on the device (one block per query, so a prompt
+chunk's grid depends only on its token count), then copies each marked 64-position page of every
+plane in 16-byte vectors. The staging view keeps the identity block table, so no consumer changes;
+unmarked pages keep stale bytes that no kernel reads. The part's own positions come from the host
+copy, which already holds them, so the second append into staging disappears on this path.
+
+Opt-in with `NINFER_KV_SELECTIVE_STAGE=1`; the contiguous copy stays the default and the fallback.
+The op has its own case in `tests/ops/test_kv_stream.cpp`: three selected positions and a query's
+own page are staged from the host copy across all four INT8 planes, and every other page keeps its
+sentinel.
+
+| History 200,000, chunk 4096, INT8 KV | case | contiguous (2 runs) | selective (2 runs) | change |
+|---|---|---:|---:|---:|
+| DFlash2 K6 | cold 200,000 | 26,629.5, 26,761.6 ms | 25,396.8, 25,717.7 ms | **−3.5%** |
+| DFlash2 K6 | append 64 (57 computed) | 131.8, 129.2 ms | 68.9, 70.1 ms | **−47%** |
+| DFlash2 K6 | diverging edit (659 computed) | 971.6, 864.2 ms | 772.7, 763.9 ms | **−16%** |
+| MTP K6 | cold / append / diverging | 29,383.5 / 138.9 / 994.0 ms | 28,127.1 / 70.7 / 865.2 ms | −4.3% / −49% / −13% |
+
+Every run's generated text is byte-identical inside its case (same SHA-256 of the response text
+across the four DFlash2 runs and across the two MTP runs), and the cached counts are identical
+(200,007 or 199,424 reused tokens), so the change is exact on these paths rather than merely close.
+
+The cold-prefill gain is the interesting part: it means the union of the pages a 4,096-token chunk
+reads is materially smaller than its prefix, i.e. the indexer's selections are concentrated rather
+than spread over the whole history. That is a property of the indexer worth measuring directly, and
+it is why this change helps long prompts as well as cache turns.
+
+Not yet covered: other KV storages (a BF16-KV pair was started and had not finished its 200,000
+token prefill when this was written), Vision, a restored image, pool exhaustion, and the interaction
+with `--tensor-parallel`.
+
 ## The fused hyper-connection gate at the default chunk width
 
 `HC_FUSE` listed 512/2048/4096 tokens; 1024, the default prefill chunk, was excluded after an early

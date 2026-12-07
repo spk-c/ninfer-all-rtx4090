@@ -392,6 +392,75 @@ int run(KvCacheStorage storage, const Plan& plan, std::uint32_t seed) {
     return failures;
 }
 
+// Selective staging: only the pages a call's selection reads reach the staging copy, and the
+// pages it does not read keep what was there.
+int run_selective_stage(std::uint32_t seed) {
+    Layer layer(KvCacheStorage::Int8Group64, 4096, ops::kv_stream_minimum_slots(1));
+    cudaStream_t stream = nullptr;
+    CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
+    std::mt19937 random(seed);
+    const std::size_t host_bytes = std::size_t(row_bytes(layer.specs[0])) * kPage * kKvHeads *
+                                   std::size_t(layer.pages);
+    (void)host_bytes;
+    for (std::size_t i = 0; i < layer.host.size(); ++i) {
+        auto* bytes = static_cast<std::uint8_t*>(layer.host[i]->data());
+        const std::size_t count = row_bytes(layer.specs[i]) * kPage * kKvHeads *
+                                  std::size_t(layer.pages);
+        for (std::size_t b = 0; b < count; ++b) { bytes[b] = static_cast<std::uint8_t>(random()); }
+        layer.resident[i]->fill(0x5a);
+    }
+    // One query reads three selected positions and its own incomplete page.
+    const int position = 4000;
+    std::vector<std::int32_t> selection(std::size_t(kTop), 0);
+    const std::vector<std::int32_t> chosen{0, 448, 2048};
+    for (std::size_t i = 0; i < chosen.size(); ++i) { selection[i] = chosen[i]; }
+    std::vector<std::int32_t> counts{static_cast<std::int32_t>(chosen.size())};
+    std::vector<std::int32_t> first{position};
+    DeviceBuffer selected  = to_device(selection);
+    DeviceBuffer count_buf = to_device(counts);
+    DeviceBuffer first_buf = to_device(first);
+    DeviceBuffer visited(ops::kv_stream_visited_bytes(layer.pages));
+    const Tensor selected_t(selected.p, DType::I32, {kTop, 1});
+    const Tensor counts_t(count_buf.p, DType::I32, {1});
+    const Tensor first_t(first_buf.p, DType::I32, {1});
+    ops::kv_stream_stage_selected(first_t, selected_t, counts_t, layer.host_view,
+                                  layer.resident_view, visited.p, stream);
+    CUDA_CHECK(cudaStreamSynchronize(stream));
+    const std::set<int> staged_pages{0, 7, 32, position / kPage};
+    int failures = 0;
+    for (std::size_t i = 0; i < layer.specs.size() && failures == 0; ++i) {
+        const std::size_t page_bytes = row_bytes(layer.specs[i]) * kPage * kKvHeads;
+        const std::size_t plane_bytes = page_bytes * std::size_t(layer.pages);
+        const auto staged   = from_device<std::uint8_t>(layer.resident[i]->data(), plane_bytes);
+        const auto* host    = static_cast<const std::uint8_t*>(layer.host[i]->data());
+        for (int page = 0; page < layer.pages; ++page) {
+            const std::size_t base = std::size_t(page) * page_bytes;
+            if (staged_pages.count(page) != 0) {
+                if (std::memcmp(staged.data() + base, host + base, page_bytes) != 0) {
+                    std::cerr << "selective staging: page " << page << " (plane " << i
+                              << ") was not staged from the host copy\n";
+                    ++failures;
+                    break;
+                }
+            } else {
+                for (std::size_t b = 0; b < page_bytes; ++b) {
+                    if (staged[base + b] != 0x5a) {
+                        std::cerr << "selective staging: page " << page << " (plane " << i
+                                  << ") was copied although nothing selects it\n";
+                        ++failures;
+                        break;
+                    }
+                }
+                if (failures != 0) { break; }
+            }
+        }
+        if (failures != 0) { break; }
+    }
+    CUDA_CHECK(cudaStreamDestroy(stream));
+    std::cout << "selective staging: " << (failures == 0 ? "ok" : "FAILED") << '\n';
+    return failures;
+}
+
 } // namespace
 
 int main() {
@@ -411,6 +480,7 @@ int main() {
     };
     int failures = 0;
     std::uint32_t seed = 7300;
+    failures += run_selective_stage(seed++);
     for (const KvCacheStorage storage :
          {KvCacheStorage::BFloat16, KvCacheStorage::Int8Group64, KvCacheStorage::Fp8E4M3Row256,
           KvCacheStorage::RotatedInt8KeyInt4ValueGroup64, KvCacheStorage::Nvfp4Group16,
