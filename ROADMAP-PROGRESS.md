@@ -652,6 +652,16 @@ Recorded as a failed measurement rather than used: the ranking is suggestive, th
 evidence. A usable attempt needs a replay mode or launch accounting that covers every launch, which is a
 different collection than the one run here.
 
+### The gate had been running 268 of 448 tests, and did not say so
+
+`ctest -N` on this build reports **448 tests**. The runner's ranges were hard-coded to `1,268`, so every gate
+run in this report covered **268 of them** — 180 tests were never part of the gate, and the "268 of 268" line
+was true only of the subset the runner asked for. That is the report's own failure mode, not the suite's: a
+fixed upper bound silently stopped covering the tests added after it, and nothing in the output said so.
+
+The runner now reads `Total Tests` from `ctest -N` and derives its ranges from that, so the count it reports
+is the suite's. A full run over all 448 is in flight; its result will be recorded here rather than assumed.
+
 ### Gate re-run with every failure named: nothing fails but the two slow tests
 
 The suite runner now names every failure, not only the `***Timeout` and `***Failed` markers, so a run can
