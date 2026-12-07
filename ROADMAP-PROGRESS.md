@@ -590,6 +590,20 @@ Reading `dispatch_ledger.h` for concurrency found two defects:
 Build green; `kv_stream`, `context_image_store`, `throughput_probe`, `sparse_attention` and
 `hyper_connection` pass (150.8 s).
 
+### ncu is installed, but this collection does not give usable time shares
+
+4.1's next question is whether expert work is a large enough share of prefill for scheduling to reach 2%.
+`ncu` 2026.3.1 is installed, so a 3,523-token scoring run was profiled with `--metrics
+gpu__time_duration.sum --csv`. The report parses (100 kernel names) but the numbers are not usable: the
+total observed kernel time is **1 ms** across 952 calls of the largest MoE product, i.e. 0.19 µs each,
+which cannot be a 2,048 x 512 quantized product. The collection evidently measured a fragment of the
+launches, so neither the totals nor the shares (MoE products at 20/12/12 %, attention 5.7 %, HC mix 4.4 %)
+describe the real execution.
+
+Recorded as a failed measurement rather than used: the ranking is suggestive, the percentages are not
+evidence. A usable attempt needs a replay mode or launch accounting that covers every launch, which is a
+different collection than the one run here.
+
 ### Phase-end regression after this block of changes
 
 The fast protocol asks for the full suite at the end of a phase, and this is one: the selective-staging
