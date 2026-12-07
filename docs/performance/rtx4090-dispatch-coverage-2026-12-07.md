@@ -971,6 +971,10 @@ The full suite passes: four numbered ranges under a 90 s per-test timeout give 1
 `ninfer_sparse_attention_test` (116.2 s) — pass when allowed the time. **268 of 268 pass.** Earlier
 open-ended runs had not hung; they were working through those two.
 
+`build-unlock/ci/all-tests.ps1` now runs exactly that — the four ranges, a summary line per range, the
+two slow tests named, and `-Slow` to re-run them with a 600 s timeout — so a regression check is one
+command instead of an open-ended suite.
+
 ## Blocked cells and their exact prerequisites
 
 Ten months of roadmap cells stay open for reasons outside this host, and each has a concrete missing
