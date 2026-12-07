@@ -1023,6 +1023,25 @@ has. The flag moved to bit 4, and the same 16,384-token run then reads cleanly:
 | 15,360 | 6 | plain SIMT | no | 4,096 | 8 | 40 |
 | 8,720 | 2 | SIMT | yes | 1…7 | 8 | 20–40 each |
 
+### The split is load-bearing, not overhead
+
+The obvious hypothesis from that table is that a call starting at position 1–7 has so few positions
+that the split (a second CTA grid plus a merge) costs more than it buys, and that staying on one CTA
+would be faster. `NINFER_SM89_SPARSE_NO_SPLIT=1` was added to test it, keeping the arithmetic identical.
+Three order-balanced pairs on the 131,000-token cell, 32 generated:
+
+| pair | split, decode | no split, decode | delta |
+|---|---:|---:|---:|
+| 1 | 417.2 tok/s | 356.8 | **−14.5%** |
+| 2 | 423.6 | 355.2 | **−16.2%** |
+| 3 | 425.9 | 353.5 | **−17.0%** |
+
+Prefill did not move (7,966–7,998 against 7,968–7,981 tok/s), as it should not — a prompt chunk reads
+staged 64-position pages without a split. **The hypothesis is wrong and the split is worth about 16% of
+decode**: with eight queries the position range really does need several CTAs, even when the list is
+short, because one CTA cannot fill the card. The switch stays as a measurement knob, off by default,
+documented with this result so the same change is not proposed twice.
+
 So the attention work in this workload is **8-row calls**: verification rows over the four-position pool
 (shift 2, split with a merge, 200 calls) and the same eight rows over staged 64-position pages (shift 6, no
 split). No prompt-chunk attention reaches these kernels at all, which is why the earlier "wide calls"

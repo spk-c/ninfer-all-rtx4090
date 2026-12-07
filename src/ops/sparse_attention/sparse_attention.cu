@@ -1225,7 +1225,16 @@ void sparse_softmax_attention(const Tensor& q, const Tensor& first_position, con
                           .heads   = heads};
     auto scope       = workspace.scope();
     float* partial_p = nullptr;
-    if (tokens <= kSplitTokens) {
+    // Roadmap 3.1: eight queries split their positions over CTAs of 64 positions so a decode call
+    // still fills the card, and a second launch merges the partial softmaxes. That pays when the
+    // list is long; the dominant geometry here starts at position 1 to 7, where one CTA holds the
+    // whole list and the merge only adds a launch. Opt-in while it is being measured: with
+    // NINFER_SM89_SPARSE_NO_SPLIT=1 the call stays on one CTA and the arithmetic is unchanged.
+    static const bool no_split = [] {
+        const char* value = std::getenv("NINFER_SM89_SPARSE_NO_SPLIT");
+        return value != nullptr && value[0] == '1' && value[1] == '\0';
+    }();
+    if (tokens <= kSplitTokens && !no_split) {
         Tensor partial =
             workspace.alloc(DType::FP32, {kPartialFloats, q_heads, kSplits, tokens});
         partial_p = static_cast<float*>(partial.data);
