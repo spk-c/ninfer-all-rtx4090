@@ -5,6 +5,30 @@ GPU scheduling, driver 621.47, CUDA 13.4.92, 450 W limit unchanged. No firmware,
 power-limit or startup-file changes. This report answers the first question of the roadmap: which of
 the eight experimental routes the production path actually launches, at which call geometry.
 
+## Measurement protocol
+
+This session produced five claims that later had to be withdrawn, every one of them from a measurement
+taken under a condition nobody checked. What follows is the protocol those failures taught, and every
+number below was taken under it or is marked otherwise.
+
+1. **One server at a time.** A second engine on the card, even a dying one, changes the result by up to
+   fifty times. Confirm with `nvidia-smi` that the card shows under 3 GiB in use before each run, and
+   never start a run while a previous server is still exiting.
+2. **Watch the power draw.** A healthy prefill pulls 350–420 W at 2,500–2,700 MHz and 100% SM
+   utilisation; the pathological state shows 100% utilisation at **140 W**, where a 204,000-token
+   prompt stops completing. A run in that state is not a slow result, it is no result.
+3. **Paired and order-balanced.** Alternate which arm runs first between pairs; drift is real
+   (16,384-token pairs vary ±1%, 131,000-token pairs ±6%, and a degraded arm once read 4,817 against
+   8,527 tok/s).
+4. **Six pairs, and a base range.** Report the median of the paired deltas, how many pairs are
+   positive, and the base arm's full range, so a reader can see whether the machine cooperated.
+5. **Timers, not totals, for attribution.** Draft counts cannot separate two widths whose round counts
+   differ by one (7×6 = 6×7), and a switch that never executes can still gate a fast path — only a
+   removal experiment answers that.
+6. **Say what was not measured.** The 204,000-token configuration is not measurable on this card; the
+   probe with a single unlabelled card refuses to classify; Linux, a stock card, tensor parallelism,
+   endurance and energy have no data here at all.
+
 ## Provenance
 
 Unlike the December 6–7 runs, this build is self-consistent: both executables were compiled and
