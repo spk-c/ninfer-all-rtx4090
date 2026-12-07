@@ -630,10 +630,24 @@ measurement until a position has four observations, and the prior decays steeply
 fixed 7 (328.2 ms). Draft counts barely move (146 against 149), so the controller still settles near
 width 3. That knob was reverted too.
 
-What the two experiments establish about the mechanism: with measured round costs of about 10 ms at
-width 2 rising to 13 ms at width 7, for 1.7 to 4.1 committed tokens a round, the ratio favours the
-wide window — so `score`'s cost terms or `physically_dominated`'s full-acceptance yield ratio
-`(wide+1)/(narrow+1)` is where the mispricing sits.
+The third hypothesis was the **prior**. An MTP chain's survival decays steeply (0.54, 0.16, 0.08, …)
+because each step conditions on the one before; a masked drafter proposes a whole block from one
+hidden state and its measured survival is close to flat. Starting a DFlash2 or DSpark signal from a
+flat prior (0.92, 0.80, 0.66, 0.52, 0.38, 0.24, 0.12) did make the controller widen — 36 drafts
+against 33 at 32 tokens, 152 against 149 at 128 — and moved the cells to 352 ms at 128 tokens
+(−4.4%) and 119.7 ms at 32 (+4.5%). The same trade a third time, and still above the best fixed
+width. That change was reverted as well.
+
+What the three experiments establish: with measured round costs of about 10 ms at width 2 rising to
+13 ms at width 7 for 1.7 to 4.1 committed tokens a round, the score of the wide and narrow windows
+differs by roughly 3% (0.31 against 0.30), while the controller pays for exploring the difference
+with whole rounds. There is no tuning of its prior, its ramp or its starting point that changes that
+balance, and all three were measured and reverted. **`--adaptive-mtp` therefore cannot beat the best
+fixed width on this workload**, and the fixed default of 6 stands.
+
+A length-aware choice does not need the controller: the core knows each request's remaining output
+budget, and the two cells are monotone in it — 7 wins from about 96 tokens of reply upward, 6 below.
+That is the change to make next, and these cells are its acceptance test.
 
 ## Route decision table
 

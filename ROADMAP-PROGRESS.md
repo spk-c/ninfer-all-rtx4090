@@ -289,10 +289,17 @@ at 128 tokens. The startup knob was reverted (no measured effect); the cost mode
 the two cells are its acceptance test. The second hypothesis, the evidence ramp (a position trusts its
 measurement only after four observations, so a 25-round reply never measures its tail), gives with one
 observation 350.3/350.2 ms at 128 tokens (−4.9%) but 116.9/117.9 ms at 32 (+2.4%) — the same
-long/short trade, still 6.7% behind fixed 7 — and was reverted too. With measured round costs near
-10 ms at width 2 rising to 13 ms at width 7 for 1.7–4.1 committed tokens, the wide window should win
-the score, so `score`'s cost terms or `physically_dominated`'s full-acceptance yield ratio is where
-the mispricing sits.
+long/short trade, still 6.7% behind fixed 7 — and was reverted too. The third hypothesis was the **prior**: a masked drafter's blocks survive flat (0.92,
+0.80, 0.66, 0.52, 0.38, 0.24, 0.12) where an MTP chain's steps decay steeply. Starting DFlash2 from the
+flat prior widened the rounds (36 drafts against 33 at 32 tokens; 152 against 149 at 128) and gave
+352 ms at 128 tokens (−4.4%) and 119.7 ms at 32 (+4.5%) — the same trade a third time, still above the
+best fixed width, and reverted.
+
+**Conclusion:** the wide and narrow windows score within ~3% of each other (0.31 against 0.30) while
+the controller pays whole rounds to explore that difference, so no tuning of prior, ramp or start
+point changes the balance; `--adaptive-mtp` cannot beat the best fixed width here and the default
+stays 6. The next change is a length-aware choice in the core, which already knows each request's
+remaining budget: 7 from about 96 tokens of reply upward, 6 below, with these cells as the test.
 
 ### Read-only throughput probe (1.1, partial)
 
