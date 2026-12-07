@@ -370,6 +370,21 @@ Twenty consecutive 64-token appends at a 200,000-token history are identical und
 slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
 benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
 
+### FP16 streamed: the collapse depends on the generation length
+
+| format | generated | first-token window | decode |
+|---|---:|---:|---:|
+| fp16 | 32 | **233 tok/s** | 453.0 ms |
+| int8 | 32 | **8,596 tok/s** | 105.6 ms |
+| fp16 | 8 | 8,965 tok/s | 39.8 ms |
+
+Identical prompt (32,768 tokens), format and configuration otherwise. The effect is real and
+fp16-specific but it is **not a prefill defect**: the window a server reports as prefill also contains
+the first decode round, its drafting and verification and any graph capture, and that is where the
+cost must sit. This supersedes the earlier "pacing, not arithmetic" reading — a per-chunk host sync
+looked like a fix because it changed when that work happened relative to the timer. Next: instrument
+the first decode rounds per format (graph capture, draft, verify) rather than the prompt chunks.
+
 ### FP16 streamed prefill: a pacing defect, not arithmetic
 
 Timing the attention alone (guarded to prompt chunks so no decode graph is disturbed) changes the

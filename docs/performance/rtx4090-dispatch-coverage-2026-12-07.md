@@ -720,6 +720,22 @@ The cost is paid **per prompt chunk**: the same 32,768-token prompt with `--pref
 101.4 to 360.7 ms, while int8 moves only from 8,688 to 9,603 tok/s. Per-chunk, prefix-proportional work
 that fp16 pays and int8 does not is therefore the shape of the defect.
 
+**The penalty depends on how many tokens the request generates, and lands in its first-token
+window.** Two more cells, identical prompt (32,768 tokens), format and configuration, differing only
+in the requested generation length, with int8 run as a control at the same length:
+
+| format | generated | prefill (first-token window) | decode |
+|---|---:|---:|---:|
+| fp16 | 32 | **233 tok/s** | 453.0 ms |
+| int8 | 32 | **8,596 tok/s** | 105.6 ms |
+| fp16 | 8 | 8,965 tok/s | 39.8 ms |
+
+So the effect is real and fp16-specific, but it is not a *prefill* defect: at eight generated tokens
+the same prefill runs at 8,965 tok/s, and the collapse only appears once the request generates enough
+rounds. The first-token window a server reports as prefill includes the first decode round, its draft
+and verify work and any graph capture, which is where the cost must sit — a reading that also explains
+why an experiment that synchronised each prompt chunk appeared to fix it.
+
 **The cost disappears when each prompt chunk is synchronised.** Timing the attention alone, guarded to
 prompt chunks so no decode graph is disturbed, changes the whole picture:
 
