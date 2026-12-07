@@ -1099,6 +1099,27 @@ kv_stage,3,0,1,19,0,5        its union: 1 page, 5 calls
 kv_stage,3,0,0,19,0,4        the first calls, before the one-call-late readback had landed
 ```
 
+### Re-measured on an incremental turn, with the fixed readback
+
+A cached turn on a 200,000-token prefix — a 64-token follow-up, 544 ms, 199,936 tokens reused — with
+selective staging on and the ledger writing every second gives, per route:
+
+| row | calls | pages copied |
+|---|---:|---:|
+| `kv_stage` tag 1, contiguous | 2,484 | 3,241,728 |
+| `kv_stage` tag 2, selective | 48 | 153,600 (3,200 per call) |
+| `kv_stage` tag 3, union of the previous selective call | 48 | 66,952 |
+
+Pairing each union with the width that measured it — the fix under review above — gives unions of
+**1,760 to 2,748 pages** on calls of 147 to 512 tokens, and a union of **0 or 1 page** on the first calls
+of a span, where no previous selective call exists. Two thousand pages is 128,000 tokens: on a
+200,000-token history a wide call's selection reaches most of the context, which is why the token gate
+(≤1,024) exists and why the union-based gate measured worse.
+
+**This corrects an earlier reading.** The "one page" figure in the table above came from a *decode* call,
+whose selection is a handful of blocks; a 57-token *incremental prompt* call reaches the whole prefix. The
+two shapes must not be conflated, and the earlier text did not distinguish them.
+
 The readback that produced those rows had two defects, found in review and fixed: it read the pinned
 host buffer **without waiting for its copy**, so the value was at best the previous call's and at worst
 a partially written one, and it recorded the union against the *current* call's width rather than the
