@@ -807,7 +807,31 @@ at 32K and 204K, so **int8 streaming is fine and fp16 streaming is not**, at rou
 the resident cost where a two-byte element would explain two. FP16 long context is therefore unusable
 on this path, independent of the draft-width work, which has no FP16 long-context number.
 
-## Route decision table
+## FP16 KV at long context, and the width policy under it
+
+Re-measured with the corrected method — one server at a time, a clean GPU confirmed with
+`nvidia-smi` before each run, a fresh port per run — because the earlier FP16 numbers were taken
+across overlapping instances:
+
+| format | policy | prompt | generated | prefill | decode | drafted |
+|---|---:|---:|---:|---:|---:|---:|
+| fp16 | off | 131,072 | 128 | **8,019 tok/s** | 379.0 ms | 189 |
+| fp16 | on | 131,072 | 128 | 7,958 | 378.4 | 189 |
+| int8 | off | 131,072 | 128 | 7,953 | 370.9 | 189 |
+| int8 | on | 131,072 | 128 | 7,963 | 369.1 | 189 |
+| fp16 | off | 131,072 | 32 | 7,993 | **105.3 ms** | 42 |
+| fp16 | on | 131,072 | 32 | 7,989 | 112.7 ms | 42 |
+
+**FP16 KV at a 131,072-token prompt is healthy** — 8,019 tok/s of prefill, marginally ahead of int8's
+7,953 and with the same draft counts, so the earlier FP16 findings stay withdrawn and this cell joins
+the qualified ones. At 128 generated tokens the width policy is a no-op by construction (its budget
+test picks seven, the ceiling, so the rounds and draft counts match the fixed arm exactly).
+
+At 32 generated tokens it should have narrowed to six and did not: both arms drafted 42, where a
+six-wide round would draft about 36, while the same rule narrowed correctly in the int8 204,000-token
+cell earlier (60 drafted against the fixed-7 arm's 70). The rule reads the request's output capacity,
+which is 32 in both cases, so the difference is unexplained and is recorded as an open question rather
+than a result.
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
 WDDM, CUDA 13.4. "Effect" is a prefill-rate delta against the same-binary `base` arm; decode rate,
