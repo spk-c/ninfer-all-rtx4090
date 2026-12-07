@@ -5,6 +5,23 @@ GPU scheduling, driver 621.47, CUDA 13.4.92, 450 W limit unchanged. No firmware,
 power-limit or startup-file changes. This report answers the first question of the roadmap: which of
 the eight experimental routes the production path actually launches, at which call geometry.
 
+## An expert histogram read the wrong array and cost 73 % of prefill (roadmap 4.1)
+
+4.1 wants routed work scheduled by an expert histogram, and the precondition is knowing what that
+histogram looks like. A host-side counter was added behind `NINFER_EXPERT_HISTOGRAM=1`: on the first wide
+call it copies `routing_ids` to the host once, counts per expert, and writes one ledger row. Two things
+went wrong, both instructive:
+
+* The row read `expert_histogram,0,32768,16,4096,0,1` — 32,768 pairs spread over **16 distinct values**.
+  With 256 experts and eight experts per token that cannot be an expert histogram, so `routing_ids` is not
+  the array that carries the expert index.
+* Prefill fell from about 8,900 to **2,406 tok/s**: the copy's `cudaStreamSynchronize` sits inside the
+  captured graph and serialises it.
+
+Both are reverted; the kernel carries a comment saying so, and prefill is back to 9,073 tok/s. The design
+constraint for the next attempt is therefore concrete — a device-side histogram over the right array,
+with no synchronisation in the hot path — instead of an open question.
+
 ## Two dead ends to a dense-tile measurement (roadmap 4.2)
 
 4.2 needs the per-shape tile choice to be checkable. Neither available route works:

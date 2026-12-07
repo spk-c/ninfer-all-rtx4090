@@ -13,6 +13,9 @@
 #include "core/layout.h"
 #include "core/qtype.h"
 #include "ops/common/dispatch_ledger.h"
+
+#include <algorithm>
+#include <vector>
 #include "ops/common/fixed_point.cuh"
 #include "ops/common/silu.h"
 #include "ops/linear/gguf/gguf_linear.h"
@@ -326,6 +329,11 @@ void run_bank(const Tensor& routing_ids, std::int32_t pairs, std::int32_t expert
               const GgufExpertTable& down, int hidden, int width, bool device_resident,
               bool iq1m_matrix, WorkspaceArena& workspace, unsigned long long* fixed,
               cudaStream_t stream, const float* scales = nullptr) {
+    // Roadmap 4.1 would schedule routed work by an expert histogram. Two attempts to read that
+    // histogram are recorded in the report and not left here: copying `routing_ids` to the host
+    // reported 16 distinct values for 32,768 pairs, so those ids are not expert indices, and the
+    // copy's stream synchronisation inside the graph cost 73% of prefill (2,406 against 8,900
+    // tok/s). A correct histogram belongs on the device and must never synchronise here.
     require(tokens <= kVectorTokens || device_resident,
             "a call of more than eight tokens needs device-resident banks");
     auto scope = workspace.scope();
