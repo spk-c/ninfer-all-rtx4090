@@ -554,6 +554,25 @@ change; it is not changed here. What it needs: prose and short-reply traffic, wh
 proposes more tokens that a low-survival run rejects, plus the stochastic-quality and tool-call
 strata the release contract lists.
 
+A second, decode-dominated cell agrees. At a 204,000-token prompt generating 128 tokens, two runs per
+width:
+
+| drafts a round | decode median | accepted / proposed | prefill |
+|---:|---:|---|---:|
+| 2 | 269.8 tok/s | 80 / 94 | 7,578.6 tok/s |
+| 4 | 337.2 tok/s | 95 / 128 | 7,560.6 |
+| 6 (default) | 381.6 tok/s | 100 / 162 | 7,545.6 |
+| **7** | **390.6 tok/s** | 102 / 175 | 7,512.5 |
+
+Two independent workloads — a five-call agentic task on a 146K context and a 128-token decode on a
+204K prompt — therefore both put **K7 ahead of the default K6** (+2.4% decode rate, −3.0% task wall
+time), with prefill unchanged. K2 costs 31% of the decode rate, which is the cost of pricing drafts
+by acceptance rather than by committed tokens and rounds.
+
+Short replies (32 tokens) and stochastic sampling are still unmeasured, and they are where a wider
+draft could lose: the fixed per-round cost dominates most there, but a run that rejects every
+proposal pays a wider verification for nothing.
+
 ## Route decision table
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows

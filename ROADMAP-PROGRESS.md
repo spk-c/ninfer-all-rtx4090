@@ -268,7 +268,10 @@ at 7; draft counts identical between rounds): wall **36.93 / 35.45 / 34.58 / 33.
 **68.9 / 51.0 / 40.2 / 35.7%**, decode median flat at 210–218 tok/s. Wider drafts win because they
 need fewer verification rounds (1,172 at K2 against 802 at K7) for more committed tokens, so
 acceptance is the wrong objective. **K7 is −3.0% against the default K6** with identical submitted
-results; not changed as a default, pending prose/short-reply traffic and the stochastic strata.
+results. A second, decode-dominated cell agrees: at a 204,000-token prompt generating 128 tokens, the
+decode median is **269.8 / 337.2 / 381.6 / 390.6 tok/s** for K2/K4/K6/K7 (+2.4% for K7 over K6) with
+prefill unchanged at 7,512–7,579 tok/s. Two independent workloads agree, so K7 is a well-supported
+candidate; it stays opt-in pending short replies (32 tokens) and the stochastic strata.
 
 ### Read-only throughput probe (1.1, partial)
 
