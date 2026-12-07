@@ -128,6 +128,28 @@ That measurement is from an A6000 and a different expert format, not this card; 
 rebuilding the atomic variant, and it would start from a documented negative rather than an open
 question. The row is closed with that evidence and the caveat attached.
 
+## Allocated capacity against submitted chunk size (roadmap 6.1)
+
+The engine allocates its prompt buffers once, from `--prefill-chunk`, and `chunk_of` clamps that value into
+64…4,096 at construction. The work per step already follows the tokens actually submitted, so 6.1 is about the
+**allocation**, and the start-up report puts a number on it:
+
+| `--prefill-chunk` | state | workspace | CUDA graphs |
+|---:|---:|---:|---:|
+| 128 | 163 MiB | **424 MiB** | 0 MiB |
+| 1,024 | 163 MiB | **1,691 MiB** | 94 MiB |
+| 4,096 | 163 MiB | **1,542 MiB** | 94 MiB |
+
+A short-prompt configuration therefore holds **about 1.1 GiB less** than the 4,096-token one, on a card this
+report measured at 94–96 % of its memory in the streamed cells. Two things follow that are worth stating
+plainly: the lever is **memory, not throughput** — the per-step work already scales with the submitted tokens —
+and the allocation is **not monotone in the chunk size** (4,096 uses 149 MiB less than 1,024 while also
+carrying 94 MiB of graphs), so any change here should start by explaining that before it decides what to
+separate.
+
+Separating them means re-deriving the buffers when a larger prompt arrives, which invalidates the captured
+graphs mid-run; that is the risk the roadmap itself names, and nothing measured here yet justifies taking it.
+
 ## The GDN norm-plus-packing fusion: half of it exists, and the missing half is 0.3 % (roadmap 5.3)
 
 The item asks for the normalization to be fused **with the activation packing**, and a reconciliation against
