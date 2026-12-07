@@ -418,6 +418,14 @@ versus hundreds reading survives either way. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### The machine has not recovered, so measurement stops for now
+
+After a cooldown to 34 °C idle the 16,384-token chunk-4096 base arm still reads **6,984 tok/s** where
+it read about **8,900** earlier today — a 22% loss that no idle interval has restored. Nothing else
+holds the card (1,154 MiB in use, no server), so the gate held and the run stopped instead of
+producing another unusable pair. Chunk 4,096 stays unmeasured; a longer cooldown or a reboot is the
+prerequisite, and today's remaining measurement work is bounded by that rather than by the plan.
+
 ### Review of the engine changes: no further defects
 
 Checked the three additions in `qwen4_exp_core.cpp` and the calibrate entry point:
