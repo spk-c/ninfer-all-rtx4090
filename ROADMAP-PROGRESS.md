@@ -417,7 +417,10 @@ stops the server leaves no file.
 
 `ctest -j4` over all 268 tests was started and had to be left running: after twelve minutes it was
 still going, with two CPU-bound tests holding 345 s and 482 s of CPU time and the GPU at 63% and
-118 W. Every test result this session quotes is therefore a **targeted subset** (`kv_stream`,
+118 W. A second attempt with `--timeout 240` per test was also still running after ten minutes, with
+four workers busy (one holding 343 s of CPU time). The earlier interrupted run left its own entry in
+`LastTestsFailed.log` (`268:ninfer_throughput_probe_test`), which is an artefact of the interruption —
+that test passes when run alone. Every test result this session quotes is therefore a **targeted subset** (`kv_stream`,
 `context_image_store`, `hyper_connection`, `sparse_attention`, `wide_math`, `public_api`,
 `expert_tier`, `evictable_kv_pool`, `throughput_probe`, plus the model and store tests named in each
 section) rather than a full-suite run, and the full suite is an open cell with its own prerequisite:
