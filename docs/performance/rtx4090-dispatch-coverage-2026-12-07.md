@@ -140,7 +140,19 @@ path allocates nothing per launch and probes nothing synchronously, because the 
 never routes to — the "not knowing" failure rather than the "unrouted" one. This session added the missing
 evidence for dense tiles: the four column tiles are measurable and the built-in choice was confirmed.
 
-**One gap closed, one open.** `tests/ops/test_device_route_fallback.cpp` now pins the fallback at the level
+**Both gaps closed.** A band now carries `measured_us` — the compiled route's median when the band keeps the
+compiled schedule, the winning candidate's otherwise, and zero for a band no profile measured — written as a
+third JSON element and accepted on read (two or three elements). A sweep of `gguf_matrix_tile/iq4_xs` then
+stores what it measured:
+
+```
+[[128,"",261.1],[129,"64",375.9],[4096,"",5781.5]]
+```
+
+Widths 1–128 keep the compiled route at 261 µs, 129–4,096 take tile 64 (375.9 µs at the band's first width), and
+the last bound records 5,781.5 µs at width 4,096 — so a promoted band can be re-checked from the profile alone.
+
+**One gap closed earlier:** `tests/ops/test_device_route_fallback.cpp` now pins the fallback at the level
 every Op sees it, host-only and in 0.10 s: an unknown key answers empty, a width past the last band answers
 empty, an installed band answers inside its range, and removing the profile returns the compiled route for
 every key. Still open: no promoted band carries a recorded value per band.

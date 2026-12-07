@@ -29,6 +29,10 @@ namespace ninfer::ops {
 struct DeviceRouteBand {
     std::int32_t last = 0; // inclusive upper bound; each band starts after the previous one
     std::string schedule;
+    // What the band was measured at, in microseconds: the compiled route's median when the band keeps
+    // the compiled schedule, and the winning candidate's otherwise. Zero for a band a profile was not
+    // measured for (a built-in table, or a hand-written profile), so a reader can tell the two apart.
+    double measured_us = 0.0;
 };
 
 struct DeviceRouteProfile {

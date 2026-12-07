@@ -402,10 +402,12 @@ std::vector<ops::DeviceRouteBand> sweep(const Family& family, Timer& timer,
                       width, compiled, best.empty() ? "compiled" : best.c_str(),
                       best.empty() ? compiled : best_us);
         report(options, line);
+        const double measured = best.empty() ? compiled : best_us;
         if (!bands.empty() && bands.back().schedule == best) {
-            bands.back().last = width;
+            bands.back().last       = width;
+            bands.back().measured_us = measured;
         } else {
-            bands.push_back({width, best});
+            bands.push_back({width, best, measured});
         }
     }
     return bands;

@@ -74,16 +74,19 @@ DeviceProfileEntry parse_device(const Json& entry, std::string_view source) {
         std::vector<ops::DeviceRouteBand> parsed;
         std::int64_t previous = 0;
         for (const Json& band : bands) {
-            if (!band.is_array() || band.size() != 2 || !band[0].is_number_integer() ||
-                !band[1].is_string()) {
-                fail(source, key + ": a band is [last, schedule]");
+            // Two elements, or three when the band carries the value it was measured at.
+            if (!band.is_array() || (band.size() != 2 && band.size() != 3) ||
+                !band[0].is_number_integer() || !band[1].is_string() ||
+                (band.size() == 3 && !band[2].is_number())) {
+                fail(source, key + ": a band is [last, schedule] or [last, schedule, measured_us]");
             }
             const std::int64_t last = band[0].get<std::int64_t>();
             if (last <= previous || last > std::numeric_limits<std::int32_t>::max()) {
                 fail(source, key + ": band bounds must increase");
             }
             previous = last;
-            parsed.push_back({static_cast<std::int32_t>(last), band[1].get<std::string>()});
+            parsed.push_back({static_cast<std::int32_t>(last), band[1].get<std::string>(),
+                              band.size() == 3 ? band[2].get<double>() : 0.0});
         }
         profile.routes.emplace(key, std::move(parsed));
     }
@@ -95,7 +98,15 @@ Json device_json(const DeviceProfileEntry& entry) {
     Json routes = Json::object();
     for (const auto& [key, bands] : profile.routes) {
         Json list = Json::array();
-        for (const ops::DeviceRouteBand& band : bands) { list.push_back(Json::array({band.last, band.schedule})); }
+        for (const ops::DeviceRouteBand& band : bands) {
+            // The measured value rides along as a third element. A band without a measurement keeps two,
+            // so a reader can tell "not measured" from "measured at zero".
+            if (band.measured_us > 0.0) {
+                list.push_back(Json::array({band.last, band.schedule, band.measured_us}));
+            } else {
+                list.push_back(Json::array({band.last, band.schedule}));
+            }
+        }
         routes[key] = std::move(list);
     }
     Json device{{"hardware_class", profile.hardware_class},
