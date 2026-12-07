@@ -233,6 +233,16 @@ linked against another build tree; the 16K "loss" was not attributable and does 
 `ninfer_hyper_connection_test`, `ninfer_kv_stream_test` and `ninfer_wide_math_test` pass after the
 gate change (27.8 s total); the tree builds at 1,860/1,860 targets.
 
+### Task-level effect (9.2, partial)
+
+`sm89_agentic_eval.py` with a local six-task fixture (`sm89_agentic_tasks.json`; syntax-only
+scoring, no candidate execution), two order-reversed rounds per arm, chunk 4096, DFlash2 K6:
+with a 4,000-line (≈30K-token) repository context, `base` 12/12 submitted in 69.81 s against
+`winner`+`selective staging` 12/12 in **65.50 s** — **−5.8%** paired, every task faster
+(−4.2…−11.5%), five tool calls each. With a 600-line context the same pair is −1.0%, i.e. nothing.
+Not covered: functional correctness of the generated code, HumanEval/MBPP, the historical
+twelve-task suite, multi-turn tool error/retry, compaction and branch restore.
+
 ### Route decision table (this session's evidence)
 
 | Route | Coverage | Effect | Disposition |

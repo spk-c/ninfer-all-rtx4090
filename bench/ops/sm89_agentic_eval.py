@@ -8,8 +8,10 @@ ap.add_argument("--ngram",required=True)
 ap.add_argument("--tasks",required=True)
 ap.add_argument("--output",required=True)
 ap.add_argument("--count",type=int,default=12)
-ap.add_argument("--mode",choices=["base","exact"],required=True)
+ap.add_argument("--mode",choices=["base","exact","winner"],required=True)
+ap.add_argument("--selective-stage",action="store_true",help="enable NINFER_KV_SELECTIVE_STAGE for this arm")
 ap.add_argument("--chunk",type=int,default=4096)
+ap.add_argument("--fixture-lines",type=int,default=600,help="lines of unrelated repository context")
 args=ap.parse_args()
 out=P(args.output);out.mkdir(parents=True,exist_ok=True)
 tasks=json.loads(P(args.tasks).read_text(encoding="utf-8-sig"))[:args.count]
@@ -18,8 +20,11 @@ port=18081
 base=f"http://127.0.0.1:{port}"
 names=["UNLOCK_LT","MMQ_TUNE","MOE_TUNE","FIXED_TUNE","SPARSE_TUNE","SPARSE_STREAM_TUNE","HC_TUNE","HC_FUSE"]
 enabled={"FIXED_TUNE","SPARSE_TUNE","SPARSE_STREAM_TUNE","HC_TUNE","HC_FUSE"} if mode=="exact" else set()
+# The switches production was measured to execute; SPARSE_STREAM_TUNE is absent on purpose.
+if mode=="winner":enabled={"FIXED_TUNE","SPARSE_TUNE","HC_TUNE","HC_FUSE"}
 env=dict(os.environ)
 for n in names:env["NINFER_SM89_"+n]="1" if n in enabled else "0"
+env["NINFER_KV_SELECTIVE_STAGE"]="1" if args.selective_stage else "0"
 def post(path,body=None,timeout=120):
     req=urllib.request.Request(base+path,data=None if body is None else json.dumps(body).encode(),headers={"Content-Type":"application/json"})
     with urllib.request.urlopen(req,timeout=timeout) as f:return json.load(f)
@@ -40,12 +45,12 @@ tools=[
 ]
 system="You are a coding agent working in a simulated Python repository. Use tools, not prose, to read issue.md and implementation.py, then write the full corrected implementation.py, call check_syntax, and submit. Only modify implementation.py. Use standard library only. Never read arbitrary paths, run shell commands or invoke external services. Hidden functional tests are unavailable. A syntax pass is not a functional pass."
 # Deterministic unrelated repository-like context, not hidden cases. Long enough to reach a full 4096 prefill chunk.
-fixture="\n".join(f"def fixture_{i}(value): return (value * {i%97+1} + {i%123}) % 65521 # unchanged helper {i}" for i in range(600))
+fixture="\n".join(f"def fixture_{i}(value): return (value * {i%97+1} + {i%123}) % 65521 # unchanged helper {i}" for i in range(args.fixture_lines))
 cmd=[str(P(args.runtime).resolve()),args.model,"--ngram-table",args.ngram,"--model-id","qwen4-35b-a3b","--host","127.0.0.1","--port",str(port),"--device","0","--max-context","204800","--max-concurrency","1","--prefill-chunk",str(args.chunk),"--kv-dtype","int8","--kv-resident","32768","--expert-residency","device","--ngram-residency","ram","--host-cache-mib","20480","--device-profile","auto","--spec","dflash2","--draft-tokens","6","--draft-min-p","0.6","--cuda-graph","--default-reasoning-effort","none","--log-level","info","--log-colours","off","--log-stats-panel","off"]
 ensure_idle()
 path_out=out/f"{mode}.jsonl"
 if path_out.exists():raise FileExistsError(path_out)
-(out/f"{mode}.manifest.json").write_text(json.dumps({"command":cmd,"flags":{n:env["NINFER_SM89_"+n] for n in names},"task_ids":[t["id"] for t in tasks],"tasks_sha256":hashlib.sha256(P(args.tasks).read_bytes()).hexdigest(),"fixture_sha256":hashlib.sha256(fixture.encode()).hexdigest(),"protocol":"simulated repository, real OpenAI function calls, syntax only, no candidate execution"},indent=2),encoding="utf-8")
+(out/f"{mode}.manifest.json").write_text(json.dumps({"command":cmd,"flags":{n:env["NINFER_SM89_"+n] for n in names},"selective_stage":env["NINFER_KV_SELECTIVE_STAGE"],"task_ids":[t["id"] for t in tasks],"tasks_sha256":hashlib.sha256(P(args.tasks).read_bytes()).hexdigest(),"fixture_sha256":hashlib.sha256(fixture.encode()).hexdigest(),"protocol":"simulated repository, real OpenAI function calls, syntax only, no candidate execution"},indent=2),encoding="utf-8")
 with (out/f"{mode}.server.log").open("wb") as log:
     p=subprocess.Popen(cmd,cwd=P(args.runtime).resolve().parent,env=env,stdout=log,stderr=subprocess.STDOUT)
     try:

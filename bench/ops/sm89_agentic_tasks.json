@@ -1,0 +1,32 @@
+[
+  {
+    "id": "moving-average",
+    "entrypoint": "moving_average",
+    "prompt": "issue.md: `moving_average(values, window)` must return a list of the arithmetic means of every window of `window` consecutive values, in order, using only the standard library. `window` is at least 1 and at most len(values); an empty result for an out-of-range window is wrong, raise nothing. Floating-point sums must accumulate in the order the values appear. Replace implementation.py with a complete module and keep the entry point name."
+  },
+  {
+    "id": "merge-intervals",
+    "entrypoint": "merge_intervals",
+    "prompt": "issue.md: `merge_intervals(intervals)` takes a list of `[start, end]` pairs with start <= end and returns the merged, sorted list of disjoint intervals; touching intervals ([1,2] and [2,3]) merge. The input must not be mutated. Replace implementation.py with a complete module and keep the entry point name."
+  },
+  {
+    "id": "parse-csv-line",
+    "entrypoint": "parse_csv_line",
+    "prompt": "issue.md: `parse_csv_line(line)` splits one comma-separated record, honouring double quotes: a quoted field may contain commas and doubled quotes (\"\" is one quote), unquoted fields are returned as they appear, and a trailing newline is ignored. Replace implementation.py with a complete module and keep the entry point name."
+  },
+  {
+    "id": "retry-delays",
+    "entrypoint": "retry_delays",
+    "prompt": "issue.md: `retry_delays(attempts, base, cap)` returns the delay before each retry: base * 2**i for i in range(attempts), each clamped to cap, as a list of ints. attempts below 0 is a programming error and must raise ValueError. Replace implementation.py with a complete module and keep the entry point name."
+  },
+  {
+    "id": "dedupe-stable",
+    "entrypoint": "dedupe",
+    "prompt": "issue.md: `dedupe(items)` removes duplicates while keeping the first occurrence's order. Items may be unhashable (lists or dicts) in which case equality decides. The input must not be mutated. Replace implementation.py with a complete module and keep the entry point name."
+  },
+  {
+    "id": "binary-search",
+    "entrypoint": "binary_search",
+    "prompt": "issue.md: `binary_search(values, target)` returns the index of target in a sorted list, or -1 when absent; with duplicates it returns any matching index. It must run in logarithmic comparisons of the list. Replace implementation.py with a complete module and keep the entry point name."
+  }
+]

@@ -328,6 +328,37 @@ quality gate asks for this class of change, but it covers only these routes at t
 zero-coverage switches cannot be judged by it, and no corpus perplexity, sampling distribution,
 tool-call or agentic-task quality was measured.
 
+## Task-level effect: a bounded agentic suite
+
+`bench/ops/sm89_agentic_eval.py` drives six repository-fix tasks through the OpenAI tool-call API
+against a mock repository: the model must read `issue.md` and `implementation.py`, write a full
+implementation, check syntax and submit. Nothing is executed and hidden tests are unavailable, so
+the harness scores **submitted** (reads both files, writes, syntax and entry point parse) rather
+than functional correctness. `bench/ops/sm89_agentic_tasks.json` is a local six-task fixture added
+for this line; it is not the historical twelve-task suite and not HumanEval or MBPP.
+
+Two order-reversed rounds per arm, chunk 4096, DFlash2 K6; `winner` = FIXED+SPARSE+HC_TUNE+HC_FUSE
+with `NINFER_KV_SELECTIVE_STAGE=1`.
+
+| Repository context | Arm | Submitted | Total wall | Median task |
+|---|---|---:|---:|---:|
+| 4,000-line fixture (≈30K tokens) | `base` | 12/12 | 69.81 s | 2.91 s |
+| 4,000-line fixture (≈30K tokens) | `winner` | 12/12 | **65.50 s** | **2.66 s** |
+| 600-line fixture (≈4K tokens) | `base` | 12/12 | 29.74 s | 1.48 s |
+| 600-line fixture (≈4K tokens) | `winner` | 12/12 | 29.48 s | 1.48 s |
+
+Paired over the two rounds at the long context, every task improved: binary-search −9.0%,
+dedupe-stable −11.2%, merge-intervals −6.2%, moving-average −4.2%, parse-csv-line −6.1%,
+retry-delays −11.5%, **total −5.8%**. At the short context the same comparison is −1.0% with two
+tasks slightly slower, i.e. nothing. Tool-call counts are identical in every task (five calls), so
+the difference is time, not behaviour.
+
+That is the expected shape: the profile changes prefill-phase routes, so it shortens a turn whose
+prompt is 30K tokens and does nothing measurable when the whole repository fits in a few thousand.
+It is a *time-to-submit* measurement with syntax-only scoring — it says nothing about whether the
+implementations are correct, which needs a functional harness that executes candidate code in an
+isolated worker.
+
 ## Route decision table
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
