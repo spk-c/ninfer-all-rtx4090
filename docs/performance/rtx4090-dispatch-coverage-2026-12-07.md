@@ -1272,8 +1272,11 @@ command instead of an open-ended suite.
 ## The three open cells, ready to run
 
 `bench/ops/sm89_pending_cells.ps1` holds the cells this session could not finish, behind the health gate
-the protocol names: it measures the 16,384-token base arm first and stops unless it reads at least
-8,500 tok/s. Then it runs chunk 4,096's three order-balanced pairs, a fresh union distribution with
+the protocol names. It first runs a ten-second power spot check: a healthy prefill pulls 350–420 W, and
+the pathological state shows 100% utilisation at about 130–140 W, so a peak under 200 W stops the run in
+ten seconds instead of waiting out a 16,384-token prompt that will not finish — measured here at
+**136 W**, which is exactly that state. Past the spot check it measures the 16,384-token base arm and
+stops unless it reads at least 8,500 tok/s. Then it runs chunk 4,096's three order-balanced pairs, a fresh union distribution with
 selective staging and the ledger writing every second, and the 131,000-token cell's three pairs — each
 run waiting until the card shows under 3 GiB in use. Verified here against a degraded host: it read
 6,964 tok/s and stopped before spending a single cell on it.

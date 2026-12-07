@@ -464,6 +464,13 @@ The three kernel files this session touched were read line by line:
 
 No defects found.
 
+### The pathological state is now detectable in ten seconds
+
+A gate run stalled with the card at **100% utilisation, 127 W, 2,685 MHz** and 23.8 GiB resident — the
+signature the protocol names, and the reason a long prompt never returns. `sm89_pending_cells.ps1` now
+samples power for ten seconds first and stops when the peak stays under 200 W: measured here at **136 W**,
+it exited before spending a 16,384-token prompt on a card that would not finish it.
+
 ### Why memory-aware prefill chunks are not implemented yet
 
 Roadmap 6.2 asks the engine to pick kernels and chunk widths from work and budget. The width half needs

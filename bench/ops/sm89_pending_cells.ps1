@@ -24,7 +24,29 @@ function Run-Cell([string]$mode, [int]$chunk, [string]$round, [int]$generate, [i
     & "C:\coding\ninfer-sm89-unlock\bench\ops\sm89_combined_profile.ps1" @params 2>&1 |
         Select-String -SimpleMatch "RESULT" | Select-Object -First 1 | ForEach-Object { $_.Line }
 }
-# 1. Health gate: the 16,384-token base arm sets the tone for everything after it.
+# 1. Health gate. The protocol names two signatures: a healthy prefill pulls 350-420 W at 2,500 to
+# 2,700 MHz, and the pathological one shows 100% utilisation at about 140 W, where a long prompt
+# never finishes. The power spot check below samples the card during a short request so a run can
+# stop in ten seconds instead of waiting out a prompt that will not complete.
+$spotSeconds = 10
+$spotPower = @()
+$spotJob = Start-Job -ScriptBlock {
+    param($Runtime, $ModelPath, $NgramPath, $OutputDir, $HostCacheMib)
+    & "C:\coding\ninfer-sm89-unlock\bench\ops\sm89_combined_profile.ps1" -Runtime $Runtime -ModelPath $ModelPath -NgramPath $NgramPath -OutputDir $OutputDir -Mode base -Spec none -Chunk 1024 -Lengths '4096' -Round 'spot' -Generate 8 -HostCacheMib $HostCacheMib 2>&1
+} -ArgumentList $Runtime, $ModelPath, $NgramPath, $OutputDir, $HostCacheMib
+for ($i = 0; $i -lt ($spotSeconds * 4); $i++) {
+    Start-Sleep -Milliseconds 250
+    $row = (& nvidia-smi --query-gpu=utilization.gpu,power.draw --format=csv,noheader,nounits) -split ','
+    if ($row.Count -ge 2) { $spotPower += [double]$row[1].Trim() }
+}
+$null = Receive-Job -Job $spotJob -Wait -AutoRemoveJob -ErrorAction SilentlyContinue
+$peak = ($spotPower | Measure-Object -Maximum).Maximum
+Write-Output ("power spot check: peak " + [math]::Round($peak, 0) + " W over " + $spotSeconds + " s")
+if ($peak -lt 200) {
+    Write-Output "STOP: the card never drew 200 W, which is the pathological signature; not measuring."
+    exit 1
+}
+# 2. The 16,384-token base arm sets the tone for everything after it.
 if (-not $SkipGate) {
     $line = Run-Cell "base" 4096 "gate" 32 204800
     $rate = 0.0
