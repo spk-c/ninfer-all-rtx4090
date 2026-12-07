@@ -1020,6 +1020,13 @@ And in base mode **chunk 2,048 prefills 10% faster than chunk 1,024** (8,007 aga
 the capacity effect 6.1 asks about: the narrower width runs more chunks and engages the routes that do
 less per call.
 
+A second, independent ladder at **8,192 tokens** came out of the coverage runs above (single runs, taken
+while the host was already slow, so the rates are not comparable with the morning's): base read 6,822
+tok/s at chunk 1,024, **7,837** at 2,048 and 7,031 at 4,096. The ordering repeats the 16,384-token
+finding — 2,048 ahead of 1,024 by 15% here against 10% there, and 4,096 between them rather than clear
+of both — which is the useful part, since an ordering that survives a 22% slower machine is unlikely to
+be an artefact of the fast one.
+
 The 4,096 row is not usable: its base arm fell to 4,847 tok/s where the same cell normally reads about
 8,900, so the +42.7% outlier is a degraded baseline rather than a gain. A retry with a base gate of
 8,500 tok/s could not get one either — six attempts read 4,888, **319**, 6,844, 6,773, 6,765 and 6,913
