@@ -391,8 +391,10 @@ tok/s throughout, so **int8 streaming is fine and fp16 streaming is not**, at ab
 resident cost where two would be explained by the element width. The cost is per prompt chunk: the same 32,768-token prompt with `--prefill-chunk 8192` takes
 fp16 from under 550 to **1,475 tok/s** (decode 101.4 → 360.7 ms) while int8 moves only 8,688 → 9,603.
 Ruled out by the numbers: page geometry (dtype-agnostic), the 8/16-byte word copies, and `stage()`'s
-per-chunk prefix copy (about a tenth of int8's prefill — twice that in fp16 leaves an order of
-magnitude unexplained). Decode is unaffected, so the per-token read path is fine. Next task: an nsys
+per-chunk prefix copy — timed directly with events, 8.65 MB in **0.4 ms** (about 21 GB/s) with only a
+couple of dozen calls per prefill, so the whole prefix copy is under 10 ms. An nsys run at the same
+boundary produced no CUDA kernel data (0.1 MB report, `nsys stats` finds no kernel rows), so the
+profiler route needs its own setup and contributed nothing yet. Decode is unaffected, so the per-token read path is fine. Next task: an nsys
 profile of the 16K (fast) against 32K (slow) boundary, since inference has run out.
 
 ### Store policy: low-gain images skipped (opt-in, implemented)

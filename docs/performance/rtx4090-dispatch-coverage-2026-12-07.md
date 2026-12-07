@@ -720,6 +720,13 @@ The cost is paid **per prompt chunk**: the same 32,768-token prompt with `--pref
 101.4 to 360.7 ms, while int8 moves only from 8,688 to 9,603 tok/s. Per-chunk, prefix-proportional work
 that fp16 pays and int8 does not is therefore the shape of the defect.
 
+**The staging copy is not the cost.** Timed directly with events inside `stage()` (temporary
+instrumentation, removed after the run): each call copies 8.65 MB in **0.4 ms** — about 21 GB/s — and
+there are only a couple of dozen calls in a 32,768-token prefill, so the whole prefix copy is under
+10 ms. An nsys attempt at the same boundary produced no CUDA kernel data at all (a 0.1 MB report that
+`nsys stats` rejects for lacking kernel rows), so the profiler route needs its own setup work and did
+not contribute here.
+
 Three candidates are ruled out by the numbers: the page geometry is dtype-agnostic (`kHostPage`,
 `kBlocksPerPage`, `words = row_bytes / 8`), the appends and page copies work in 8- and 16-byte words
 whatever the element width, and `stage()`'s whole-prefix copy per layer per chunk accounts for roughly
