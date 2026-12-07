@@ -1,0 +1,224 @@
+name: SM89 GPU validation artifacts
+
+on:
+  push:
+    branches: ['perf/sm89-tensor-unlock']
+    paths: ['.github/workflows/sm89-gpu-validation-artifacts.yml']
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: SM89 experimental build matrix run ID
+        required: true
+        default: '47728264209'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: sm89-gpu-artifacts-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  source:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/perf/sm89-tensor-unlock'
+    runs-on: ubuntu-24.04
+    outputs:
+      revision: ${{ steps.source.outputs.revision }}
+      run: ${{ steps.source.outputs.run }}
+      linux: ${{ steps.source.outputs.linux }}
+      windows: ${{ steps.source.outputs.windows }}
+    steps:
+      - id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.build_run || '47728264209' }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[] | select(.expired == false) | .name' > artifacts.txt
+          python3 - <<'PY'
+          import json, os, pathlib, re
+          run=json.loads(pathlib.Path("run.json").read_text())
+          assert run["head_branch"]=="perf/sm89-tensor-unlock"
+          assert run["path"].split("@")[0]==".github/workflows/sm89-experimental-matrix.yml"
+          assert run["head_repository"]["full_name"]==os.environ["GITHUB_REPOSITORY"]
+          sha=run["head_sha"]
+          assert re.fullmatch(r"[a-f0-9]{40}",sha)
+          names=set(pathlib.Path("artifacts.txt").read_text().splitlines())
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out, open(os.environ["GITHUB_STEP_SUMMARY"],"a") as summary:
+              print(f"revision={sha}",file=out)
+              print(f"run={run['id']}",file=out)
+              print(f"Source build {run['id']}, revision {sha}. Only variants with all four verified compiler-cache artifacts are eligible.",file=summary)
+              for platform,prefix in [("linux","ci-sm89"),("windows","experimental-win")]:
+                  ready=[v for v in ("12.9.2","13.4.3") if all(f"{prefix}-{v}-objects-{i}" in names for i in range(4))]
+                  print(f"{platform}={json.dumps(ready)}",file=out)
+                  print(f"* {platform}: available {', '.join(ready) or 'none'}; other variants are pending, not passed.",file=summary)
+          PY
+
+  linux:
+    needs: source
+    if: needs.source.outputs.linux != '[]'
+    name: GPU test package Linux CUDA ${{ matrix.cuda }}
+    runs-on: ubuntu-24.04
+    container: debian:13-slim
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ${{ fromJSON(needs.source.outputs.linux) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      CUDA_VERSION: ${{ matrix.cuda }}
+      ARCHS: '89'
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 8Gi
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: 'true'
+      DEBIAN_FRONTEND: noninteractive
+      LANG: C.UTF-8
+      LC_ALL: C.UTF-8
+    steps:
+      - name: Install checkout tools
+        run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - name: Verify source and install pinned toolchain
+        env:
+          SHA: ${{ needs.source.outputs.revision }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "$SHA"
+          .github/scripts/install-linux-release-tools.sh
+      - name: Install compiler cache
+        run: |
+          apt-get clean
+          rm -rf /var/lib/apt/lists/* /tmp/cuda-keyring.deb
+          python3.11 .github/scripts/install-compiler-cache.py
+      - name: Configure identical test build graph
+        run: .github/scripts/configure-linux-build.sh ON
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.source.outputs.run }}
+          pattern: ci-sm89-${{ matrix.cuda }}-objects-*
+          path: incoming-shards
+      - name: Verify and restore exact-revision caches
+        env:
+          SHA: ${{ needs.source.outputs.revision }}
+        run: |
+          for i in 0 1 2 3; do
+            mv "incoming-shards/ci-sm89-$CUDA_VERSION-objects-$i" "incoming-shards/rtx4090-objects-$i"
+          done
+          python3.11 .github/scripts/rtx4090-shard-cache.py restore --ci --input incoming-shards --dest .cache/objects --build build-release --revision "$SHA" --count 4
+          rm -rf incoming-shards
+      - name: Relink native runtime
+        run: |
+          ccache --zero-stats
+          python3.11 .github/scripts/run-cached-build.py --log build-release/gpu-package-build.log --timeout-seconds 16200 -- cmake --build build-release -j 4 --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
+          python3.11 .github/scripts/rtx4090-shard-cache.py check-hits --minimum 40
+      - name: Package verified Linux runtime (GPU unverified)
+        env:
+          NINFER_BUILD_ROOT: ${{ github.workspace }}/build-release
+        run: |
+          scripts/package-release.sh
+          cd dist
+          sha256sum -c SHA256SUMS-*.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpu-test-linux-cuda-${{ matrix.cuda }}-${{ needs.source.outputs.revision }}
+          path: |
+            dist/*.tar.gz.*
+            dist/SHA256SUMS-*.txt
+            dist/*/BUILD-INFO.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  windows:
+    needs: source
+    if: needs.source.outputs.windows != '[]'
+    name: GPU test package Windows CUDA ${{ matrix.cuda }}
+    runs-on: windows-2022
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ${{ fromJSON(needs.source.outputs.windows) }}
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 8Gi
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: 'true'
+      CCACHE_COMPRESSLEVEL: '5'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.source.outputs.revision }}
+          persist-credentials: false
+      - uses: ./.github/actions/windows-sm89
+        with:
+          cuda: ${{ matrix.cuda }}
+          testing: 'ON'
+          hf-cache-token: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+      - uses: actions/download-artifact@v8
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ needs.source.outputs.run }}
+          pattern: experimental-win-${{ matrix.cuda }}-objects-*
+          path: incoming-shards
+      - name: Verify and restore exact-revision caches
+        env:
+          CUDA_VERSION: ${{ matrix.cuda }}
+          SHA: ${{ needs.source.outputs.revision }}
+        run: |
+          if ((git rev-parse HEAD).Trim() -ne $env:SHA) { throw 'Wrong source revision' }
+          foreach ($i in 0..3) {
+            Rename-Item "incoming-shards/experimental-win-$env:CUDA_VERSION-objects-$i" "rtx4090-objects-$i"
+          }
+          python .github/scripts/rtx4090-shard-cache.py restore --ci --input incoming-shards --dest .cache/objects --build build-release --revision $env:SHA --count 4
+          if ($LASTEXITCODE -ne 0) { throw 'Cache restore failed' }
+          Remove-Item -Recurse -Force incoming-shards
+      - name: Relink native runtime
+        run: |
+          ccache --zero-stats
+          python .github/scripts/run-cached-build.py --log build-release/gpu-package-build.log --timeout-seconds 16200 -- cmake --build build-release --parallel 2 --target ninfer ninfer-serve ninfer_bench ninfer-calibrate ninfer-perplexity ninfer-ngram-profile
+          if ($LASTEXITCODE -ne 0) { throw 'Runtime build failed' }
+          python .github/scripts/rtx4090-shard-cache.py check-hits --minimum 40
+          if ($LASTEXITCODE -ne 0) { throw 'Cache handoff not reused' }
+      - name: Package verified Windows runtime (GPU unverified)
+        env:
+          NINFER_ARCHIVE_VOLUME_MIB: '400'
+        run: |
+          $env:NINFER_BUILD_ROOT=Join-Path $pwd 'build-release'
+          & .\scripts\package-release.ps1
+          if (-not $?) { throw 'Package verification failed' }
+          foreach ($manifest in (Get-ChildItem dist -Filter SHA256SUMS-*.txt)) {
+            foreach ($line in (Get-Content $manifest.FullName | Where-Object { $_ -match '\S' })) {
+              $fields=$line -split '\s{2,}',2
+              if ($fields.Count -ne 2) { throw 'Invalid checksum manifest' }
+              $file=Join-Path $manifest.DirectoryName $fields[1]
+              if ((Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $fields[0].ToLowerInvariant()) { throw "Checksum mismatch: $file" }
+            }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: gpu-test-windows-cuda-${{ matrix.cuda }}-${{ needs.source.outputs.revision }}
+          path: |
+            dist/*.7z.*
+            dist/SHA256SUMS-*.txt
+            dist/*/BUILD-INFO.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
