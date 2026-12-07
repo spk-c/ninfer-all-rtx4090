@@ -286,7 +286,13 @@ and changed nothing measurable (32 tokens 118.8 ms with 33 drafts; 128 tokens 37
 because the controller settles at its **floor of 3**: `MtpRoundCostModel` prices a wider round as
 proportionally worse than a narrower one, which contradicts the fixed-width cells where 7 is fastest
 at 128 tokens. The startup knob was reverted (no measured effect); the cost model is the lever and
-the two cells are its acceptance test.
+the two cells are its acceptance test. The second hypothesis, the evidence ramp (a position trusts its
+measurement only after four observations, so a 25-round reply never measures its tail), gives with one
+observation 350.3/350.2 ms at 128 tokens (−4.9%) but 116.9/117.9 ms at 32 (+2.4%) — the same
+long/short trade, still 6.7% behind fixed 7 — and was reverted too. With measured round costs near
+10 ms at width 2 rising to 13 ms at width 7 for 1.7–4.1 committed tokens, the wide window should win
+the score, so `score`'s cost terms or `physically_dominated`'s full-acceptance yield ratio is where
+the mispricing sits.
 
 ### Read-only throughput probe (1.1, partial)
 

@@ -622,6 +622,19 @@ So `--adaptive-mtp` is not a drop-in here, and the fixed-width dilemma stands. T
 `MtpRoundCostModel`: pricing each width's round by its measured seconds so the score prefers 7 on a
 long reply and 6 on a short one, with the two cells above as its acceptance test.
 
+The second hypothesis was the **evidence ramp**: `MtpAdaptiveSignal` blends its prior with the
+measurement until a position has four observations, and the prior decays steeply (0.54, 0.16, 0.08,
+…), so a 25-round reply may never measure its tail. Trusting one observation instead moves the
+128-token cell to 350.3 and 350.2 ms (368.2/369.7 before) and the 32-token cell to 116.9 and
+117.9 ms (114.6 before): the same long/short trade the width itself makes, and still 6.7% behind
+fixed 7 (328.2 ms). Draft counts barely move (146 against 149), so the controller still settles near
+width 3. That knob was reverted too.
+
+What the two experiments establish about the mechanism: with measured round costs of about 10 ms at
+width 2 rising to 13 ms at width 7, for 1.7 to 4.1 committed tokens a round, the ratio favours the
+wide window — so `score`'s cost terms or `physically_dominated`'s full-acceptance yield ratio
+`(wide+1)/(narrow+1)` is where the mispricing sits.
+
 ## Route decision table
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
