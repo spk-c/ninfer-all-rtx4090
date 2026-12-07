@@ -35,7 +35,9 @@ issues no CUDA call; `bench/ops/sm89_dispatch_ledger.py` decodes the CSV.
 
 One run per arm. Arms: `base` = all eight switches `0`; `all` = all eight `1`, both set explicitly
 per process. The ledger counts decisions per launch, so a captured CUDA graph counts once per
-capture; per-replay multiplicity is not visible here.
+capture; per-replay multiplicity is not visible here. The MoE selector's counts include its
+workspace "does this tile fit" queries (one pair, no copy width), which take no kernel; the
+route and geometry columns are unaffected, but the call totals are upper bounds on launches.
 
 ## Coverage by prefill chunk
 
@@ -73,6 +75,40 @@ Across every arm and chunk width of this report the 32 generated tokens are byte
 equality over 32 tokens is a smoke check, not a quality qualification: it does not cover long
 contexts, sampling, tool calls, or the routes that do not execute here.
 
+## Repeated pair at chunk 4096
+
+Four order-balanced rounds (`AB1`, `BA1`, `AB2`, `BA2`) of `base` against `all`, same artifact,
+table, flags and requests as above, 16,384 and 204,000-token prompts in every round, 128 generated
+tokens. Paired within a round, so each pair ran back to back on one host.
+
+| Prompt | `base` prefill median (range) | `all` prefill median (range) | Paired `all`−`base` | Decode median | Drafts | Text |
+|---:|---:|---:|---|---:|---|---|
+| 16,384 | 8,319.1 (8,222.2–8,490.2) | 8,802.6 (8,669.5–8,845.4) | +6.39%, +4.15%, +7.50%, +3.25%; median **+5.27%** | 354.9 / 355.0 | 91/210 both | identical |
+| 204,000 | 7,596.8 (7,592.3–7,637.9) | 7,862.7 (7,842.9–7,867.4) | +2.96%, +3.25%, +3.54%, +3.55%; median **+3.40%** | 381.9 / 381.7 | 100/162 both | identical |
+
+The 204,000-token cell is tight and order-insensitive. The 16,384-token cell is not: the two
+rounds where `all` ran first report +4.15% and +3.25%, the two where `base` ran first +6.39% and
++7.50%, so roughly 2–4 points of the 16K delta is first-run position rather than the switches.
+Decode rate, draft counts and generated text are unchanged in both cells, consistent with the
+coverage tables: at chunk 4096 the changed routes are all prefill-side.
+
+## Which route produces the 204,000-token gain
+
+Single-switch arms, two order-reversed rounds each, 204,000-token prompt, chunk 4096.
+
+| Arm (switches on) | Prefill median tok/s | vs `base` |
+|---|---:|---:|
+| `base` (none) | 7,561.1 | — |
+| `lt` (`UNLOCK_LT`) | 7,582.3 | +0.28% |
+| `sparse` (`SPARSE_TUNE`+`SPARSE_STREAM_TUNE`; only shift-6 T=4096 fires) | 7,651.0 | +1.19% |
+| `hc` (`HC_TUNE`+`HC_FUSE`; only `HC_FUSE` fires at T=4096) | 7,785.5 | +2.97% |
+| `exact` (the five) | 7,833.5 | +3.60% (paired +3.55%, +3.65%) |
+
+The fused hyper-connection norm+inject epilogue carries about 82% of the total; the tuned sparse
+kernel adds about a point; `UNLOCK_LT`'s three calls are inside noise. The parts do **not** add:
+2.97 + 1.19 + 0.28 = 4.44% exceeds the measured 3.60%, so the routes overlap in the same
+memory-bound phase and must be judged as a group.
+
 ## Single-run timings (indicative only)
 
 | Chunk | Arm | Prefill tok/s | Decode tok/s | Draft accepted |
@@ -100,10 +136,22 @@ chunk-4096 difference (−4.5% prefill for `all`) is the size and direction of t
   chunk 1024 runs the fixed-point and grouped-inject routes, chunk 2048 the MoE tile, fused
   inject and shared fixed-point routes, chunk 4096 the fused inject and sparse tuned routes.
 
+## Limitations
+
+* One artifact (IQ4_XS) and one table; the IQ3_S artifact, host/disk expert placement, Vision,
+  MTP-only and target-only were not measured.
+* Two or four pairs per cell, one host, uncontrolled clock/temperature strata; the 16,384-token
+  cell shows a first-run position effect that a larger balanced block would have to absorb.
+* Greedy 128-token continuations only: no sampling law, no tool use, no agentic session, no
+  perplexity or long-position numerics. Byte-identical greedy text is a smoke check.
+* The gain is prefill-only here. No cached-continuation, divergence or restore cell was run, so
+  this is not yet evidence for the primary "time to a solved task" metric.
+
 ## Next
 
-1. Repeat the chunk-4096 pair with balanced order and more than one length (16,384 and 204,000) to
-   establish whether `all` loses prefill time by shortening the sparse or HC route.
-2. Add per-replay attribution and request-phase NVTX spans so phase time reconciles with the kernel
-   trace (roadmap 0.2).
-3. Attribute the two zero-coverage switches in the profile runner rather than leaving them on.
+1. Add per-replay attribution and request-phase NVTX spans (restore, cold and incremental prompt,
+   draft, verify, commit, first visible token) so phase time reconciles with the kernel trace.
+2. Re-run the 16,384-token cell with more balanced pairs to separate position from effect.
+3. Take the `hc` + `sparse` pair into the cached and incremental strata (a ≥95%-cached continuation
+   replay and a long cached coding session) before any default change; keep both opt-in.
+4. Stop billing `MMQ_TUNE` and `SPARSE_STREAM_TUNE` as profile members in the runner and the docs.

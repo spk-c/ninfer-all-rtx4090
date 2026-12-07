@@ -128,14 +128,32 @@ None yet on this branch this session.
 
 ## Benchmark results
 
-Single-run, unpaired (not decisions): chunk 1024 base/all prefill 7,146.5 / 7,148.7 tok/s; chunk
-4096 base/all 8,850.8 / 8,453.3 tok/s (−4.5% for `all`). Same direction and size as the published
-16,384-token loss, so it is the first pair to repeat.
+Chunk 4096, IQ4_XS artifact, IQ4_NL table pinned, 4 order-balanced pairs per length, 128 generated
+tokens, DFlash2 K6:
+
+| Prompt | `base` prefill median | `all` prefill median | Paired median | Decode | Drafts | Text |
+|---:|---:|---:|---|---|---|---|
+| 16,384 | 8,319.1 | 8,802.6 | **+5.27%** (+3.25…+7.50) | unchanged | 91/210 | identical |
+| 204,000 | 7,596.8 | 7,862.7 | **+3.40%** (+2.96…+3.55) | unchanged | 100/162 | identical |
+
+Attribution at 204,000 (2 order-reversed rounds each): `lt` +0.28%, `sparse` +1.19%, `hc`
+(`HC_FUSE` only at T=4096) +2.97%, `exact` +3.60%. The fused hyper-connection epilogue carries
+~82% of the gain; the parts are sub-additive (4.44% of isolated parts ≠ 3.60% together).
+
+Caveats: the 16,384 cell is position-sensitive (the two rounds where `all` ran first report
++4.15%/+3.25%, the two where `base` ran first +6.39%/+7.50%). Decode, draft acceptance and greedy
+text are unchanged, so this is a prefill-phase gain only — not yet evidence for time-to-solved-task.
+
+This **reverses the published 16,384-token loss** for the eight-switch group. The published cells
+used the five-switch `exact` group, a Q8_0 table that is no longer on this host, and overlays
+linked against another build tree; the 16K "loss" was not attributable and does not reproduce.
 
 ## Next actionable steps
 
-1. Repeated, order-balanced A/B of `base` vs `all` at chunk 4096 on 16,384 and 204,000-token
-   prompts, isolated winners next, to settle the published 16K loss / 204K gain.
-2. Per-replay attribution and request-phase NVTX spans (restore, cold/incremental prompt, draft,
-   verify, commit, first visible token) so phase time reconciles with the kernel trace.
-3. Turn the two zero-coverage switches off in the profile runner instead of leaving them on.
+1. Per-replay attribution and request-phase NVTX spans (restore, cold/incremental prompt, draft,
+   verify, commit, first visible token) so phase time reconciles with the kernel trace (0.2).
+2. Take the `hc`+`sparse` pair into the cached/incremental strata: a ≥95%-cached 32K/200K
+   continuation replay and a long cached coding session, before any default change (6.1, 8.1).
+3. Separate the 16,384-token position effect from the switch effect with more balanced pairs.
+4. Stop billing `MMQ_TUNE` and `SPARSE_STREAM_TUNE` as profile members in the runner and docs.
+5. Fix the ledger's MoE call totals to separate launches from workspace fits queries.
