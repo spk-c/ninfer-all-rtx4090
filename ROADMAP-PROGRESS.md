@@ -114,7 +114,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 0.2 Attribute the critical path and ablate switches | P0 | in progress | coverage measured; per-replay attribution, request-phase spans and a repeated A/B remain |
 | 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done; corpus PPL, sampling laws and agentic quality open |
 | 9.2 Grade functional code and tool-use outcomes | P0 | not started | |
-| 1.1 Confidence-rated CUDA probe | P0 | not started | |
+| 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe` implemented: bf16 284.8 / fp16 302.1 / fp16-acc 290.9 TFLOP/s, s8 602.2 TOP/s, outputs exact, verdict indeterminate without labelled boards |
 | 1.2 Cache measured capabilities | P1 | not started | |
 | 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
 | 2.2 Identify limiting instruction/memory level | P2 | not started | |
@@ -260,6 +260,17 @@ tok/s, identical 3,968/9,876 drafts), 95.8% of 297,010 prompt tokens served from
 ~70 ms.
 Not covered: functional correctness of the generated code, HumanEval/MBPP, the historical
 twelve-task suite, multi-turn tool error/retry, compaction and branch restore.
+
+### Read-only throughput probe (1.1, partial)
+
+`ninfer-calibrate --probe` rates the arithmetic regime with register-resident warp MMA: eight
+independent accumulator chains, 12 blocks/SM (1,536 threads), four modes, every output checked
+against its closed form before timing, nine intervals of eight launches per mode. On this card:
+**bf16 284.8**, **fp16 302.1**, fp16-accumulate 290.9 TFLOP/s, **s8 602.2 TOP/s**, all exact — in
+line with this line's earlier independent numbers (BF16 GEMM 260–304 TFLOP/s, raw S8 636.9 TOP/s).
+Verdict **indeterminate by construction**: classification needs labelled stock and high-rate boards
+(`--probe-reference`), so without them the stock plan stays. Dispersion 5.5–17% is clock movement,
+and stratifying or interleaving an affected/control pair is the remaining 1.1 work.
 
 ### Route decision table (this session's evidence)
 
