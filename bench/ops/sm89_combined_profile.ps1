@@ -12,6 +12,8 @@ if(Get-Process ninfer,ninfer-serve -ErrorAction SilentlyContinue){throw 'Another
 $model=(Resolve-Path -LiteralPath $ModelPath).Path
 $ngram=(Resolve-Path -LiteralPath $NgramPath).Path
 $names=@('UNLOCK_LT','MMQ_TUNE','MOE_TUNE','FIXED_TUNE','SPARSE_TUNE','SPARSE_STREAM_TUNE','HC_TUNE','HC_FUSE')
+# 'exact' and 'all' keep SPARSE_STREAM_TUNE and (for 'exact') FIXED_TUNE so they stay the arms the
+# published tables name; the two switches execute nothing at these widths, so they change no time.
 $exact=@('FIXED_TUNE','SPARSE_TUNE','SPARSE_STREAM_TUNE','HC_TUNE','HC_FUSE')
 # Every switch the production path was measured to execute (docs/performance/rtx4090-dispatch-coverage-2026-12-07.md).
 # MMQ_TUNE and SPARSE_STREAM_TUNE are absent: no real call shape reaches either, so carrying them
@@ -31,7 +33,7 @@ $enabled=switch($Mode){
  'exact-lt' {$exact;'UNLOCK_LT'}
  'exact-mmq' {$exact;'MMQ_TUNE'}
  'hc' {'HC_TUNE';'HC_FUSE'}
- 'sparse' {'SPARSE_TUNE';'SPARSE_STREAM_TUNE'}
+ 'sparse' {'SPARSE_TUNE'}
  'fixed' {'FIXED_TUNE'}
  'winner' {$winner}
 }

@@ -426,6 +426,15 @@ holds the card (1,154 MiB in use, no server), so the gate held and the run stopp
 producing another unusable pair. Chunk 4,096 stays unmeasured; a longer cooldown or a reboot is the
 prerequisite, and today's remaining measurement work is bounded by that rather than by the plan.
 
+### Bench-script review: one mislabelled mode, and three dead helpers
+
+`bench/ops/sm89_combined_profile.ps1` reviewed parameter by parameter: every parameter is used, and
+three fixes follow. Its `sparse` mode also set `SPARSE_STREAM_TUNE`, which executes nothing — the mode
+now sets only what its name says, with a comment explaining why `exact` and `all` keep the retired
+switch (they stay the arms the published tables name, and it changes no time). The invalid regular
+expressions and stray patch helpers written mid-session (`patch-metrics`, `patch-probe`, `patch-hc`)
+are deleted; all eleven remaining CI scripts now parse.
+
 ### Review of the engine changes: no further defects
 
 Checked the three additions in `qwen4_exp_core.cpp` and the calibrate entry point:
