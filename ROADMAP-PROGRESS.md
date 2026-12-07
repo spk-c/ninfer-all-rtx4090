@@ -249,8 +249,11 @@ Engine's *admission* materialization (`MaterializingRequest`) and says nothing a
 The image-restore telemetry is `state_h2d_count/bytes/seconds` (`observe_transfer` in
 `context_cache/resource_manager.h`) and was not read here. Measured: a return after a 98,450-token
 displacement takes 484–518 ms; the store and load paths cost 167 ms and 96 ms for a 2.27 GB image.
-Whether a stored image is restored in this workload is therefore still open, and reading those counters
-on a two-request sequence is the next step.
+Whether a stored image is restored in this workload is therefore still open. A first attempt at
+reading them (`build-unlock/ci/restore-probe.ps1`: 200,000-token request, a 98,450-token displacement,
+then the first prompt again, with `/metrics` read between) did not finish — it ran past six minutes
+against an expected one and was stopped — so the counters are still unread and the script needs its
+own debugging before it can answer the question.
 
 ### Task-level effect (9.2, partial)
 
