@@ -1042,6 +1042,26 @@ decode**: with eight queries the position range really does need several CTAs, e
 short, because one CTA cannot fill the card. The switch stays as a measurement knob, off by default,
 documented with this result so the same change is not proposed twice.
 
+### A second attempt, reverted: the empty split is not free to skip
+
+The next idea was narrower — an empty split publishes a zero-sum slot and returns *before* loading and
+rotating its query, since the merge already ignores a slot whose running sum is zero. It builds, the
+sparse-attention test passes, and corpus perplexity is **unchanged** (2.256461 / 9.549237 on the slice
+above, identical to six decimals). But every server start then failed during CUDA-graph preparation with
+
+```
+ERROR qwen4_exp: non-finite masked draft confidence
+```
+
+so some consumer other than the merge reads that slot's output floats — the draft/verify chain builds its
+graphs there — and leaving them unwritten poisoned it. Two runs reproduced the failure, and it cleared
+when the change was reverted. **The change is reverted, and the kernel says so**, with the reason, so the
+next attempt starts by finding that consumer instead of re-deriving the idea.
+
+The lesson is worth keeping: perplexity identity is not sufficient evidence for an attention-internals
+change. It exercised the scored path and said "identical" while the draft path was broken, and only an
+end-to-end start caught it.
+
 So the attention work in this workload is **8-row calls**: verification rows over the four-position pool
 (shift 2, split with a merge, 200 calls) and the same eight rows over staged 64-position pages (shift 6, no
 split). No prompt-chunk attention reaches these kernels at all, which is why the earlier "wide calls"

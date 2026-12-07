@@ -296,6 +296,10 @@ __global__ void __launch_bounds__(Group * 32)
     const int begin      = Split ? static_cast<int>(blockIdx.z) * kSplitPositions : 0;
     const int end        = Split ? min(total, begin + kSplitPositions) : total;
 
+    // An early "no positions here, publish a zero-sum slot and return" exit was tried and reverted:
+    // it left the partial's output floats uninitialised and the DFlash2 draft path then failed with
+    // "non-finite masked draft confidence" at graph preparation, even though corpus perplexity was
+    // unchanged. The empty split therefore keeps writing its slot the way it always did.
     {
         // Lane l holds dimensions l + 32 r, the layout the key rotation used.
         float row[kHeadDim / 32];
