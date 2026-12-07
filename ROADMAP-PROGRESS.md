@@ -418,6 +418,14 @@ versus hundreds reading survives either way. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### The machine has not recovered (confirmed a third time), so measurement stops for now
+
+A calibration run at 16:40 read **6,970 tok/s** on the 16,384-token base arm, the same ~22% loss as at
+16:00 and 15:40, with the card idle at 34 °C beforehand. The earlier "no output, exit code 1" was my
+own `Select-String` filter dropping the line, not a runner fault: the run's JSON and request log are
+intact and show the rate. Measurements taken on this host after about 15:40 are in the degraded regime
+and are marked as such rather than compared with the healthy ones from the morning.
+
 ### The machine has not recovered, so measurement stops for now
 
 After a cooldown to 34 °C idle the 16,384-token chunk-4096 base arm still reads **6,984 tok/s** where

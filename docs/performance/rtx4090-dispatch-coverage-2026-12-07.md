@@ -997,6 +997,15 @@ union measured on one shape predicts the other badly, and the wider call then ta
 it should not. The token limit stays, and the union counter remains as a measurement: it is what
 showed the one-page figure and what would size a per-shape rule built on a per-shape union.
 
+## A note on when each number was taken
+
+The host ran at its usual rate (about 8,900 tok/s on a 16,384-token prefill) until roughly 15:40, then
+settled about 22% lower — 6,970 tok/s — and did not recover through three cooldowns, the last at 16:40
+with the card idle at 34 °C. Every table above states its own base rate, so a reader can tell which
+regime a number came from; nothing measured after 15:40 is compared against a morning figure, and the
+cells that could not be measured at all are named in the blocked list rather than filled with a
+degraded baseline.
+
 ## Verification
 
 The full suite passes: four numbered ranges under a 90 s per-test timeout give 100% for tests 1–180 and
