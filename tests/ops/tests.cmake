@@ -333,6 +333,12 @@ ninfer_add_op_test(ninfer_route_coverage_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_route_coverage.cpp"
   LIBRARIES ninfer_ops)
 
+# The fallback half of the same contract, also host-only: an unknown key, a width past the last band, or
+# a removed profile must leave the Op on its compiled route (roadmap 6.2).
+ninfer_add_op_test(ninfer_device_route_fallback_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_device_route_fallback.cpp"
+  LIBRARIES ninfer_ops)
+
 include("${CMAKE_CURRENT_LIST_DIR}/linear/tests.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/linear_add/tests.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/linear_pair/tests.cmake")

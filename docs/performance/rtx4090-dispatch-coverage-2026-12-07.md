@@ -140,9 +140,10 @@ path allocates nothing per launch and probes nothing synchronously, because the 
 never routes to — the "not knowing" failure rather than the "unrouted" one. This session added the missing
 evidence for dense tiles: the four column tiles are measurable and the built-in choice was confirmed.
 
-**Two gaps, both test work rather than design work:** nothing feeds an *unknown* shape, device or driver
-through the selectors to assert the compiled fallback is taken, and no promoted band carries a recorded value
-per band.
+**One gap closed, one open.** `tests/ops/test_device_route_fallback.cpp` now pins the fallback at the level
+every Op sees it, host-only and in 0.10 s: an unknown key answers empty, a width past the last band answers
+empty, an installed band answers inside its range, and removing the profile returns the compiled route for
+every key. Still open: no promoted band carries a recorded value per band.
 
 ## Allocated capacity against submitted chunk size (roadmap 6.1)
 
