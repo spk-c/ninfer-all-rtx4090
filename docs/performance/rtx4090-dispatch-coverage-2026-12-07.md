@@ -128,6 +128,22 @@ That measurement is from an A6000 and a different expert format, not this card; 
 rebuilding the atomic variant, and it would start from a documented negative rather than an open
 question. The row is closed with that evidence and the caveat attached.
 
+## Kernel selection by work and budget is already the architecture (roadmap 6.2)
+
+6.2 asks for four levels of choice — Op support and numerical eligibility, an explicit override, a matching
+measured plan, and the compiled default as fallback. All four are in the tree today: a schedule whose type or
+shared-memory footprint does not fit is skipped, `DeviceRouteForce` overrides a key, `device_route_schedule`
+reads the installed profile the calibrator writes, and an empty answer falls back to the compiled route. That
+path allocates nothing per launch and probes nothing synchronously, because the profile is read once.
+
+`test_route_coverage.cpp` already guards the landscape by pinning the set of schedules each Op declares but
+never routes to — the "not knowing" failure rather than the "unrouted" one. This session added the missing
+evidence for dense tiles: the four column tiles are measurable and the built-in choice was confirmed.
+
+**Two gaps, both test work rather than design work:** nothing feeds an *unknown* shape, device or driver
+through the selectors to assert the compiled fallback is taken, and no promoted band carries a recorded value
+per band.
+
 ## Allocated capacity against submitted chunk size (roadmap 6.1)
 
 The engine allocates its prompt buffers once, from `--prefill-chunk`, and `chunk_of` clamps that value into
