@@ -64,6 +64,7 @@ namespace ninfer::runtime {
 namespace {
 
 // Prompt chunks in one prefill step while other requests decode (see prompt_step).
+constexpr std::uint32_t kStoreGuardWrites = 8; // stores a write-only workload may make before it stops
 constexpr std::uint32_t kPeerSpanChunks = 2;
 
 using Clock = std::chrono::steady_clock;
@@ -1627,10 +1628,30 @@ struct Qwen4ExpCore::Impl {
         return gain;
     }
 
+    // A store costs about 0.17 s and is only worth it when a request restores the image. Some
+    // workloads write far more than they read: a cached-turn run here writes six images and
+    // restores none (state_d2h 6, state_operations.restores 0 in its interval telemetry), so every
+    // write is pure cost. After enough writes without a single restore the guard stops storing, and
+    // one restore anywhere turns it back on.
+    static bool store_guard() {
+        static const bool on = [] {
+            const char* text = std::getenv("NINFER_KV_STORE_GUARD");
+            return text != nullptr && std::atoi(text) != 0;
+        }();
+        return on;
+    }
+
     void store_image(std::uint32_t s, const std::vector<TokenId>& tokens,
                      const std::vector<MediaMark>& media,
                      const models::qwen4_exp::SequenceSnapshot* at, PrefixReusePath path) {
         if (tokens.size() < kMinStoredTokens || !store.enabled()) { return; }
+        {
+            std::lock_guard lock(stats_mutex);
+            if (store_guard() && stats.state_d2h_count >= kStoreGuardWrites &&
+                stats.state_h2d_count == 0) {
+                return;
+            }
+        }
         if (media.empty() && min_store_gain() != 0) {
             const auto covered =
                 store.best([&](const Store::Image& image) -> std::uint32_t {

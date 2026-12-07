@@ -417,6 +417,20 @@ returns resolve the sequence's own host KV, and roadmap 8.1's host-page sharing 
 this traffic does not take. The valuable change here was the opposite one — not storing, which is what
 the store-gain policy does (five of six stores skipped, 1.4 s of a five-turn scenario).
 
+A second, self-tuning form of the same change now exists: `NINFER_KV_STORE_GUARD=1` stops storing
+once a process has written eight images and restored none, and any restore anywhere turns it back on.
+On the cached-turn scenario, two runs an arm:
+
+| arm | return after a 98,450-token displacement | cache hits |
+|---|---:|---|
+| guard off | 590.3, 636.9 ms | 199,936 in both |
+| **guard on** | **512.3, 521.4 ms** | 199,936 in both |
+
+So the guard takes 15% off the return with identical reuse — it removes the competition between a
+write and the request that follows it. It stays opt-in: it is only correct for a workload that writes
+more than it reads, which is what the eight-writes-no-restore condition detects, and the token-gain
+policy above is the direct control.
+
 **A correction on how the restore question was read.** This section earlier argued from a
 `materialization` counter that stayed zero that returns reuse the sequence's own host KV rather than
 a stored image. That counter belongs to the Engine's *admission* materialization

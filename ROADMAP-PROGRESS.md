@@ -255,8 +255,14 @@ cached-turn run (seven intervals, with a 98,450-token displacement and the retur
 forks/moves 0/0 — six image stores, **no restore ever**. The store path is write-only in this workload
 and returns resolve the sequence's own host KV, so 8.1's host-page sharing would optimise a path this
 traffic never takes; the change that pays here is the opposite one, not storing, which is the
-store-gain policy (five of six stores skipped, 1.4 s per five-turn scenario). The earlier custom probe
-(`restore-probe.ps1`) is not needed and its unfinished attempts are recorded above.
+store-gain policy (five of six stores skipped, 1.4 s per five-turn scenario). A self-tuning form of it
+is now implemented: `NINFER_KV_STORE_GUARD=1` stops storing after eight writes with no restore and
+re-enables on any restore. Two runs an arm on the cached-turn scenario: the return after a 98,450-token
+displacement takes **512.3 / 521.4 ms with the guard against 590.3 / 636.9 without**, with identical
+199,936-token cache hits — 15% off the return by removing the write's competition with the request that
+follows it. Opt-in: it is correct only for a workload that writes more than it reads, which is what the
+condition detects. The earlier custom probe (`restore-probe.ps1`) is not needed and its unfinished
+attempts are recorded above.
 
 ### Task-level effect (9.2, partial)
 
