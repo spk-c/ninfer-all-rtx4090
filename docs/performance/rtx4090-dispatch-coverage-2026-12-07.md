@@ -828,10 +828,12 @@ the qualified ones. At 128 generated tokens the width policy is a no-op by const
 test picks seven, the ceiling, so the rounds and draft counts match the fixed arm exactly).
 
 At 32 generated tokens it should have narrowed to six and did not: both arms drafted 42, where a
-six-wide round would draft about 36, while the same rule narrowed correctly in the int8 204,000-token
-cell earlier (60 drafted against the fixed-7 arm's 70). The rule reads the request's output capacity,
-which is 32 in both cases, so the difference is unexplained and is recorded as an open question rather
-than a result.
+six-wide round would draft about 36 — and int8 behaves the same way in this harness (42 against 42 at
+the same prompt and length). The rule did narrow in the earlier profile-runner cells (60 drafted
+against the fixed arm's 70 at a 204,000-token prompt), so its engagement differs between the two
+harnesses rather than between KV formats; what separates them is not yet identified, and the policy's
+measured gains stand only for the harness that showed them. This is recorded as an open question, not
+a result.
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
 WDDM, CUDA 13.4. "Effect" is a prefill-rate delta against the same-binary `base` arm; decode rate,
