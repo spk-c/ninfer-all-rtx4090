@@ -194,6 +194,16 @@ The narrow pooled path cannot take these calls either: `kv_stream_resolve` needs
 `tokens × 513` slots and the pool has 8,192, so it serves at most 15 queries, and every
 incremental suffix here is wider than that.
 
+Which calls pool and which restage follows `stream_width = max(verify_width, 1)`. With MTP
+(`--spec mtp --draft-tokens 14`, proposals capped at 9) the verification is 11 tokens and the ledger
+shows `kv_read path=pooled tokens=11` — MTP verification therefore does **not** restage, and the
+pool handles 11 queries correctly over a 200,000-token history. With DFlash2 (`--draft-tokens 6`)
+verification is at most 7 tokens, also pooled, but its 57-token append is staged and pays the whole
+prefix copy. The same arithmetic applies to DFlash2 at more than one sequence: the pool has 8,192
+slots, which covers 15 queries at the 513-block worst case, while `stream_width` is the per-sequence
+verification width, so a two-sequence verification of 14 tokens is staged although it would fit the
+pool. That cell was not measured (the harness here runs one sequence).
+
 So the measured target for roadmap 3.2 is concrete: ~2 GiB per incremental turn, ~22 GB/s, ~73 ms
 at 200K, and the fix is a union-resolve that copies the distinct blocks a call selects instead of
 its whole prefix, falling back to contiguous staging when the union does not fit the pool. That is

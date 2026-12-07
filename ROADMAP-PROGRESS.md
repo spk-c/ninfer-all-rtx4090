@@ -160,6 +160,12 @@ rewrites its prefix per wide call; per-layer staging would fix it and needs 2 Gi
 which the 204,800 configuration does not have (237 MiB free). The fix is a union-resolve (copy the
 distinct selected blocks, fall back to contiguous staging) — a KV-contract change, not attempted.
 
+Which calls pool: `stream_width = max(verify_width,1)`, and the pool holds 8,192 slots (15 queries at
+the 513-block worst case). MTP verification (11 tokens measured) reads pooled and does not restage;
+DFlash2 verification (≤7) does too, but its 57-token append is staged. A DFlash2 verification of two
+sequences (14 tokens) would fit the pool by arithmetic yet is staged because `stream_width` is the
+per-sequence width — unmeasured here (single sequence), recorded for the concurrency work.
+
 **Structural finding — the profile is inert on the cached workload.** Every executing switch gates
 on an exact token count (128/512/1024/2048/4096). A cached turn recomputes an arbitrary remainder:
 57, 659, 2,816 or 2,048 tokens in these runs, all of which the ledger shows as `plain` rather than
