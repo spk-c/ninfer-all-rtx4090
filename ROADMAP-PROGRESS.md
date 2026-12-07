@@ -86,13 +86,23 @@ multiplicity is not yet attributed (open item).
 * Correction to a parallel static audit: it concluded `UNLOCK_LT` was unreachable; the ledger shows
   648 calls reach it, all declining on geometry. The practical conclusion was right, the reason not.
 
+### Long-position numerics (9.1, partial)
+
+Teacher-forced token logprobs after a long prefix, via the OpenAI chat endpoint (the llama.cpp
+endpoint refuses `n_probs`): at **164,358** and **198,918** templated prompt tokens, `base` and
+`all` give **bit-identical** logprobs over 32 positions (max |Δ| = 0.000e+00) and identical top-5
+candidate sets. The executing routes at chunk 4096 reproduce baseline arithmetic exactly at these
+lengths. Not covered: corpus perplexity, sampling laws, tool calls, agentic quality, and the two
+zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
+`bench/ops/sm89_logprob_delta.py`.
+
 ## Task board
 
 | Task | Pri | Status | Notes |
 |---|---|---|---|
 | 0.1 Reproduce exact binaries and dormant behavior | P0 | in progress | Windows/13.4/89 build, smoke and route identity done; other toolkits/OS and the package matrix open |
 | 0.2 Attribute the critical path and ablate switches | P0 | in progress | coverage measured; per-replay attribution, request-phase spans and a repeated A/B remain |
-| 9.1 Qualify production paths and long-position numerics | P0 | not started | |
+| 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done; corpus PPL, sampling laws and agentic quality open |
 | 9.2 Grade functional code and tool-use outcomes | P0 | not started | |
 | 1.1 Confidence-rated CUDA probe | P0 | not started | |
 | 1.2 Cache measured capabilities | P1 | not started | |

@@ -210,6 +210,26 @@ its whole prefix, falling back to contiguous staging when the union does not fit
 a KV-contract change (compaction table, capture-safe sizing, fallback) and was not attempted in
 this pass.
 
+## Long-position numerics: teacher-forced logprobs
+
+The llama.cpp completion endpoint refuses `n_probs`, so token logprobs come from the OpenAI chat
+endpoint (`logprobs: true, top_logprobs: 5`) with the same fixture text as one user turn.
+`bench/ops/sm89_logprob_delta.py` compares two arms position by position.
+
+| Prefix (templated) | Arm A | Arm B | Positions | max abs Δ logprob | top-5 set differences |
+|---:|---|---|---:|---:|---:|
+| 164,358 | `base` | `all` | 32 | 0.000e+00 | 0 |
+| 198,918 | `base` | `all` | 32 | 0.000e+00 | 0 |
+
+Every teacher-forced token logprob is **bit-identical** between the baseline and the arm with all
+eight switches on, at both long prefixes, and the top-5 candidate sets match exactly. The routes
+that execute at chunk 4096 (fused hyper-connection norm/inject, the tuned sparse kernel at T=4096,
+and the three eligible `UNLOCK_LT` projections) therefore reproduce the baseline arithmetic at
+198,918 positions rather than merely staying inside a tolerance. That is stronger than the roadmap's
+quality gate asks for this class of change, but it covers only these routes at these shapes: the two
+zero-coverage switches cannot be judged by it, and no corpus perplexity, sampling distribution,
+tool-call or agentic-task quality was measured.
+
 ## Limitations
 
 * One artifact (IQ4_XS) and one table; the IQ3_S artifact, host/disk expert placement, Vision,
