@@ -355,19 +355,22 @@ INT8 KV, chunk 4096, DFlash2 K6, text hashes identical inside every case:
 | unrelated 98,450-token prompt | 12.162 s | 12.893 s | 12.918 s | `root` | 0 | 0.731 s |
 | return to the original history | 0.123 s | 0.589 s | 0.616 s | `private_long_anchor` | 199,936 | **0.466 s** |
 
-With the fields filled, the same intervals report **state d2h 4 transfers / 0.870 s / 9.10 GB** and
-**2 transfers / 0.729 s / 4.55 GB**, and state h2d 1 transfer / 0.096 s / 2.27 GB. So a 200,000
-position session's image store moves about 9 GB at 10–12 GB/s and costs **0.87 s**, against 0.096 s
-to load 2.27 GB back at 24 GB/s. The gaps in the table are those stores: the diverging edit pays
-0.33 s and the return 0.47 s before its first token, while the append pays 5 ms because no store
-runs on it.
+With the fields filled, the intervals report **4 stores / 0.870 s / 9.10 GB** and
+**2 stores / 0.729 s / 4.55 GB**, and one load / 0.096 s / 2.27 GB. Divided by their counts, **one
+image is 2.27 GB and one store costs 0.22 s** (10.4 GB/s), against 0.096 s to load it back
+(24 GB/s). That size is exactly what the design predicts: 200,000 positions × 10 sparse-attention
+layers × (512 B of K + 512 B of V) = 2.05 GB, plus the indexer's pooled keys (128 × 4 × 50,000 per
+layer ≈ 0.26 GB). **The image holds the session's KV and nothing redundant.**
 
-Two consequences. First, the incremental turn's latency is dominated by **image stores of the
-previous state**, an order of magnitude more than the prefill work the rest of this report
-optimises — and the stored payload (9 GB) is more than four times the session's nominal 2.05 GB of
-INT8 KV, so what an image contains is worth auditing. Second, the earlier reading of this section
-("attributed to state parking by elimination, seconds not instrumented") is superseded: the
-attribution is now measured. Second, the request log's `materialization` block is **zero for every request
+So the cost is not payload but **frequency**: this five-request scenario stored four images, one per
+turn, and the gaps in the table are those stores — the diverging edit pays 0.33 s and the return
+0.47 s of TTFT over its prefill, while the 57-token append pays 5 ms because no store runs on it.
+The incremental turn is therefore dominated by ~0.22 s of image writing per turn, which is forty
+times the 5 ms a cached append spends on prefill and twice its 0.12 s of token work.
+
+An earlier revision of this section said "9 GB, four times the nominal KV"; that divided a
+four-store interval by one store and is corrected here. The preceding statement that the counters
+were "not instrumented" is likewise superseded by the timing above. Second, the request log's `materialization` block is **zero for every request
 in both runs**, including the returns, so the 199,936-token reuse comes from the sequence's own
 host KV copy being re-resolved rather than from a stored context image. The return's cost tracks the
 displacement (250 ms after 2,723 tokens, 518 ms after 98,450), which fits that mechanism.
