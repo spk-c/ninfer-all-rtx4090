@@ -42,10 +42,10 @@
 #include <cuda_bf16.h>
 
 #include <algorithm>
-#include <cstdlib>
 #include <atomic>
-#include <cmath>
 #include <bit>
+#include <cmath>
+#include <cstdlib>
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
@@ -63,7 +63,6 @@
 namespace ninfer::runtime {
 namespace {
 
-// Prompt chunks in one prefill step while other requests decode (see prompt_step).
 // Stores a write-only workload may make before the guard stops it; NINFER_KV_STORE_GUARD_WRITES
 // overrides it for a sweep (2, 4, 8, 16 measured).
 [[nodiscard]] std::uint32_t store_guard_writes() {
@@ -74,6 +73,7 @@ namespace {
     }();
     return writes;
 }
+// Prompt chunks in one prefill step while other requests decode (see prompt_step).
 constexpr std::uint32_t kPeerSpanChunks = 2;
 
 using Clock = std::chrono::steady_clock;
