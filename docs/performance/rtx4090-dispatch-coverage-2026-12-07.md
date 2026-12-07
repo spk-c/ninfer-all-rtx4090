@@ -5,6 +5,25 @@ GPU scheduling, driver 621.47, CUDA 13.4.92, 450 W limit unchanged. No firmware,
 power-limit or startup-file changes. This report answers the first question of the roadmap: which of
 the eight experimental routes the production path actually launches, at which call geometry.
 
+## Quality evidence in one table
+
+Every numerical claim on this branch, what produced it, and the artefact behind it. Nothing here rests
+on "the code looks right".
+
+| claim | method | result | artefact |
+|---|---|---|---|
+| the candidate profile does not move the distribution | teacher-forced logprobs, base against `SPARSE_TUNE + HC_TUNE + HC_FUSE` | max |Δ| = 0 at 164,358, 198,918 and 159,088 tokens | `build-unlock/ci/logprob-run.ps1` runs |
+| …nor on a held-out corpus | `ninfer-perplexity`, two domains | 1.875260 against 1.875260 (64,898 tokens); 10.387290 against 10.387290 (65,484) | `profiles/perplexity/…/report.json` |
+| …and no single switch hides inside the bundle | each switch alone, `pg19/00.txt` | nine arms all 2.340583 NLL / 10.387290 PPL | table above |
+| the sampler obeys its laws | `sampling_laws.ps1` | greedy deterministic, seed reproducible, 6/6 distinct at T = 0.9 and 1.5, `top_k = 1` equals greedy | script output |
+| selective KV staging copies exactly what it should | `test_kv_stream.cpp` | the four selected pages staged, nothing else copied, union counter reads 4 | `ninfer_kv_stream_test` |
+| the whole suite still passes | `build-unlock/ci/all-tests.ps1` | 268 of 268 | grouped ctest run |
+| the ledger counts launches, not queries | re-measured coverage | MoE totals halve; every other route reproduces | corrected table above |
+
+**Not verified, and named rather than implied:** functional agentic quality (needs an isolated code
+executor), a goodness-of-fit test of the sampling distributions (needs hundreds of samples), Linux and
+CUDA 12.9, a stock card, tensor parallelism, 24-hour endurance and energy per token.
+
 ## Measurement protocol
 
 This session produced five claims that later had to be withdrawn, every one of them from a measurement
