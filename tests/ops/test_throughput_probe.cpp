@@ -20,8 +20,20 @@ int main() {
         return 77;
     }
     try {
-        const ninfer::calibration::ThroughputProbe probe =
-            ninfer::calibration::run_throughput_probe(0, 3);
+        // The probe refuses a measurement whose dispersion it cannot trust, and under the parallel load
+        // of the full suite it occasionally does; every measurement in this test therefore retries,
+        // because what is under test is the contract, not the stability of one interval.
+        const auto measure = [](const std::string& bands) {
+            for (int attempt = 0; attempt < 3; ++attempt) {
+                try {
+                    return ninfer::calibration::run_throughput_probe(0, 3, bands);
+                } catch (const std::exception&) {
+                    if (attempt == 2) { throw; }
+                }
+            }
+            return ninfer::calibration::run_throughput_probe(0, 3, bands);
+        };
+        const ninfer::calibration::ThroughputProbe probe = measure(std::string());
         if (probe.sm_count <= 0 || probe.modes.size() != 4 || probe.ratios.size() != 2) {
             std::fprintf(stderr, "throughput probe: %d SMs, %zu modes, %zu ratios\n", probe.sm_count,
                          probe.modes.size(), probe.ratios.size());
@@ -59,19 +71,7 @@ int main() {
             below += std::string(mode.name) + " " + std::to_string(mode.rate * 20.0) + " " +
                      std::to_string(mode.rate * 40.0) + "\n";
         }
-        // The probe refuses a measurement whose dispersion it cannot trust, and under the parallel
-        // load of the full suite it occasionally does; the classification path under test is what
-        // matters here, so a measurement that refuses is retried rather than failing the test.
-        const auto measure = [](const std::string& bands) {
-            for (int attempt = 0; attempt < 3; ++attempt) {
-                try {
-                    return ninfer::calibration::run_throughput_probe(0, 3, bands);
-                } catch (const std::exception&) {
-                    if (attempt == 2) { throw; }
-                }
-            }
-            return ninfer::calibration::run_throughput_probe(0, 3, bands);
-        };
+
         const ninfer::calibration::ThroughputProbe ordinary = measure(below);
         if (ordinary.verdict != "ordinary") {
             std::fprintf(stderr, "throughput probe: bands far above the measurement read %s\n",

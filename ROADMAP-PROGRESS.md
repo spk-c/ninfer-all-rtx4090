@@ -660,7 +660,24 @@ was true only of the subset the runner asked for. That is the report's own failu
 fixed upper bound silently stopped covering the tests added after it, and nothing in the output said so.
 
 The runner now reads `Total Tests` from `ctest -N` and derives its ranges from that, so the count it reports
-is the suite's. A full run over all 448 is in flight; its result will be recorded here rather than assumed.
+is the suite's. **The full run over all 448 is done**, and it changed the picture:
+
+```
+1,60    100 %     241,300  92 %     421,448 100 %
+61,120  100 %     301,360  98 %
+121,180 100 %     361,420 100 %
+181,240  97 %
+```
+
+Eight entries did not pass, and **seven are timeouts of the same kind** the report already carries:
+`ninfer_inkling2_kernels_test`, `ninfer_sparse_attention_test`, and five the old bound had never run —
+`ninfer_softmax_attention_test`, `..._quantized_depth_test`, `..._dflash2_test`,
+`ninfer_context_kv_materialize_test` and `ninfer_linear_stq_test`. **No assertion failed in any of them**;
+they exceed 90 s. The slow-test list in the runner now names all seven.
+
+The eighth was `ninfer_throughput_probe_test`, which failed again under parallel load. Its own first
+measurement was the one call the earlier hardening had not wrapped, so all four of its measurements now retry;
+the group then passed with only the four timeouts.
 
 ### Gate re-run with every failure named: nothing fails but the two slow tests
 
