@@ -210,6 +210,22 @@ its whole prefix, falling back to contiguous staging when the union does not fit
 a KV-contract change (compaction table, capture-safe sizing, fallback) and was not attempted in
 this pass.
 
+## The fused hyper-connection gate at the default chunk width
+
+`HC_FUSE` listed 512/2048/4096 tokens; 1024, the default prefill chunk, was excluded after an early
+"T1024 no-write 0.880×" screen. That screen measured the variant without an injection write, while
+the gate also requires `has_inject`, so the two do not describe the same work. Adding 1024 to the
+gate (opt-in as before) and running four order-balanced pairs at chunk 1024:
+
+| Prompt | `base` prefill median | `hc` (fused at T=1024) | Paired `hc`−`base` | Decode | Drafts | Text |
+|---:|---:|---:|---|---:|---|---|
+| 16,384 | 7,094.6 | 7,186.2 | +2.44, +0.20, +0.64, +1.86%; median **+1.25%** | 472.3 / 474.9 | 104/138 both | identical |
+| 204,000 | 5,608.6 | 5,622.0 | +0.39, +0.18, +0.29, +0.53%; median **+0.34%** | 420.6 / 419.5 | 104/138 both | identical |
+
+All eight pairs are positive, but the effect at 16,384 tokens spans +0.20…+2.44%, so a ~1% median is
+the honest reading. Teacher-forced logprobs after a 159,088-token prefix at chunk 1024 are
+bit-identical between the arms, so the width does not change the arithmetic.
+
 ## Long-position numerics: teacher-forced logprobs
 
 The llama.cpp completion endpoint refuses `n_probs`, so token logprobs come from the OpenAI chat

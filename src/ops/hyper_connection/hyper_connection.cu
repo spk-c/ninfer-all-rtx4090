@@ -1119,7 +1119,10 @@ void read(const Tensor& stack, const Tensor* y, const Tensor* previous_inject,
         int variant = 1; // 1: plain wide path, 2: grouped Q8_0 inject, 3: fused norm+inject
         if constexpr (G::kHidden == 2048) {
             if (has_inject && q8(weights.inject) &&
-                (tokens == 512 || tokens == 2048 || tokens == 4096) && sm89_hc_fuse_enabled()) {
+                // 1024 is the default prefill chunk, so a cached turn's tail and a whole short prompt
+                // reach this gate at that width most often.
+                (tokens == 512 || tokens == 1024 || tokens == 2048 || tokens == 4096) &&
+                sm89_hc_fuse_enabled()) {
                 // The wide path does not use its FP32 low-rank plane: its 256 floats per
                 // token cover the 4 * 8 partial injection sums without new workspace.
                 static_assert(G::kLowrank >= kStreams * 8);

@@ -72,6 +72,7 @@ multiplicity is not yet attributed (open item).
 | `MOE_TUNE` | 0 of 4,704 | 394 gate/up of 2,832 | 0 of 1,896 | routed columns must be 16 or 64; q4_k down has no key; shared expert runs one pair per token |
 | `FIXED_TUNE` | 706 of 784 | 197 shared of 472 | 0 of 316 | routed needs T∈{128,512,1024}; shared needs T∈{512,1024,2048} |
 | `SPARSE_TUNE` | 83 at T=1024 | 47 at T=2048 | 29 at T=4096 | T list 128/1024/2048 (+4096 at shift 6) with 2 KV heads, unsplit |
+| `HC_FUSE` (after widening) | 713 at T=1024 | — | — | now covers the default chunk width |
 | `SPARSE_STREAM_TUNE` | 0 | 0 | 0 | every shift-2 call is 1–7 tokens; the switch's list starts at 128 |
 | `HC_TUNE` | 713 at T=1024 | 0 | 0 | T∈{512,1024,2048} |
 | `HC_FUSE` | 0 | 397 at T=2048 | 239 at T=4096 | T∈{512,2048,4096}; 1024 excluded |
@@ -85,6 +86,15 @@ multiplicity is not yet attributed (open item).
   pool) and shift 6 unsplit at the chunk width (staged 64-position pages), in every arm.
 * Correction to a parallel static audit: it concluded `UNLOCK_LT` was unreachable; the ledger shows
   648 calls reach it, all declining on geometry. The practical conclusion was right, the reason not.
+
+### Fused hyper-connection gate widened to the default chunk width
+
+`HC_FUSE` excluded 1024 tokens, the default prefill chunk, on the strength of an early "T1024
+no-write 0.880×" screen of a different (no-write) variant. Added 1024 to the gate and ran four
+order-balanced pairs at chunk 1024: 16,384 tokens base 7,094.6 → hc 7,186.2 tok/s (paired +2.44,
++0.20, +0.64, +1.86%, median **+1.25%**); 204,000 tokens 5,608.6 → 5,622.0 (median **+0.34%**);
+decode, draft counts and greedy text identical; teacher-forced logprobs after a 159,088-token
+prefix bit-identical. Smaller than the chunk-4096 effect and still opt-in.
 
 ### Long-position numerics (9.1, partial)
 
