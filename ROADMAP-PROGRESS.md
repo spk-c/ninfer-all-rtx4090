@@ -413,6 +413,16 @@ is the right shape of rule. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### The full test suite does not finish on this card
+
+`ctest -j4` over all 268 tests was started and had to be left running: after twelve minutes it was
+still going, with two CPU-bound tests holding 345 s and 482 s of CPU time and the GPU at 63% and
+118 W. Every test result this session quotes is therefore a **targeted subset** (`kv_stream`,
+`context_image_store`, `hyper_connection`, `sparse_attention`, `wide_math`, `public_api`,
+`expert_tier`, `evictable_kv_pool`, `throughput_probe`, plus the model and store tests named in each
+section) rather than a full-suite run, and the full suite is an open cell with its own prerequisite:
+a host where the slow tests fit the time budget.
+
 ### 204,000-token cell: still not measurable, and the trigger is wider than overlapping servers
 
 Re-attempted after a two-hour idle. A base run stalled again at 100% SM utilisation and 140 W with no
