@@ -779,6 +779,14 @@ The cost is paid **per prompt chunk**: the same 32,768-token prompt with `--pref
 101.4 to 360.7 ms, while int8 moves only from 8,688 to 9,603 tok/s. Per-chunk, prefix-proportional work
 that fp16 pays and int8 does not is therefore the shape of the defect.
 
+**A narrower trigger than the correction below states.** Re-measured hours later with no other server
+alive: a 204,000-token prefill again entered the slow state — 100% SM utilisation at 140 W with no
+result after four minutes, against 8,400 tok/s normally — while `--host-cache-mib 4096` still left
+23,756 of 24,564 MiB in use. So the host cache does not create headroom here (19 GiB of weights plus
+the KV planes and workspaces occupy the card), and **near-full VRAM alone is enough** to trigger that
+state; a second server is one way to reach it, not the only one. The 204,000-token cell is therefore
+not measurable under this configuration.
+
 **Correction: the penalty was my own overlapping servers.** Three runs of the same cell, each
 starting from a clean GPU (no other server, 549–551 MiB of the card in use), report **8,946, 8,951 and
 8,938 tok/s** with 55.1–55.9 ms of decode — no instability at all. The runs that collapsed were taken

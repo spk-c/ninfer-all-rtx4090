@@ -413,6 +413,16 @@ is the right shape of rule. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### 204,000-token cell: still not measurable, and the trigger is wider than overlapping servers
+
+Re-attempted after a two-hour idle. A base run stalled again at 100% SM utilisation and 140 W with no
+result after four minutes, with no other server alive, and `--host-cache-mib 4096` still left 23,756 of
+24,564 MiB in use — the host cache does not buy headroom when 19 GiB of weights plus the KV planes and
+workspaces fill the card. So near-full VRAM alone can trigger the slow state; the overlapping server of
+round 39 was one way in, not the only one. The 204,000-token cells stay unmeasured in this
+configuration, and the profile runner now takes `-HostCacheMib` for whoever retries with a smaller
+footprint.
+
 ### Final profile: six paired runs each, one cell clean and one not
 
 `winner` = {SPARSE_TUNE, HC_TUNE, HC_FUSE} at chunk 4096, 32 generated tokens, order-balanced pairs:
