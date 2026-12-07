@@ -1583,6 +1583,12 @@ declares, and the check reads the returned `tool_calls`:
 emits a call would fail that one. The arguments arrive as parsed JSON with the right types, not as a string
 to be repaired.
 
+Four more were added afterwards, and all pass: `deep_sum` (recursion over nesting of any depth, with empty
+sublists), `iter_chunks` (a generator that must raise `ValueError` for size 0), `merge_dicts` (override on
+collision, neither input modified) and `safe_int` (a default that must survive a value like "4.2" that is not
+an integer). The suite now reads **14 of 14**, and a fifth tool case — using `count_words` on a four-word text
+and checking the argument is the four words — brings tool use to **5 of 5**.
+
 **10 of 10.** The later six were added to make the suite test something: they cover boundaries (empty
 list, reversed bounds, malformed input), error paths the answer has to *raise* rather than tolerate, and
 two different string/data transforms — and all ten pass. The answers are also the shape the prompts asked for — trial division for the primes, a

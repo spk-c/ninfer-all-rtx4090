@@ -126,6 +126,48 @@ TASKS = [
             "assert transpose([]) == []",
         ],
     },
+    {
+        "name": "deep_sum",
+        "prompt": "Write a Python function `deep_sum(items)` that sums a nested list of numbers of any "
+                  "depth, ignoring empty sublists. Reply with the function only, in one ```python block.",
+        "tests": [
+            "assert deep_sum([1, [2, [3, [4]]]]) == 10",
+            "assert deep_sum([]) == 0",
+            "assert deep_sum([[], [[]], 5]) == 5",
+        ],
+    },
+    {
+        "name": "iter_chunks",
+        "prompt": "Write a Python function `iter_chunks(items, size)` that yields consecutive chunks of "
+                  "at most `size` items and raises ValueError for size below 1. Reply with the function "
+                  "only, in one ```python block.",
+        "tests": [
+            "assert list(iter_chunks([1,2,3,4,5], 2)) == [[1,2],[3,4],[5]]",
+            "assert list(iter_chunks([], 3)) == []",
+            "try:\n    list(iter_chunks([1], 0))\nexcept ValueError:\n    pass\nelse:\n    raise AssertionError",
+        ],
+    },
+    {
+        "name": "merge_dicts",
+        "prompt": "Write a Python function `merge_dicts(a, b)` that returns a new dict with b overriding "
+                  "a where keys collide, without modifying either input. Reply with the function only, "
+                  "in one ```python block.",
+        "tests": [
+            "assert merge_dicts({\"x\": 1, \"y\": 2}, {\"y\": 3}) == {\"x\": 1, \"y\": 3}",
+            "a = {\"k\": 1}; b = {}; merge_dicts(a, b); assert a == {\"k\": 1} and b == {}",
+        ],
+    },
+    {
+        "name": "safe_int",
+        "prompt": "Write a Python function `safe_int(text, default=0)` that returns the integer a string "
+                  "represents, or `default` when it does not represent one. Reply with the function only, "
+                  "in one ```python block.",
+        "tests": [
+            "assert safe_int(\"42\") == 42",
+            "assert safe_int(\"4.2\") == 0",
+            "assert safe_int(\"abc\", -1) == -1",
+        ],
+    },
 ]
 
 BLOCK = re.compile(r"```(?:python)?\s*(.*?)```", re.DOTALL)
@@ -176,6 +218,7 @@ TOOL_CASES = [
     ("Add 17 and 25.", "add_numbers", {"a": lambda v: float(v) == 17, "b": lambda v: float(v) == 25}),
     ("How many words are in 'one two three'?", "count_words", {"text": lambda v: str(v).strip("'\" ") == "one two three"}),
     ("Reply with the single word: hello. Do not call any function.", None, {}),
+    ("Use the count_words tool on the text 'alpha beta gamma delta'.", "count_words", {"text": lambda v: len(str(v).split()) == 4}),
 ]
 
 
