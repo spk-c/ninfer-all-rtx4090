@@ -198,6 +198,11 @@ This **reverses the published 16,384-token loss** for the eight-switch group. Th
 used the five-switch `exact` group, a Q8_0 table that is no longer on this host, and overlays
 linked against another build tree; the 16K "loss" was not attributable and does not reproduce.
 
+### Verification run this round
+
+`ninfer_hyper_connection_test`, `ninfer_kv_stream_test` and `ninfer_wide_math_test` pass after the
+gate change (27.8 s total); the tree builds at 1,860/1,860 targets.
+
 ## Next actionable steps
 
 1. Implement the union-resolve for streamed layers (roadmap 3.2): compute the distinct block union
