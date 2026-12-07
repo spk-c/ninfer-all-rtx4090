@@ -135,6 +135,21 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 10.1 Integrate and qualify a release | P0 | not started | every candidate is opt-in; the switch ledger lists what each one measured |
 | 10.1 Integrate and qualify a release | P0 | blocked | needs accepted tasks through Phase 9 and release authorization |
 
+## Commit index for review
+
+The range `f237be6d2~1..HEAD` holds **101 commits**: 25 change code or tests and 76 record measurements
+and documentation. Read the 25 in this order; everything else is the evidence behind the report.
+
+| theme | commits |
+|---|---|
+| dispatch ledger and its coverage (0.2) | `f237be6d2` record executed routes behind an opt-in ledger |
+| selective KV staging (3.2) | `a7d0e6b76` stage only the pages a call reads · `1f01cfb71` map selected blocks, not positions · `5bf9927b5` sweep the width limit and correct its claims · `4ef960ac9` count the union a selective stage copies · `6f16f18f1` read the union back only when its copy has completed |
+| the context image store | `7a42e44e5` attribute the incremental turn to restaging · `7221408cb` time the store and restore · `a0a18556e` skip images that add little · `0f5cf6e46` stop storing when a workload never restores · `c3e51bcc8` report the device headroom |
+| hyper-connection and profile | `72b93a8bc` fuse the read at the 1024-token chunk · `f358dd223` trim the candidate profile |
+| draft width (7.1) | `56d9571bb` pick the width from the reply's length · `1bc7ff193` keep it out of a concurrent server · `f6bd1078f` drop it, 7.8% loss |
+| calibration probe (1.1) | `0e2470bef` the probe · `403b66b0c` pair affected and control · `992c38225` rate classification by dispersion · `7c3c5d920` guard its contract |
+| tests and tooling | `ec1e1d9de`, `69e216389` the grouped suite · `7365c8914` assert the union counter · `1a22317b4` the sparse mode · `159433a4f`, `225a8190d` review fixes |
+
 ## Implemented changes
 
 | Change | Files | State |
