@@ -418,6 +418,22 @@ versus hundreds reading survives either way. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### Review of the engine changes: no further defects
+
+Checked the three additions in `qwen4_exp_core.cpp` and the calibrate entry point:
+
+* **Store guard.** Both counters it reads are incremented under `stats_mutex`, the guard reads them
+  under the same mutex, and it releases the lock before `store.put` runs, so there is no nesting and
+  no deadlock. Its early return leaves the callers' bookkeeping consistent — they record telemetry
+  only, and a later lookup simply finds no image. `store_guard_writes()` and `min_store_gain()` are
+  function-local statics, so their initialisation is thread-safe.
+* **Store-gain policy.** `store.best` runs on the engine thread, which is the only thread that touches
+  the store, so the unlocked read is safe under the engine's execution model.
+* **Headroom report.** It runs after the executor's allocations, so the figure describes the finished
+  configuration; it reports at Info and changes nothing.
+* **`--probe`.** It returns before any profile path is touched, and the band file is read with
+  `ifstream` into a string rather than passed as a path.
+
 ### Ledger review: a slot race and an unserialised dump, fixed
 
 Reading `dispatch_ledger.h` for concurrency found two defects:
