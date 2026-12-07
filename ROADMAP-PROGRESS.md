@@ -410,6 +410,11 @@ prefix or more (12,288 positions at `first` 8,192, 32,768 at 28,672), because th
 spreads over the whole context. For a wide call the selective copy therefore moves *more* than the
 contiguous one, so a union rule would need `union < prefix` — never true there — and the token limit
 is the right shape of rule. The
+**Review then found two defects in that readback, now fixed**: it read the pinned buffer without
+waiting for its copy (the value could be stale or torn) and it paired a union with the current call's
+width instead of the one that measured it — the cross-shape pairing that misled the gate experiment.
+The read is now event-gated and the ledger records the shape that produced the union; the one-page
+versus hundreds reading survives either way. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 

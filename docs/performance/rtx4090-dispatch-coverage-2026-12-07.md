@@ -958,6 +958,14 @@ kv_stage,3,0,1,19,0,5        its union: 1 page, 5 calls
 kv_stage,3,0,0,19,0,4        the first calls, before the one-call-late readback had landed
 ```
 
+The readback that produced those rows had two defects, found in review and fixed: it read the pinned
+host buffer **without waiting for its copy**, so the value was at best the previous call's and at worst
+a partially written one, and it recorded the union against the *current* call's width rather than the
+call that measured it. The counter is now read only once its transfer has completed (checked with an
+event, so nothing stalls) and the ledger pairs a union with its own shape. The qualitative reading
+survives, because a union of one page and a union of hundreds cannot be confused, but the per-row
+pairing in the table above came from the unsound version.
+
 A decode call on a 32,768-token context reads **one 64-position page** — not the hundreds a
 token-count gate imagines — so the token threshold looked like a poor proxy for the work. The zero
 rows are real too: the readback is one call behind by design, so the first call of a run always

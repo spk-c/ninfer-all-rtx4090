@@ -956,7 +956,9 @@ struct RankState {
     // call, so it never stalls the copy it describes; it feeds the ledger's distribution.
     DeviceBuffer kv_staged_pages;
     PinnedHostBuffer kv_staged_pages_host{sizeof(int)};
-    int kv_staged_pages_seen = 0;
+    cudaEvent_t kv_staged_pages_event = nullptr;
+    int kv_staged_pages_seen  = 0; // the last completed readback
+    std::uint32_t kv_staged_pages_shape = 0; // and the call width it belongs to
     const LayerState* kv_staged = nullptr;
     std::uint32_t kv_staged_end = 0;
     // A looping loop adapter's pass states of a chunk's columns, on a rank that runs its core, and
@@ -5179,15 +5181,29 @@ struct Executor::Impl {
                                               rank.kv_visited.p, s,
                                               static_cast<int*>(rank.kv_staged_pages.p));
                 if (rank.kv_staged_pages.p != nullptr) {
+                    // Take the previous call's copy only if its transfer has completed, and take
+                    // its shape with it, so the ledger never pairs a union with another call.
+                    if (rank.kv_staged_pages_event != nullptr &&
+                        cudaEventQuery(rank.kv_staged_pages_event) == cudaSuccess) {
+                        rank.kv_staged_pages_seen =
+                            *static_cast<const int*>(rank.kv_staged_pages_host.data());
+                    }
                     CUDA_CHECK(cudaMemcpyAsync(rank.kv_staged_pages_host.data(),
                                                rank.kv_staged_pages.p, sizeof(int),
                                                cudaMemcpyDeviceToHost, s));
-                    rank.kv_staged_pages_seen =
-                        *static_cast<const int*>(rank.kv_staged_pages_host.data());
+                    if (rank.kv_staged_pages_event == nullptr) {
+                        CUDA_CHECK(cudaEventCreateWithFlags(&rank.kv_staged_pages_event,
+                                                            cudaEventDisableTiming));
+                    }
+                    CUDA_CHECK(cudaEventRecord(rank.kv_staged_pages_event, s));
+                    rank.kv_staged_pages_shape = n;
                 }
+                // a = the call's first position, b = its union in pages, c = the width that
+                // measured that union (the previous call's), d = 0.
                 ::ninfer::detail::dispatch_ledger::record(
                     ::ninfer::detail::dispatch_ledger::Route::KvStage, 3,
-                    static_cast<std::int32_t>(in.first), union_pages, n, 0);
+                    static_cast<std::int32_t>(in.first), union_pages,
+                    static_cast<std::int32_t>(rank.kv_staged_pages_shape), 0);
                 rank.kv_staged = nullptr;
                 ::ninfer::detail::dispatch_ledger::record(
                     ::ninfer::detail::dispatch_ledger::Route::KvStage, 2,
