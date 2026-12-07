@@ -1,0 +1,125 @@
+{
+  "source_revision": "751cd4a2b",
+  "power_limit_w": 450,
+  "model": "Qwen4 Heretic V2 UD-IQ4_XS",
+  "kv": "int8",
+  "draft": "DFlash2 K6",
+  "historical": {
+    "columns": [
+      "context",
+      "prefill_locked",
+      "prefill_unlocked",
+      "prefill_all",
+      "prefill_exact",
+      "decode_locked",
+      "decode_unlocked",
+      "decode_all",
+      "decode_exact"
+    ],
+    "rows": [
+      [
+        "16K",
+        9430,
+        9920,
+        8990,
+        10320,
+        332.7,
+        333.8,
+        334.92,
+        341.34
+      ],
+      [
+        "64K",
+        9310,
+        8830,
+        9600,
+        9803,
+        286.3,
+        281.0,
+        306.88,
+        320.58
+      ],
+      [
+        "128K",
+        8090,
+        8140,
+        8822,
+        9201,
+        304.1,
+        303.7,
+        450.79,
+        532.6
+      ],
+      [
+        "200–204K",
+        6000,
+        7360,
+        8433,
+        8783,
+        254.1,
+        255.3,
+        391.41,
+        435.65
+      ]
+    ],
+    "warning": "First two arms chunk 1024, later two chunk 4096 and different fixture/runtime. Not an isolated combined speedup."
+  },
+  "matched": {
+    "columns": [
+      "input_tokens",
+      "prefill_base",
+      "prefill_exact",
+      "prefill_pct",
+      "decode_base",
+      "decode_exact",
+      "decode_pct"
+    ],
+    "rows": [
+      [
+        16384,
+        9857.35,
+        10320.17,
+        4.7,
+        341.51,
+        341.34,
+        -0.05
+      ],
+      [
+        65536,
+        9510.79,
+        9802.85,
+        3.07,
+        293.41,
+        320.58,
+        9.26
+      ],
+      [
+        131072,
+        8977.81,
+        9201.25,
+        2.49,
+        536.54,
+        532.6,
+        -0.73
+      ],
+      [
+        204000,
+        8285.04,
+        8782.57,
+        6.01,
+        429.09,
+        435.65,
+        1.53
+      ]
+    ],
+    "both_hardware_unlocked": true,
+    "chunk": 4096
+  },
+  "quality": {
+    "scored_tokens_overlapping": 462934,
+    "equal_nll_windows": 49,
+    "coding_passed": 96,
+    "coding_total": 102,
+    "identical_source": 12
+  }
+}
