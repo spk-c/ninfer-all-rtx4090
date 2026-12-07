@@ -48,6 +48,25 @@ def main(argv: list[str] | None = None) -> int:
         calls = [len(item.get("calls", [])) for item in items]
         print(f"{arm:<8} tasks={len(items):2d} submitted={submitted:2d} "
               f"total={sum(wall):7.2f}s median={statistics.median(wall):6.2f}s calls={calls}")
+        # Per-call engine timings: what the prompt side did and what decode did.
+        steps = [timing for item in items for timing in item.get("usage", [])]
+        prompted = [s["timings"] for s in steps if s.get("timings")]
+        if prompted:
+            prompt_n = sum(t.get("prompt_n", 0) for t in prompted)
+            cache_n = sum(t.get("cache_n", 0) for t in prompted)
+            cold = [t for t in prompted if t.get("cache_n", 0) == 0 and t.get("prompt_n", 0) > 0]
+            warm = [t for t in prompted if t.get("cache_n", 0) > 0]
+            cold_rate = statistics.median([t["prompt_per_second"] for t in cold]) if cold else 0.0
+            warm_ms = statistics.median([t["prompt_ms"] for t in warm]) if warm else 0.0
+            decode = [t["predicted_per_second"] for t in prompted if t.get("predicted_n", 0) > 1]
+            accepted = sum(t.get("draft_n_accepted", 0) for t in prompted)
+            drafted = sum(t.get("draft_n", 0) for t in prompted)
+            served = prompt_n + cache_n
+            print(f"         calls={len(prompted)} computed_tokens={prompt_n} "
+                  f"cached={100.0 * cache_n / served if served else 0:.1f}% "
+                  f"cold_prefill_median={cold_rate:7.1f} tok/s warm_prompt_median={warm_ms:6.1f} ms "
+                  f"decode_median={statistics.median(decode) if decode else 0:6.1f} tok/s "
+                  f"accepted={accepted}/{drafted}")
     if len(rows) >= 2:
         a, b = sorted(rows)[0], sorted(rows)[1]
         first = {item["task_id"]: item["wall_seconds"] for item in rows[a]}

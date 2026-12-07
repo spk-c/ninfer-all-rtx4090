@@ -237,9 +237,13 @@ gate change (27.8 s total); the tree builds at 1,860/1,860 targets.
 
 `sm89_agentic_eval.py` with a local six-task fixture (`sm89_agentic_tasks.json`; syntax-only
 scoring, no candidate execution), two order-reversed rounds per arm, chunk 4096, DFlash2 K6:
-with a 4,000-line (≈30K-token) repository context, `base` 12/12 submitted in 69.81 s against
-`winner`+`selective staging` 12/12 in **65.50 s** — **−5.8%** paired, every task faster
-(−4.2…−11.5%), five tool calls each. With a 600-line context the same pair is −1.0%, i.e. nothing.
+with a 4,000-line repository context whose first prompt is **146,315 tokens**, `base` 12/12
+submitted in 69.81 s against `winner`+`selective staging` 12/12 in **65.50 s** — **−5.8%** paired,
+every task faster (−4.2…−11.5%), five tool calls each. The decomposition: cold prefill 7,787.0 →
+8,025.0 tok/s (+3.1%), the cached turn **165.3 → 84.8 ms (−49%)**, decode unchanged (213.1/211.6
+tok/s, identical 3,968/9,876 drafts), 95.8% of 297,010 prompt tokens served from cache. With a
+600-line context (22,600-token first prompt) the same pair is −1.0% and the cached turn stays at
+~70 ms.
 Not covered: functional correctness of the generated code, HumanEval/MBPP, the historical
 twelve-task suite, multi-turn tool error/retry, compaction and branch restore.
 

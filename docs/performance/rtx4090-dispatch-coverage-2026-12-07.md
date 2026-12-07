@@ -340,18 +340,25 @@ for this line; it is not the historical twelve-task suite and not HumanEval or M
 Two order-reversed rounds per arm, chunk 4096, DFlash2 K6; `winner` = FIXED+SPARSE+HC_TUNE+HC_FUSE
 with `NINFER_KV_SELECTIVE_STAGE=1`.
 
-| Repository context | Arm | Submitted | Total wall | Median task |
-|---|---|---:|---:|---:|
-| 4,000-line fixture (≈30K tokens) | `base` | 12/12 | 69.81 s | 2.91 s |
-| 4,000-line fixture (≈30K tokens) | `winner` | 12/12 | **65.50 s** | **2.66 s** |
-| 600-line fixture (≈4K tokens) | `base` | 12/12 | 29.74 s | 1.48 s |
-| 600-line fixture (≈4K tokens) | `winner` | 12/12 | 29.48 s | 1.48 s |
+| Repository context | Arm | Submitted | Total wall | Median task | Cold prefill | Cached turn | Decode |
+|---|---|---:|---:|---:|---:|---:|---:|
+| 4,000 lines, 146,315-token first prompt | `base` | 12/12 | 69.81 s | 2.91 s | 7,787.0 tok/s | 165.3 ms | 213.1 tok/s |
+| 4,000 lines, 146,315-token first prompt | `winner` | 12/12 | **65.50 s** | **2.66 s** | **8,025.0 tok/s** | **84.8 ms** | 211.6 tok/s |
+| 600 lines, 22,600-token first prompt | `base` | 12/12 | 29.74 s | 1.48 s | 8,263.2 tok/s | 70.0 ms | 252.0 tok/s |
+| 600 lines, 22,600-token first prompt | `winner` | 12/12 | 29.48 s | 1.48 s | 8,513.3 tok/s | 69.4 ms | 250.9 tok/s |
 
 Paired over the two rounds at the long context, every task improved: binary-search −9.0%,
 dedupe-stable −11.2%, merge-intervals −6.2%, moving-average −4.2%, parse-csv-line −6.1%,
 retry-delays −11.5%, **total −5.8%**. At the short context the same comparison is −1.0% with two
 tasks slightly slower, i.e. nothing. Tool-call counts are identical in every task (five calls), so
 the difference is time, not behaviour.
+
+The decomposition is the useful part. Both arms serve 95.8% of this session's 297,010 prompt tokens
+from the prefix cache, cold prefill rises 3.1%, decode is unchanged (213.1 against 211.6 tok/s, the
+same 3,968 accepted drafts of 9,876 proposed), and the **cached turn itself halves: 165.3 → 84.8 ms**
+— which is the selective staging removing the whole-prefix restage on each appended turn. At a
+22,600-token context the cached turn is already 70 ms and the profile barely moves it (−0.9%), which
+is what a prefix-sized copy would predict.
 
 That is the expected shape: the profile changes prefill-phase routes, so it shortens a turn whose
 prompt is 30K tokens and does nothing measurable when the whole repository fits in a few thousand.
