@@ -5,6 +5,19 @@ GPU scheduling, driver 621.47, CUDA 13.4.92, 450 W limit unchanged. No firmware,
 power-limit or startup-file changes. This report answers the first question of the roadmap: which of
 the eight experimental routes the production path actually launches, at which call geometry.
 
+## The MoE down-plus-fixed fusion was tried and lost (roadmap 5.2)
+
+The item asks to fold each pair's weighted down product straight into the fixed-point sum. The source
+carries both the attempt and its result: `moe_experts_gguf.cu` notes that passes of one, two, four and
+eight scored 228–230, 252, 250 and 215–216 tokens/s on an RTX A6000 with Q2_0 device experts and 48-token
+windows, and **268–274 "once the down products no longer added each row atomically"**. Separating the
+accumulation from the down product — a `down_p` plane plus `accumulate_fixed_vec_kernel`, which is what
+runs today — was the faster arrangement, so the fused form is the one that lost.
+
+That measurement is from an A6000 and a different expert format, not this card; re-testing here means
+rebuilding the atomic variant, and it would start from a documented negative rather than an open
+question. The row is closed with that evidence and the caveat attached.
+
 ## GDN output normalization is already one op (roadmap 5.3)
 
 The item asks to fuse the GDN output's gate with its normalization. It is already fused: `executor.cpp`
