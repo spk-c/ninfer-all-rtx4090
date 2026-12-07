@@ -441,6 +441,21 @@ with every output exact and ratios 0.524/0.490 — the same rates as the morning
 prefill is not in the tensor pipes, which is further evidence that it is machine state rather than the
 engine, and it is the first thing this probe has paid for.
 
+### Review of the kernel edits: correct
+
+The three kernel files this session touched were read line by line:
+
+* **`sparse_attention.cu`** — the added record sits after the launch decision, so the tag names the route
+  that ran and not one that was considered.
+* **`hyper_connection.cu`** — `variant` starts at 1 and is set to 2 or 3 by the branches that run, and the
+  record is after all three, so a plain wide read is distinguishable from the grouped inject and the
+  fused path; the widened 1,024 gate matches what the report says was widened.
+* **`moe_experts_gguf.cu`** — `variant` is set by whichever `accumulate_fixed_vec_kernel` instantiation
+  ran, and one record per call carries it with the call's tokens, hidden, pairs and per-token count, so a
+  prompt chunk and a decode stay distinguishable.
+
+No defects found.
+
 ### The three open cells are one command, behind the gate
 
 `bench/ops/sm89_pending_cells.ps1` runs the chunk-4,096 pairs, a fresh union distribution and the
