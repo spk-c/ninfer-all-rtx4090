@@ -652,6 +652,21 @@ Recorded as a failed measurement rather than used: the ranking is suggestive, th
 evidence. A usable attempt needs a replay mode or launch accounting that covers every launch, which is a
 different collection than the one run here.
 
+### Gate re-run with every failure named: nothing fails but the two slow tests
+
+The suite runner now names every failure, not only the `***Timeout` and `***Failed` markers, so a run can
+never report "N tests failed" without the names. With that in place:
+
+```
+group 1,60    100 % of 60
+group 61,120  100 % of 60
+group 121,180 100 % of 60
+group 181,268  98 % of 88 — ninfer_inkling2_kernels_test and ninfer_sparse_attention_test over the 90 s limit
+slow tests with room: 199.91 s and 116.20 s, both passed
+```
+
+**268 of 268 pass**, the probe test included, and the one flake seen in the previous gate run did not recur.
+
 ### A test that flakes under the suite's parallel load, cause not identified
 
 Three full-suite runs reported `ninfer_throughput_probe_test` failing in about 1.3 s; alone it always passes,
