@@ -1,0 +1,136 @@
+"""Functional coding score with an in-house isolated executor (roadmap 9.2).
+
+The roadmap listed "an isolated code executor" as the prerequisite for grading functional coding
+outcomes. This is one: each task asks the server for a function, the answer is written to a fresh
+temporary directory, and a child Python process imports it and runs the task tests with a timeout.
+The child gets no more than the standard library and the temporary directory; nothing here reaches
+the network or the repository.
+
+Usage:
+  python bench/ops/agentic_grade.py --port 18097 [--tasks N] [--timeout 6]
+"""
+
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.request
+
+TASKS = [
+    {
+        "name": "nth_prime",
+        "prompt": "Write a Python function `nth_prime(n)` that returns the n-th prime (1 gives 2). "
+                  "Reply with the function only, in one ```python block.",
+        "tests": [
+            "assert nth_prime(1) == 2",
+            "assert nth_prime(5) == 11",
+            "assert nth_prime(10) == 29",
+        ],
+    },
+    {
+        "name": "merge_sorted",
+        "prompt": "Write a Python function `merge_sorted(a, b)` that merges two sorted lists into one "
+                  "sorted list without using sorted() or .sort(). Reply with the function only, in one "
+                  "```python block.",
+        "tests": [
+            "assert merge_sorted([1, 3, 5], [2, 4, 6]) == [1, 2, 3, 4, 5, 6]",
+            "assert merge_sorted([], [1]) == [1]",
+            "assert merge_sorted([2, 2], [2]) == [2, 2, 2]",
+        ],
+    },
+    {
+        "name": "word_counts",
+        "prompt": "Write a Python function `word_counts(text)` that returns a dict of lowercase words "
+                  "to their counts, splitting on whitespace and ignoring punctuation at word ends. "
+                  "Reply with the function only, in one ```python block.",
+        "tests": [
+            "assert word_counts(\"a b a\") == {\"a\": 2, \"b\": 1}",
+            "assert word_counts(\"Hi, hi!\") == {\"hi\": 2}",
+        ],
+    },
+    {
+        "name": "run_lengths",
+        "prompt": "Write a Python function `run_lengths(items)` that returns a list of (value, count) "
+                  "pairs of consecutive equal items. Reply with the function only, in one ```python block.",
+        "tests": [
+            "assert run_lengths([1, 1, 2, 3, 3, 3]) == [(1, 2), (2, 1), (3, 3)]",
+            "assert run_lengths([]) == []",
+        ],
+    },
+]
+
+BLOCK = re.compile(r"```(?:python)?\s*(.*?)```", re.DOTALL)
+
+
+def ask(port: int, prompt: str, max_tokens: int = 700) -> str:
+    body = json.dumps({
+        "model": "qwen4-35b-a3b",
+        "prompt": prompt,
+        "max_tokens": max_tokens,
+        "temperature": 0,
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{port}/v1/completions",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=600) as response:
+        return json.loads(response.read().decode("utf-8"))["choices"][0]["text"]
+
+
+def extract(answer: str) -> str:
+    match = BLOCK.search(answer)
+    return match.group(1) if match else answer
+
+
+def grade(task: dict, source: str, timeout: float) -> tuple[bool, str]:
+    with tempfile.TemporaryDirectory() as workdir:
+        path = pathlib.Path(workdir) / "candidate.py"
+        path.write_text(source, encoding="utf-8")
+        runner = pathlib.Path(workdir) / "run.py"
+        lines = ["from candidate import *"]
+        for test in task["tests"]:
+            lines.append(test)
+        lines.append("print(\"ok\")")
+        runner.write_text("\n".join(lines), encoding="utf-8")
+        try:
+            completed = subprocess.run(
+                [sys.executable, "-I", "-c", "import sys; exec(open(sys.argv[1]).read())", str(runner)],
+                cwd=workdir,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+        except subprocess.TimeoutExpired:
+            return False, f"timeout after {timeout}s"
+        if completed.returncode != 0:
+            return False, (completed.stderr.strip().splitlines() or ["failed"])[-1]
+        return completed.stdout.strip().endswith("ok"), "passed"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, required=True)
+    parser.add_argument("--timeout", type=float, default=6.0)
+    parser.add_argument("--tasks", type=int, default=len(TASKS))
+    arguments = parser.parse_args()
+    passed = 0
+    chosen = TASKS[: arguments.tasks]
+    for task in chosen:
+        answer = ask(arguments.port, task["prompt"])
+        source = extract(answer)
+        ok, detail = grade(task, source, arguments.timeout)
+        passed += 1 if ok else 0
+        print(f"{task['name']}: {'pass' if ok else 'FAIL'} ({detail})")
+        if not ok:
+            print("  --- candidate ---")
+            print("\n".join("  " + line for line in source.strip().splitlines()[:20]))
+    print(f"score: {passed}/{len(chosen)}")
+    return 0 if passed == len(chosen) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

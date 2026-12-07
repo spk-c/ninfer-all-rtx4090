@@ -622,6 +622,22 @@ against winner 8,264.1/8,314.4/8,481.5/9,072.8/8,121.2/8,179.5 — **median +3.3
 with deltas +3.43, −6.69, +2.31, +6.30, +3.24, +4.12. Together with the 16,384 cell (+3.38%, 6/6) the
 candidate profile now has two clean lengths and twelve paired runs.
 
+### Restarted and healthy: all three open cells measured
+
+The host came back from a restart healthy — the gate read **8,555 tok/s**, and the cells read base arms of
+8,779–9,350 (16,384 tokens, chunk 4,096) and 8,455–8,932 (131,000 tokens) — so all three blocked cells are
+now measured:
+
+* **Chunk 4,096:** base 9,125 / 9,350 / 8,779 against winner 9,223 / 9,634 / 10,271, **median +3.03%**,
+  3/3 positive. With 1,024 (+2.01%) and 2,048 (+2.97%) beside it the profile's gain is flat across widths,
+  and the base ladder 7,249 / 8,007 / 9,085 is monotone: a wider chunk prefills faster.
+* **131,000 tokens:** base 8,455 / 8,566 / 8,932 against winner 9,326 / 8,998 / 8,162, **median +5.04%**,
+  2/3 positive.
+* **Union cell:** it produced no selective-staging rows, and the reason is the shape rather than the code —
+  its prompt was one 40,000-token prefill, so every call was 4,096 tokens wide, above the 1,024 limit. The
+  cell needs an **incremental turn** (a small follow-up on a long prefix), which is what `cached-run.ps1`
+  produces; the script's context was raised to 131,072 so that staging happens at all.
+
 ### HC_TUNE isolated: no measurable effect, and chunk 1024 is noisy
 
 Three paired runs at chunk 1024 with 16,384-token prompts: prefill **8,538.5 → 8,574.2 (+0.4%)**,
