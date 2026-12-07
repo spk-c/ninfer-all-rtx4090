@@ -898,6 +898,27 @@ at 32K and 204K, so **int8 streaming is fine and fp16 streaming is not**, at rou
 the resident cost where a two-byte element would explain two. FP16 long context is therefore unusable
 on this path, independent of the draft-width work, which has no FP16 long-context number.
 
+## Chunk width against profile (roadmap 6.1)
+
+Each prefill width engages a different set of tuned routes, so the width and the profile interact.
+Three order-balanced pairs per cell at 16,384 tokens:
+
+| chunk | base median | winner median | delta median | pairs positive | usable |
+|---:|---:|---:|---:|---:|---|
+| 1,024 | 7,249 tok/s | 7,394 | **+2.01%** | 2/3 | yes |
+| 2,048 | **8,007** | 8,294 | **+2.97%** | 3/3 | yes |
+| 4,096 | 4,847 | 5,288 | +15.21% (42.7, 3.1, 15.2) | 3/3 | **no — base collapsed** |
+
+Two things are readable. The profile helps at every width it was tried — +2.0% at 1,024 and +3.0% at
+2,048, on top of the +3.38% measured at 4,096 earlier — so its gain is not specific to one chunk size.
+And in base mode **chunk 2,048 prefills 10% faster than chunk 1,024** (8,007 against 7,249), which is
+the capacity effect 6.1 asks about: the narrower width runs more chunks and engages the routes that do
+less per call.
+
+The 4,096 row is not usable: its base arm fell to 4,847 tok/s where the same cell normally reads about
+8,900, so the +42.7% outlier is a degraded baseline rather than a gain. That row needs a clean re-run
+before anything is claimed about width 4,096 versus 2,048.
+
 ## Switch and knob ledger
 
 One row per switch this session touched, with what it changes, what it measured, and where it stands.
