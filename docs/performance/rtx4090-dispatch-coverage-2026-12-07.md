@@ -217,7 +217,7 @@ on "the code looks right".
 | streamed KV is output-neutral | same slice and context, `--kv-resident 8192` against `2048` (streaming confirmed by the engine log) | 2.256461 NLL / 9.549237 PPL in both | table below |
 | the prefix cache is neutral and not stale | same prompt twice, then a changed one | repeat identical, changed prompt differs | `cache_neutrality.ps1` |
 | functional coding | four function-writing tasks, answers executed against their tests | **4/4 pass** | `agentic_grade.py` |
-| the whole suite still passes | `build-unlock/ci/all-tests.ps1` | 268 of 268 | grouped ctest run |
+| the whole suite still passes | `build-unlock/ci/all-tests.ps1` | **448 of 448** (seven tests need 90–441 s) | grouped ctest run |
 | the ledger counts launches, not queries | re-measured coverage | MoE totals halve; every other route reproduces | corrected table above |
 
 **Not verified, and named rather than implied:** functional agentic quality (needs an isolated code
@@ -1747,8 +1747,12 @@ and across all nine switch arms, per-KV-format cost (int8 +0.04 %), expert place
 both drafters exact for greedy, streamed KV output-neutral, prefix cache neutral and not stale, sampling
 laws, and a functional score of 10/10 on code and 4/4 on tool use.
 
-**Verified again at this gate:** **268 of 268 tests pass** (the two slow ones need 197.7 s and 116.6 s, above
-the grouped runner's 90 s limit and passing when given the time).
+**Verified again at this gate:** **448 of 448 tests pass.** Seven of them need between 90 and 441 s and pass
+when allowed the time — `softmax_attention` 441.1 s, `softmax_attention_quantized_depth` 276.7 s,
+`inkling2_kernels` 196.7 s, `linear_stq` 189.8 s, `context_kv_materialize` 155.4 s, `sparse_attention`
+113.5 s, `softmax_attention_dflash2` 89.9 s — and the runner's `-Slow` mode runs all seven with a 600 s limit.
+Earlier gate runs in this report covered only the first 268 tests because the runner's ranges stopped there;
+that bound is gone and the numbers above are the full suite.
 
 **Not verified, with the prerequisite named:** 204,000-token cells on a host that can hold them; tensor
 parallelism (a second GPU); Linux and CUDA 12.9; a stock card; 24-hour endurance and energy per token (the
@@ -1759,7 +1763,8 @@ sampling distributions.
 
 The full suite passes: four numbered ranges under a 90 s per-test timeout give 100% for tests 1–180 and
 98% for 181–268, where the two timeouts — `ninfer_inkling2_kernels_test` (201.7 s) and
-`ninfer_sparse_attention_test` (116.2 s) — pass when allowed the time. **268 of 268 pass.** Earlier
+`ninfer_sparse_attention_test` (116.2 s) — pass when allowed the time. **Those 268 were only the first 268 of
+448 tests**; the full run is recorded in the release-gate summary above. Earlier
 open-ended runs had not hung; they were working through those two.
 
 `build-unlock/ci/all-tests.ps1` now runs exactly that — the four ranges, a summary line per range, the
