@@ -720,6 +720,21 @@ The cost is paid **per prompt chunk**: the same 32,768-token prompt with `--pref
 101.4 to 360.7 ms, while int8 moves only from 8,688 to 9,603 tok/s. Per-chunk, prefix-proportional work
 that fp16 pays and int8 does not is therefore the shape of the defect.
 
+**The cost disappears when each prompt chunk is synchronised.** Timing the attention alone, guarded to
+prompt chunks so no decode graph is disturbed, changes the whole picture:
+
+| format | attention, whole 32,768-token prefill | prefill with the timing in place | prefill without it |
+|---|---:|---:|---:|
+| fp16 | **848 ms** (83 calls) | **8,981 tok/s** | 397 tok/s |
+| int8 | 992 ms (83 calls) | 8,639 tok/s | 9,861 tok/s |
+
+The attention is not slow in fp16 — it is *faster* than int8's 992 ms — and with one
+`cudaEventSynchronize` per prompt chunk the fp16 prefill returns to 8,981 tok/s, within 4% of int8.
+So the twenty-fold penalty is a **pacing or ordering pathology** that a host-side sync removes, not a
+piece of arithmetic. The instrumentation was reverted; the fix has to replace that blanket sync with
+the dependency the chunk actually needs (between the staging copy and the chunk's attention, and
+between chunks that reuse the workspace scope).
+
 **The staging copy is not the cost.** Timed directly with events inside `stage()` (temporary
 instrumentation, removed after the run): each call copies 8.65 MB in **0.4 ms** — about 21 GB/s — and
 there are only a couple of dozen calls in a 32,768-token prefill, so the whole prefix copy is under

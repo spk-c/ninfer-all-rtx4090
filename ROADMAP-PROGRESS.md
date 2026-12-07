@@ -370,6 +370,16 @@ Twenty consecutive 64-token appends at a 200,000-token history are identical und
 slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
 benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
 
+### FP16 streamed prefill: a pacing defect, not arithmetic
+
+Timing the attention alone (guarded to prompt chunks so no decode graph is disturbed) changes the
+picture: the attention over a whole 32,768-token prefill is **848 ms in fp16 against 992 in int8**, and
+with one `cudaEventSynchronize` per prompt chunk the fp16 prefill runs at **8,981 tok/s** — within 4%
+of int8's 8,639 — where without it the same configuration takes 82 s (397 tok/s). The penalty is
+therefore a pacing/ordering pathology that a host sync removes. Next: replace the blanket sync with
+the dependency the chunk needs (staging copy → attention, and workspace reuse across chunks) and
+verify fp16 32K stays near 3.6 s with no host sync at all.
+
 ### Open defect: FP16 KV does not stream
 
 With the server's log captured the 131,072-token FP16 cell was still prefilling after three and a
