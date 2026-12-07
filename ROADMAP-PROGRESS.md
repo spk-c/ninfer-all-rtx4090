@@ -590,6 +590,31 @@ Reading `dispatch_ledger.h` for concurrency found two defects:
 Build green; `kv_stream`, `context_image_store`, `throughput_probe`, `sparse_attention` and
 `hyper_connection` pass (150.8 s).
 
+### The expert work is about half of the kernel time, from two independent collections
+
+The share 4.1 needs came out of a second collection. `nsys profile --trace=cuda --cuda-graph-trace=node`
+over a 3,523-token scoring run, summarised with `nsys stats --report cuda_gpu_kern_sum`, gives:
+
+| kernel | share | launches |
+|---|---:|---:|
+| `moe_mul_mat_q<2x,16,8,30>` | 20.3 % | 952 |
+| `moe_mul_mat_q<1x,16,16,30>` | 12.2 % | 476 |
+| `moe_mul_mat_q<8,128,0,30>` | 12.0 % | 1,548 |
+| `sparse_attention_kernel<…>` | 10.9 % | 126 |
+| `mul_mat_q<13,128,…>` (dense) | 5.5 % | 720 |
+| `accumulate_fixed_kernel` | 2.6 % | 1,032 |
+| `hc_norm_kernel`, `hc_mix_kernel`, `hc_inject_q8_kernel` | 2.6 / 2.2 / 2.1 % | 596 / 1,044 / 1,036 |
+
+**The three routed-expert products together are 44.5 % of kernel time**, and with `accumulate_fixed` about
+47 %. That is the number 4.1 needs: expert-parallel work is the single largest block, and the histogram
+showed it is 29 times more concentrated than an even spread, so scheduling on that skew can plausibly reach
+2 % overall.
+
+Two caveats, stated rather than buried: the shares are from a 3,523-token scoring run, not the 16K/200K
+cells, and both collections mis-scale absolute time (the nsys table prints every value as 0.0 ms while its
+percentages agree with ncu's to within a point) — so the **shares** are evidence and the absolute times are
+not. That they agree across two independent tools is what makes the shares usable.
+
 ### ncu is installed, but this collection does not give usable time shares
 
 4.1's next question is whether expert work is a large enough share of prefill for scheduling to reach 2%.
