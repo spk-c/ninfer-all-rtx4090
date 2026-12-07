@@ -6,6 +6,7 @@
 #include "ggml_bridge_mmq_launch.cuh"
 #include "mmq_limits.h"
 #include "../../common/device_route_lookup.h"
+#include "../../common/dispatch_ledger.h"
 
 #include <climits>
 #include <cstdlib>
@@ -201,6 +202,12 @@ MatrixLaunch select_matrix_launch(int rows, int columns,
     } else {
         best.blocks = tiles;
     }
+    // Which tile the dense product actually took, and whether the measured table or a calibration
+    // route chose it: the profile's "a selected flag is not an executed launch" answer.
+    ::ninfer::detail::dispatch_ledger::record(
+        ::ninfer::detail::dispatch_ledger::Route::MmqMatrix,
+        static_cast<std::uint16_t>(static_cast<int>(type) | (tuned ? 0x8000 : 0)), rows, columns, k,
+        best.J);
     return best;
 }
 
@@ -493,6 +500,11 @@ MatrixLaunch select_moe_launch(int rows, int k, int columns, bool tail, int copy
             }
         }
     }
+    ::ninfer::detail::dispatch_ledger::record(
+        ::ninfer::detail::dispatch_ledger::Route::MmqMoe,
+        static_cast<std::uint16_t>(static_cast<int>(type) | (tail ? 0x4000 : 0) |
+                                   (forced_tile != 0 ? 0x8000 : 0)),
+        rows, k, columns, best.J);
     return best;
 }
 

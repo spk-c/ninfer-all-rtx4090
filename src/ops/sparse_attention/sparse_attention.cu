@@ -20,6 +20,7 @@
 #include "core/layout.h"
 #include "core/paged_kv_storage.h"
 #include "ops/common/device_tier.h"
+#include "ops/common/dispatch_ledger.h"
 #include "ops/common/math.h"
 #include "ops/common/memory.cuh"
 #include "ops/common/mma.cuh"
@@ -1077,6 +1078,17 @@ void launch_group(const __nv_bfloat16* q, const int* first, const int* selected,
                   const KvPlanes& planes, const std::int32_t* table, float scale,
                   std::int32_t tokens, float* partial, __nv_bfloat16* out, cudaStream_t stream) {
     const int q_heads = planes.heads * Group;
+    // Which kernel this call launched, over which page layout and split. Shift 6 is the staged
+    // 64-position pages a wide prompt reads; Shift 2 the four-position pool a decode or
+    // verification call reads. High nibble: 0 SIMT, 8 the switch's tuned SIMT, 4 tensor cores,
+    // 2 the split SIMT plus its merge. Recorded per launch, so a captured graph counts once per
+    // capture rather than once per replay.
+    const auto note = [&](int kernel) {
+        ::ninfer::detail::dispatch_ledger::record(
+            ::ninfer::detail::dispatch_ledger::Route::SparseAttention,
+            static_cast<std::uint16_t>(kernel | (Shift << 8) | (partial == nullptr ? 0 : 1)),
+            tokens, Group, Shift == 6 ? 64 : 4, planes.heads);
+    };
     if constexpr (Group == 8 && Storage == KvCacheStorage::Int8Group64 && (Shift == 6 || Shift == 2)) {
         static const bool tune = [] {
             const char* v = std::getenv(Shift == 6 ? "NINFER_SM89_SPARSE_TUNE" : "NINFER_SM89_SPARSE_STREAM_TUNE");
@@ -1096,6 +1108,7 @@ void launch_group(const __nv_bfloat16* q, const int* first, const int* selected,
                     <<<dim3(tokens, planes.heads), Group * 32, 0, stream>>>(
                         q, first, selected, counts, planes, table, scale, out, nullptr, q_heads);
                 CUDA_CHECK(cudaGetLastError());
+                note(0x8000);
                 return;
             }
         }
@@ -1103,18 +1116,21 @@ void launch_group(const __nv_bfloat16* q, const int* first, const int* selected,
     if (partial == nullptr) {
         if (launch_tensor_cores<Group, Storage, Shift>(q, first, selected, counts, planes, table,
                                                        scale, tokens, out, stream)) {
+            note(0x4000);
             return;
         }
         sparse_attention_kernel<Group, false, Storage, Shift>
             <<<dim3(tokens, planes.heads), Group * 32, 0, stream>>>(
                 q, first, selected, counts, planes, table, scale, out, nullptr, q_heads);
         CUDA_CHECK(cudaGetLastError());
+        note(0x0000);
         return;
     }
     sparse_attention_kernel<Group, true, Storage, Shift>
         <<<dim3(tokens, planes.heads, kSplits), Group * 32, 0, stream>>>(
             q, first, selected, counts, planes, table, scale, out, partial, q_heads);
     CUDA_CHECK(cudaGetLastError());
+    note(0x2000);
     const auto merge = q_heads == 4    ? sparse_attention_merge_kernel<4>
                        : q_heads == 6  ? sparse_attention_merge_kernel<6>
                        : q_heads == 8  ? sparse_attention_merge_kernel<8>

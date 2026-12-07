@@ -20,6 +20,7 @@
 #include "core/device_launch.h"
 #include "core/layout.h"
 #include "core/pdl_arch.cuh"
+#include "ops/common/dispatch_ledger.h"
 #include "ops/common/math.h"
 
 #include <cublas_v2.h>
@@ -1115,6 +1116,7 @@ void read(const Tensor& stack, const Tensor* y, const Tensor* previous_inject,
         const __nv_bfloat16* down_w = operand(weights.down, G::kWidth, G::kLowrank);
         const __nv_bfloat16* up_w   = operand(weights.up, G::kLowrank, G::kWidth);
         bool fused = false;
+        int variant = 1; // 1: plain wide path, 2: grouped Q8_0 inject, 3: fused norm+inject
         if constexpr (G::kHidden == 2048) {
             if (has_inject && q8(weights.inject) &&
                 (tokens == 512 || tokens == 2048 || tokens == 4096) && sm89_hc_fuse_enabled()) {
@@ -1145,7 +1147,8 @@ void read(const Tensor& stack, const Tensor* y, const Tensor* previous_inject,
                 hc_finish_inject_kernel<<<div_up(tokens * kStreams, 256), 256, 0, stream>>>(
                     parts, inject_out, tokens);
                 CUDA_CHECK(cudaGetLastError());
-                fused = true;
+                fused   = true;
+                variant = 3;
             }
         }
         if (!fused) {
@@ -1161,6 +1164,7 @@ void read(const Tensor& stack, const Tensor* y, const Tensor* previous_inject,
                             normalized_p, static_cast<const std::uint8_t*>(weights.inject.data),
                             tokens, inject_out);
                     grouped = true;
+                    variant = 2;
                 }
             }
             if (!grouped) {
@@ -1188,6 +1192,11 @@ void read(const Tensor& stack, const Tensor* y, const Tensor* previous_inject,
                            stream>>>(normalized_p, products_p,
                                      static_cast<__nv_bfloat16*>(mixed.data), mixed_count);
         CUDA_CHECK(cudaGetLastError());
+        // Which hyper-connection read route the wide call took: the plain norm/mix pair, the
+        // grouped Q8_0 inject (HC_TUNE), or the fused norm+inject (HC_FUSE).
+        ::ninfer::detail::dispatch_ledger::record(
+            ::ninfer::detail::dispatch_ledger::Route::HyperConnection,
+            static_cast<std::uint16_t>(variant), tokens, G::kHidden, kStreams, 0);
         return;
     }
     // The normalisation starts under the kernel before it (core/pdl_arch.cuh) in a call of several

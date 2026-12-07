@@ -1,0 +1,141 @@
+# ROADMAP progress — perf/sm89-tensor-unlock
+
+Authoritative plan: [ROADMAP.md](ROADMAP.md). This file is the resumable state: what is done,
+what is running, what failed and why, and the next actionable step. Update it after every
+milestone.
+
+**Branch:** `perf/sm89-tensor-unlock` · **Tip at start of this work:** `742f3a54a`
+
+## Environment (measured 2026-12-07, this host)
+
+| Fact | Value |
+|---|---|
+| GPU | NVIDIA GeForce RTX 4090, 24,564 MiB, driver 621.47, 450 W, WDDM + HAGS on |
+| Toolchain | CUDA 13.4.92, MSVC 19.44.35229.0 (VS 2022 BuildTools 14.44), CMake 4.4.4, Ninja, Python 3.11.9 |
+| vcpkg | `C:\vcpkg`, manifest `vcpkg.json` (ffmpeg 8.1.2#3, zlib) |
+| Model artifacts | `C:\coding\ninfer-all\runtime\models\` (the roadmap's `C:\coding\infer-all\models` path is stale) |
+| Primary artifact | `Qwen4-Heretic-UD-IQ4_XS-v2-denseonly-Vision-MTP-DFlash2-Q8_0.ninfer`, SHA-256 `896FB33B…D6AC8` |
+| Second artifact | `Qwen4-Heretic-UD-IQ3_S-v2-denseonly-Vision-MTP-DFlash2-Q8_0.ninfer`, SHA-256 `05409521…B4A7` |
+| N-gram table | `Qwen4-35B-A3B-ngram-table-IQ4_NL-ninfer-v3.ninfer`, SHA-256 `3E80FF27…C7C24` (the only table on disk) |
+
+### Provenance gaps (they block exact reproduction of the published numbers)
+
+1. **The Q8_0 table the published runs used is absent**, and so is the artifact's own declared
+   IQ4_NL table (`table_sha256=cd720cc0…`). Only `3E80FF27…` is on disk, so new runs cannot hold
+   table bytes fixed against the December 6–7 numbers. Every comparison pins `3E80FF27…`.
+2. **The previous executables were linked from mismatched objects** — this checkout's SM89 objects
+   against libraries built in `C:\coding\ninfer-v018\build-rtx4090` (`c9935171a`). Their timings
+   are not a baseline for this tree.
+3. **No CMake build tree existed for this checkout**; `build-unlock/` held only hand-compiled
+   objects, response files and logs.
+
+## Baseline build (ROADMAP 0.1) — Windows / CUDA 13.4 / sm_89 done
+
+Reproducer `build-unlock/ci/build-134.ps1` (gitignored). Mirrors `scripts/build.ps1`, but reuses
+the manifest-identical vcpkg tree and the pinned Mbed TLS archive instead of downloading.
+
+| Artifact | Value |
+|---|---|
+| Version string | `ninfer 2026-11-27.2+rtx4090-v0.1.18-16-g742f3a54a (nvcc 13.4.92, 89)` |
+| `apps/ninfer.exe` SHA-256 | `5E1D8683B5681478626C72D858EFF834A30B407D9B385FE4CA6958C0ACBB5015` |
+| `apps/ninfer-serve.exe` SHA-256 | `E8E86E1E61299BD3B43AE70BA97E65A2E1066D62F0EF907C62592646086C4A38` |
+
+All 1,860 targets build. `cmake --build` must run inside the script's MSVC environment
+(`onecore.lib` comes from the vcvars `LIB`); a bare shell fails to link tests.
+
+**Smoke, all eight switches explicitly `0`** (`build-unlock/ci/smoke-serve.ps1`): engine ready in
+12.9 s, weights 19.0 GiB at 7.66 GiB/s, graphs 894 ms, table 10,986 MiB in RAM; a 6-token prompt
+gave 16 greedy tokens at TTFT 13.0 ms, decode 503.7 tok/s, DFlash2 12/18 accepted. Device profile
+`nvidia-geforce-rtx-4090-sm89`, 168 built-in routed keys.
+
+## 0.2 dispatch ledger — implemented, and the coverage question answered
+
+New header `src/ops/common/dispatch_ledger.h` plus call sites in `sm89_unlock_lt.h`,
+`ggml_bridge_mmq.cuh` (dense and MoE selectors), `moe_experts_gguf.cu` (fixed-point reduction),
+`sparse_attention.cu` (`launch_group`) and `hyper_connection.cu` (`read`). Decoding and arm
+runners: `bench/ops/sm89_dispatch_ledger.py`, `build-unlock/ci/ledger-run.ps1`.
+
+`NINFER_DISPATCH_LEDGER=1` enables, `…_OUT=<path>` names the CSV, `…_INTERVAL_S=<s>` rewrites it
+periodically so a killed server still leaves a ledger. Fixed 8,192-slot lock-free table, no
+allocation, no CUDA call, no stream synchronization; when off, one cached boolean test per
+decision. A decision is recorded where it is taken, so capture counts once and graph *replay*
+multiplicity is not yet attributed (open item).
+
+**Report:** [rtx4090-dispatch-coverage-2026-12-07.md](docs/performance/rtx4090-dispatch-coverage-2026-12-07.md).
+
+### Executed route set per prefill chunk (8,192-token prompt, 32 generated, DFlash2, ctx 204,800)
+
+| Switch | chunk 1024 | chunk 2048 | chunk 4096 | Failing term |
+|---|---|---|---|---|
+| `UNLOCK_LT` | 0 of 648 | 5 hits of 360 | 3 hits of 216 | `n∈{2048,4096}`, plus m==1024 ⇒ n=k=4096 |
+| `MMQ_TUNE` | 0 of 1,436 | 0 of 869 | 0 of 591 | table names (2048,512) and (1024,2048); production is rows 256…8192, k 2048/4096/10240 |
+| `MOE_TUNE` | 0 of 4,704 | 394 gate/up of 2,832 | 0 of 1,896 | routed columns must be 16 or 64; q4_k down has no key; shared expert runs one pair per token |
+| `FIXED_TUNE` | 706 of 784 | 197 shared of 472 | 0 of 316 | routed needs T∈{128,512,1024}; shared needs T∈{512,1024,2048} |
+| `SPARSE_TUNE` | 83 at T=1024 | 47 at T=2048 | 29 at T=4096 | T list 128/1024/2048 (+4096 at shift 6) with 2 KV heads, unsplit |
+| `SPARSE_STREAM_TUNE` | 0 | 0 | 0 | every shift-2 call is 1–7 tokens; the switch's list starts at 128 |
+| `HC_TUNE` | 713 at T=1024 | 0 | 0 | T∈{512,1024,2048} |
+| `HC_FUSE` | 0 | 397 at T=2048 | 239 at T=4096 | T∈{512,2048,4096}; 1024 excluded |
+
+* The executed route set is **disjoint across chunk widths**; no width runs all five "exact" routes.
+* `MMQ_TUNE` and `SPARSE_STREAM_TUNE` execute nothing at any width → retired from the candidate
+  profile with evidence (ROADMAP 0.2 acceptance allows this).
+* `UNLOCK_LT` executes 3–5 calls per request, all one BF16 (m,2048,2048) projection.
+* Greedy output was byte-identical across every arm and chunk width (32 tokens).
+* Sparse layout at 204,800 positions with 32,768 resident: shift 2 split at T=1…7 (four-position
+  pool) and shift 6 unsplit at the chunk width (staged 64-position pages), in every arm.
+* Correction to a parallel static audit: it concluded `UNLOCK_LT` was unreachable; the ledger shows
+  648 calls reach it, all declining on geometry. The practical conclusion was right, the reason not.
+
+## Task board
+
+| Task | Pri | Status | Notes |
+|---|---|---|---|
+| 0.1 Reproduce exact binaries and dormant behavior | P0 | in progress | Windows/13.4/89 build, smoke and route identity done; other toolkits/OS and the package matrix open |
+| 0.2 Attribute the critical path and ablate switches | P0 | in progress | coverage measured; per-replay attribution, request-phase spans and a repeated A/B remain |
+| 9.1 Qualify production paths and long-position numerics | P0 | not started | |
+| 9.2 Grade functional code and tool-use outcomes | P0 | not started | |
+| 1.1 Confidence-rated CUDA probe | P0 | not started | |
+| 1.2 Cache measured capabilities | P1 | not started | |
+| 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
+| 2.2 Identify limiting instruction/memory level | P2 | not started | |
+| 3.1 Sparse-attention traversal at real widths | P1 | not started | shift-2 T≤7 split and shift-6 wide calls are the two real geometries |
+| 3.2 Reduce KV restaging and dual append | P1 | not started | |
+| 4.1 Schedule routed work by expert histogram | P1 | not started | |
+| 4.2 Format/destination-specific MMQ | P2 | not started | |
+| 5.1 Consume HC gate logits in the up projection | P1 | not started | |
+| 5.2 Fuse expert down with fixed contribution | P1 | not started | |
+| 5.3 Fuse GDN output normalization | P3 | not started | |
+| 6.1 Capacity vs submitted chunk size | P1 | not started | route-set disjointness is direct evidence for 6.1 |
+| 6.2 Select qualified kernels by work and budget | P1 | not started | |
+| 7.1 Price draft length by committed tokens | P1 | not started | |
+| 7.2 Verification critical path, backend choice | P1 | not started | |
+| 8.1 Continuation restore and divergent edits | P1 | not started | |
+| 8.2 Hide Engram row waits | P2 | not started | |
+| 9.3 Stress mixed Vision, residency and energy | P0 | not started | |
+| 10.1 Integrate and qualify a release | P0 | blocked | needs accepted tasks through Phase 9 and release authorization |
+
+## Implemented changes
+
+| Change | Files | State |
+|---|---|---|
+| Opt-in dispatch ledger | `src/ops/common/dispatch_ledger.h` + five call sites | built, exercised in eight serving runs |
+| Ledger summarizer | `bench/ops/sm89_dispatch_ledger.py` | `py_compile` clean, used for every table |
+| Build/smoke/arm runners | `build-unlock/ci/{build-134,smoke-serve,ledger-run}.ps1` | gitignored scratch |
+
+## Failed experiments and causes
+
+None yet on this branch this session.
+
+## Benchmark results
+
+Single-run, unpaired (not decisions): chunk 1024 base/all prefill 7,146.5 / 7,148.7 tok/s; chunk
+4096 base/all 8,850.8 / 8,453.3 tok/s (−4.5% for `all`). Same direction and size as the published
+16,384-token loss, so it is the first pair to repeat.
+
+## Next actionable steps
+
+1. Repeated, order-balanced A/B of `base` vs `all` at chunk 4096 on 16,384 and 204,000-token
+   prompts, isolated winners next, to settle the published 16K loss / 204K gain.
+2. Per-replay attribution and request-phase NVTX spans (restore, cold/incremental prompt, draft,
+   verify, commit, first visible token) so phase time reconciles with the kernel trace.
+3. Turn the two zero-coverage switches off in the profile runner instead of leaving them on.

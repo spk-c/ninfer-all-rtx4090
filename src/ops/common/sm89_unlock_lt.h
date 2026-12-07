@@ -2,6 +2,8 @@
 
 // Experimental, explicitly enabled SM89 dense projection candidate from gpu-unlock #308.
 // No change to weight/activation dtype, FP32 accumulation, or workspace budget.
+#include "dispatch_ledger.h"
+
 #include <cublasLt.h>
 #include <cuda_runtime.h>
 
@@ -97,38 +99,75 @@ struct Device {
 // Library IDs are not portable promises: unsupported algorithms or nonzero workspace fall back.
 inline bool try_projection(const void* x, const void* w, void* y, int m, int n, int k, int ld,
                            cudaDataType_t out, cudaStream_t stream) {
-    if (!enabled() || (m != 1024 && m != 2048 && m != 4096) || (n != 2048 && n != 4096) ||
-        (k != 2048 && k != 4096) || (m == 1024 && (n != 4096 || k != 4096)) ||
-        (ld != n && ld != n + 128) || (out != CUDA_R_16BF && out != CUDA_R_32F) ||
-        (reinterpret_cast<std::uintptr_t>(x) | reinterpret_cast<std::uintptr_t>(w) |
-         reinterpret_cast<std::uintptr_t>(y)) %
-            16)
+    // Every decline names its reason in the dispatch ledger, so a profile can tell "the switch was
+    // off" from "the switch was on and this shape never matched".
+    const auto note = [&](int outcome) {
+        const int destination =
+            out == CUDA_R_16BF ? 2 : (out == CUDA_R_32F ? 0 : (out == CUDA_R_16F ? 1 : 3));
+        ::ninfer::detail::dispatch_ledger::record(
+            ::ninfer::detail::dispatch_ledger::Route::UnlockLt,
+            static_cast<std::uint16_t>((outcome << 8) | destination), m, n, k, ld);
+    };
+    if (!enabled()) {
+        note(1);
         return false;
+    }
+    if ((m != 1024 && m != 2048 && m != 4096) || (n != 2048 && n != 4096) ||
+        (k != 2048 && k != 4096) || (m == 1024 && (n != 4096 || k != 4096))) {
+        note(2);
+        return false;
+    }
+    if ((ld != n && ld != n + 128) || (out != CUDA_R_16BF && out != CUDA_R_32F)) {
+        note(2);
+        return false;
+    }
+    if ((reinterpret_cast<std::uintptr_t>(x) | reinterpret_cast<std::uintptr_t>(w) |
+         reinterpret_cast<std::uintptr_t>(y)) %
+        16) {
+        note(3);
+        return false;
+    }
     cudaStreamCaptureStatus capture{};
     int ordinal{};
     if (cudaStreamIsCapturing(stream, &capture) != cudaSuccess ||
-        capture != cudaStreamCaptureStatusNone || cudaGetDevice(&ordinal) != cudaSuccess)
+        capture != cudaStreamCaptureStatusNone || cudaGetDevice(&ordinal) != cudaSuccess) {
+        note(4);
         return false;
+    }
     static std::mutex mutex;
     static std::map<int, std::unique_ptr<Device>> devices;
     std::lock_guard<std::mutex> guard(mutex);
     auto& d = devices[ordinal];
     if (!d) d = std::make_unique<Device>(ordinal);
-    if (!d->handle) return false;
+    if (!d->handle) {
+        note(5);
+        return false;
+    }
     Device::Key key{m, n, k, ld, int(out)};
     auto found = d->plans.find(key);
     if (found == d->plans.end()) {
-        if (d->plans.size() >= 128) return false;
+        if (d->plans.size() >= 128) {
+            note(5);
+            return false;
+        }
         found = d->plans.emplace(key, std::make_unique<Plan>(d->handle, m, n, k, ld, out)).first;
     }
     const auto& p = *found->second;
-    if (!p.valid) return false;
+    if (!p.valid) {
+        note(6);
+        return false;
+    }
     const float one = 1.f, zero = 0.f;
     auto status = cublasLtMatmul(d->handle, p.desc, &one, x, p.x, w, p.w, &zero, y, p.y, y, p.y,
                                  &p.algo, nullptr, 0, stream);
-    if (status == CUBLAS_STATUS_SUCCESS) return true;
-    if (status == CUBLAS_STATUS_NOT_SUPPORTED || status == CUBLAS_STATUS_INVALID_VALUE)
+    if (status == CUBLAS_STATUS_SUCCESS) {
+        note(0);
+        return true;
+    }
+    if (status == CUBLAS_STATUS_NOT_SUPPORTED || status == CUBLAS_STATUS_INVALID_VALUE) {
+        note(7);
         return false;
+    }
     throw std::runtime_error("SM89 unlock cuBLASLt launch failed");
 }
 } // namespace ninfer::ops::detail::sm89_unlock

@@ -12,6 +12,7 @@
 #include "core/device_launch.h"
 #include "core/layout.h"
 #include "core/qtype.h"
+#include "ops/common/dispatch_ledger.h"
 #include "ops/common/fixed_point.cuh"
 #include "ops/common/silu.h"
 #include "ops/linear/gguf/gguf_linear.h"
@@ -485,6 +486,7 @@ void run_bank(const Tensor& routing_ids, std::int32_t pairs, std::int32_t expert
         return v && v[0] == '1' && v[1] == '\0';
     }();
     bool selected = false;
+    int variant = 0; // 0: the scalar baseline; 1..7 name a selected vector accumulate kernel
     if (fixed_tune && hidden == 2048 && (reinterpret_cast<std::uintptr_t>(down_p) & 15u) == 0) {
         int device = -1, major = 0, minor = 0;
         if (cudaGetDevice(&device) == cudaSuccess &&
@@ -494,20 +496,21 @@ void run_bank(const Tensor& routing_ids, std::int32_t pairs, std::int32_t expert
             const auto* ids = static_cast<const std::int32_t*>(routing_ids.data);
             if (per_token == 8 && (tokens == 128 || tokens == 512 || tokens == 1024)) {
                 if (tokens == 128) {
-                    if (scales) accumulate_fixed_vec_kernel<8, 2, true><<<static_cast<unsigned>(count / 512), 256, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales);
-                    else accumulate_fixed_vec_kernel<8, 2, false><<<static_cast<unsigned>(count / 512), 256, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales);
+                    if (scales) { accumulate_fixed_vec_kernel<8, 2, true><<<static_cast<unsigned>(count / 512), 256, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales); variant = 1; }
+                    else { accumulate_fixed_vec_kernel<8, 2, false><<<static_cast<unsigned>(count / 512), 256, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales); variant = 2; }
                 } else if (tokens == 512) {
-                    if (scales) accumulate_fixed_vec_kernel<8, 4, true><<<static_cast<unsigned>(count / 1024), 256, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales);
-                    else accumulate_fixed_vec_kernel<8, 4, false><<<static_cast<unsigned>(count / 1024), 256, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales);
+                    if (scales) { accumulate_fixed_vec_kernel<8, 4, true><<<static_cast<unsigned>(count / 1024), 256, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales); variant = 3; }
+                    else { accumulate_fixed_vec_kernel<8, 4, false><<<static_cast<unsigned>(count / 1024), 256, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales); variant = 4; }
                 } else {
-                    if (scales) accumulate_fixed_vec_kernel<8, 4, true><<<static_cast<unsigned>(count / 512), 128, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales);
-                    else accumulate_fixed_vec_kernel<8, 4, false><<<static_cast<unsigned>(count / 512), 128, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales);
+                    if (scales) { accumulate_fixed_vec_kernel<8, 4, true><<<static_cast<unsigned>(count / 512), 128, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales); variant = 5; }
+                    else { accumulate_fixed_vec_kernel<8, 4, false><<<static_cast<unsigned>(count / 512), 128, 0, stream>>>(down_p, pair_weights, ids, count, fixed, scales); variant = 6; }
                 }
                 selected = true;
             } else if (per_token == 1 && scales == nullptr &&
                        (tokens == 512 || tokens == 1024 || tokens == 2048)) {
                 accumulate_fixed_vec_kernel<1, 2, false><<<static_cast<unsigned>(count / 512), 256, 0, stream>>>(
                     down_p, pair_weights, ids, count, fixed, nullptr);
+                variant = 7;
                 selected = true;
             }
         }
@@ -517,6 +520,12 @@ void run_bank(const Tensor& routing_ids, std::int32_t pairs, std::int32_t expert
             down_p, pair_weights, static_cast<const std::int32_t*>(routing_ids.data), per_token,
             hidden, count, fixed, scales);
     }
+    // Which fixed-point reduction the call ran: the scalar baseline, or one of the measured vector
+    // kernels FIXED_TUNE selects. The token count is the call's, so a wide prompt chunk and a
+    // decode/verification call stay distinguishable.
+    ::ninfer::detail::dispatch_ledger::record(
+        ::ninfer::detail::dispatch_ledger::Route::MoeFixed, static_cast<std::uint16_t>(variant),
+        tokens, hidden, pairs, per_token);
     CUDA_CHECK(cudaGetLastError());
 }
 
