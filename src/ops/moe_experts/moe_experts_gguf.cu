@@ -59,6 +59,15 @@ static_assert(kGgufMoeVectorPairs >= 0 && kGgufMoeVectorPairs <= kVectorTokens &
 // two and four 268-274 once the down products no longer added each row atomically.
 constexpr int kDividedVectorChunk = 4;
 
+// Roadmap 4.1: one atomic increment per routed pair, into a persistent per-expert counter.
+__global__ void __launch_bounds__(256)
+    count_routed_experts_kernel(const std::int32_t* __restrict__ ids, std::int32_t pairs,
+                                std::int32_t experts, std::int32_t* __restrict__ counts) {
+    const std::int32_t i = static_cast<std::int32_t>(blockIdx.x * blockDim.x + threadIdx.x);
+    if (i >= pairs) { return; }
+    const std::int32_t expert = ids[i];
+    if (expert >= 0 && expert < experts) { atomicAdd(&counts[expert], 1); }
+}
 void require(bool condition, const char* message) {
     if (!condition) { throw std::invalid_argument(std::string("moe_experts_gguf: ") + message); }
 }
@@ -334,6 +343,62 @@ void run_bank(const Tensor& routing_ids, std::int32_t pairs, std::int32_t expert
     // reported 16 distinct values for 32,768 pairs, so those ids are not expert indices, and the
     // copy's stream synchronisation inside the graph cost 73% of prefill (2,406 against 8,900
     // tok/s). A correct histogram belongs on the device and must never synchronise here.
+    // Roadmap 4.1: what the routing actually looks like. A persistent device counter accumulates
+    // `routing_ids` over every cached, missing and bank call, so the sum covers the whole routing
+    // rather than one slice; the host reads it only when the stream is not capturing a graph and at
+    // most every kHistogramReadInterval calls, so nothing synchronises in the hot path. Off unless
+    // NINFER_EXPERT_HISTOGRAM=1.
+    static const bool histogram_on = [] {
+        const char* value = std::getenv("NINFER_EXPERT_HISTOGRAM");
+        return value != nullptr && value[0] == '1' && value[1] == '\0';
+    }();
+    if (histogram_on && pairs > 0 && routing_ids.data != nullptr) {
+        constexpr int kHistogramReadInterval = 64;
+        static std::vector<std::int32_t> counts;   // device-resident through counts_dev
+        static std::int32_t* counts_dev = nullptr;
+        static std::vector<std::int32_t> host_copy;
+        static int pending = 0;
+        if (counts_dev == nullptr) {
+            counts.assign(static_cast<std::size_t>(kExperts), 0);
+            host_copy.assign(static_cast<std::size_t>(kExperts), 0);
+            if (cudaMalloc(&counts_dev, sizeof(std::int32_t) * std::size_t(kExperts)) !=
+                cudaSuccess) {
+                counts_dev = nullptr;
+            } else {
+                CUDA_CHECK(cudaMemsetAsync(counts_dev, 0,
+                                           sizeof(std::int32_t) * std::size_t(kExperts), stream));
+            }
+        }
+        if (counts_dev != nullptr) {
+            count_routed_experts_kernel<<<static_cast<unsigned>((pairs + 255) / 256), 256, 0,
+                                          stream>>>(static_cast<const std::int32_t*>(
+                                                        routing_ids.data),
+                                                    pairs, experts, counts_dev);
+            CUDA_CHECK(cudaGetLastError());
+            cudaStreamCaptureStatus capture = cudaStreamCaptureStatusNone;
+            if (cudaStreamIsCapturing(stream, &capture) == cudaSuccess &&
+                capture == cudaStreamCaptureStatusNone && ++pending >= kHistogramReadInterval) {
+                pending = 0;
+                if (cudaMemcpyAsync(host_copy.data(), counts_dev,
+                                    sizeof(std::int32_t) * std::size_t(kExperts),
+                                    cudaMemcpyDeviceToHost, stream) == cudaSuccess &&
+                    cudaStreamSynchronize(stream) == cudaSuccess) {
+                    std::int32_t distinct = 0, heaviest = 0, total = 0;
+                    for (int e = 0; e < kExperts; ++e) {
+                        const std::int32_t count = host_copy[static_cast<std::size_t>(e)];
+                        total += count;
+                        if (count > 0) {
+                            ++distinct;
+                            heaviest = std::max(heaviest, count);
+                        }
+                    }
+                    ::ninfer::detail::dispatch_ledger::record(
+                        ::ninfer::detail::dispatch_ledger::Route::ExpertHistogram, 0, total,
+                        distinct, heaviest, 0);
+                }
+            }
+        }
+    }
     require(tokens <= kVectorTokens || device_resident,
             "a call of more than eight tokens needs device-resident banks");
     auto scope = workspace.scope();

@@ -5,6 +5,29 @@ GPU scheduling, driver 621.47, CUDA 13.4.92, 450 W limit unchanged. No firmware,
 power-limit or startup-file changes. This report answers the first question of the roadmap: which of
 the eight experimental routes the production path actually launches, at which call geometry.
 
+## The expert histogram, measured (roadmap 4.1)
+
+A device counter now answers the question the first attempt got wrong. `count_routed_experts_kernel` adds one
+per routed pair into a persistent 512-slot buffer, and it runs on every cached, missing and bank call, so
+the sum covers the whole routing. The host reads it only when `cudaStreamIsCapturing` says no graph is
+being captured and at most every 64 calls, which is why nothing synchronises in the hot path.
+
+On the 16,384-token cell, with the counter on:
+
+| ledger row | pairs counted | experts used | heaviest expert | share | prefill |
+|---|---:|---:|---:|---:|---:|
+| `expert_histogram,0,5646861,256,631438,0,1` | 5,646,861 | **256** | 631,438 | **11.2 %** | 10,014 tok/s |
+| `expert_histogram,0,4467213,256,499142,0,1` | 4,467,213 | 256 | 499,142 | 11.2 % | |
+| `expert_histogram,0,3287565,256,367352,0,1` | 3,287,565 | 256 | 367,352 | 11.2 % | |
+
+Every expert is used, and the heaviest carries **11.2 % of the pairs where an even spread would be
+0.39 %** — a 29-fold concentration. That is a real skew, and it is the premise 4.1 needs: expert-parallel
+work issued evenly wastes most of its parallelism. The cost is not measurable (10,014 tok/s with the
+counter on, against 9,073 and about 8,900 in neighbouring runs).
+
+Whether scheduling on this skew reaches the 2 % threshold is a separate measurement, and the counter now
+exists to make it checkable.
+
 ## An expert histogram read the wrong array and cost 73 % of prefill (roadmap 4.1)
 
 4.1 wants routed work scheduled by an expert histogram, and the precondition is knowing what that
