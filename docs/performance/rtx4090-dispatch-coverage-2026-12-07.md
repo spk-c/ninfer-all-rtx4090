@@ -807,6 +807,20 @@ at 32K and 204K, so **int8 streaming is fine and fp16 streaming is not**, at rou
 the resident cost where a two-byte element would explain two. FP16 long context is therefore unusable
 on this path, independent of the draft-width work, which has no FP16 long-context number.
 
+## Blocked cells and their exact prerequisites
+
+Ten months of roadmap cells stay open for reasons outside this host, and each has a concrete missing
+piece rather than a vague one:
+
+| cell | prerequisite | evidence |
+|---|---|---|
+| `--tensor-parallel` | a second CUDA device | `--devices 0,1 --tensor-parallel` fails with "CUDA device 1 does not exist: 1 device is visible" |
+| concurrency above one for the width work | a harness that drives two streams as one server's workload and a card with headroom | the two-request probe exists and runs, but with streamed KV the card sits at 96% (this report's headroom line), so a second instance pages |
+| Linux + CUDA 12.9 | a Linux host with that toolkit | this build is Windows/WDDM, CUDA 13.4 |
+| a stock (non-unlocked) RTX 4090 | the card itself | every number here is from one unlocked card; the probe refuses to classify without labels |
+| 24-hour endurance, energy per token | a dedicated host and a power meter | not measured in any cell here |
+| functional agentic scoring (HumanEval/MBPP) | an isolated code executor | the suite here scores syntax and submission only |
+
 ## Vision, qualified end to end
 
 The artifact carries a Vision tower and the server leaves it off until asked: a chat request with an

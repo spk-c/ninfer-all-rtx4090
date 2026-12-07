@@ -127,7 +127,8 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 5.3 Fuse GDN output normalization | P3 | not started | |
 | 6.1 Capacity vs submitted chunk size | P1 | not started | route-set disjointness is direct evidence for 6.1 |
 | 6.2 Select qualified kernels by work and budget | P1 | not started | |
-| 7.1 Price draft length by committed tokens | P1 | in progress | measured K2/K4/K6/K7 on the agentic suite: wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%; K7 is −3.0% against the default K6, deterministic between rounds |
+| 7.1 Price draft length by committed tokens | P1 | decided | measured fixed 2/4/6/7 across three workloads; the automatic rule was removed after it lost 7.8% on a short reply |
+ measured K2/K4/K6/K7 on the agentic suite: wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%; K7 is −3.0% against the default K6, deterministic between rounds |
 | 7.2 Verification critical path, backend choice | P1 | not started | |
 | 8.1 Continuation restore and divergent edits | P1 | not started | |
 | 8.2 Hide Engram row waits | P2 | not started | |
