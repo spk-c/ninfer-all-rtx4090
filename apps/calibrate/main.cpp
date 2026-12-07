@@ -151,94 +151,29 @@ int main(int argc, char** argv) {
                 ninfer::calibration::run_throughput_probe(device, arguments.probe_repeat,
                                                           bands);
             std::fputs(ninfer::calibration::format_throughput_probe(probe).c_str(), stdout);
-            // Roadmap 1.2: cache the measurement so a later run on the same card can be compared
-            // with it, and so a labelled board's numbers can be kept beside the probe that made
-            // them. Plain JSON, no schema of its own.
+            // Roadmap 1.2: cache the measurement, then optionally compare against one cached
+            // earlier. Both live in the calibration module, where a test holds them to their
+            // contract.
             if (!arguments.probe_out.empty()) {
-                std::string json = "{";
-                const auto add = [&json](const char* key, const std::string& value, bool comma) {
-                    json += std::string("\"") + key + "\":" + value + (comma ? "," : "");
-                };
-                add("device", "\"" + probe.name + "\"", true);
-                add("multiprocessors", std::to_string(probe.sm_count), true);
-                add("max_clock_mhz", std::to_string(probe.max_clock_mhz), true);
-                std::string modes;
-                for (const auto& mode : probe.modes) {
-                    if (!modes.empty()) { modes += ","; }
-                    char buffer[256];
-                    std::snprintf(buffer, sizeof(buffer),
-                                  "{\"name\":\"%s\",\"rate\":%.6g,\"median_ms\":%.6g,"
-                                  "\"spread\":%.6g,\"checked\":%s}",
-                                  mode.name, mode.rate, mode.median_ms, mode.spread,
-                                  mode.checked ? "true" : "false");
-                    modes += buffer;
-                }
-                add("modes", "[" + modes + "]", true);
-                std::string ratios;
-                for (const auto& ratio : probe.ratios) {
-                    if (!ratios.empty()) { ratios += ","; }
-                    char buffer[192];
-                    std::snprintf(buffer, sizeof(buffer),
-                                  "{\"name\":\"%s\",\"value\":%.6g,\"spread\":%.6g}",
-                                  ratio.name, ratio.value, ratio.spread);
-                    ratios += buffer;
-                }
-                add("ratios", "[" + ratios + "]", true);
-                add("verdict", "\"" + probe.verdict + "\"", true);
-                add("rationale", "\"" + probe.rationale + "\"", false);
-                json += "}\n";
                 std::ofstream file(arguments.probe_out);
                 if (!file) {
                     throw std::runtime_error("cannot write the probe measurement: " +
                                              arguments.probe_out);
                 }
-                file << json;
+                file << ninfer::calibration::format_throughput_probe_json(probe);
             }
-            // Roadmap 1.2: compare against a baseline this probe wrote earlier. A same-card
-            // comparison is the one classification this probe can make without labelled boards:
-            // a mode whose rate has moved outside the baseline's own spread has changed, and
-            // nothing is concluded about which state the card is in.
             if (!arguments.probe_baseline.empty()) {
                 std::ifstream file(arguments.probe_baseline);
                 if (!file) {
                     throw std::runtime_error("cannot read the probe baseline: " +
                                              arguments.probe_baseline);
                 }
-                const std::string text{std::istreambuf_iterator<char>(file),
-                                       std::istreambuf_iterator<char>()};
-                // The file is this program's own output, so a scan for each mode's record is
-                // enough and keeps the tool free of a JSON dependency.
-                const auto number_after = [&text](const std::string& key,
-                                                  std::size_t from) -> std::pair<double, std::size_t> {
-                    const std::size_t at = text.find("\"" + key + "\":", from);
-                    if (at == std::string::npos) { return {0.0, std::string::npos}; }
-                    return {std::atof(text.c_str() + at + key.size() + 3), at};
-                };
+                const std::string document{std::istreambuf_iterator<char>(file),
+                                           std::istreambuf_iterator<char>()};
                 std::printf("baseline %s\n", arguments.probe_baseline.c_str());
-                bool changed = false;
-                for (const auto& mode : probe.modes) {
-                    const std::size_t at = text.find(std::string("\"name\":\"") + mode.name + "\"");
-                    if (at == std::string::npos) {
-                        std::printf("  %s: no record in the baseline\n", mode.name);
-                        continue;
-                    }
-                    const auto rate     = number_after("rate", at);
-                    const auto spread   = number_after("spread", at);
-                    if (rate.first <= 0.0) {
-                        std::printf("  %s: the baseline record has no rate\n", mode.name);
-                        continue;
-                    }
-                    const double delta = 100.0 * (mode.rate - rate.first) / rate.first;
-                    const double band  = 100.0 * std::max(spread.first, mode.spread);
-                    const bool inside  = std::fabs(delta) <= band;
-                    if (!inside) { changed = true; }
-                    std::printf("  %s: %.1f against %.1f (%+.1f%%, %s the %.1f%% band)\n",
-                                mode.name, mode.rate, rate.first, delta,
-                                inside ? "inside" : "outside", band);
-                }
-                std::printf("  same-card verdict: %s\n",
-                            changed ? "changed since the baseline"
-                                    : "unchanged within the measured spreads");
+                std::fputs(ninfer::calibration::compare_throughput_probe_json(probe, document)
+                               .c_str(),
+                           stdout);
             }
             return 0;
         }

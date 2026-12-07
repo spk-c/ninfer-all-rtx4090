@@ -607,6 +607,13 @@ That is the one classification this probe can make without labelled boards — w
 arithmetic regime has changed since a measurement it took itself — and it still refuses to say which
 regime the card is in.
 
+Its limit is worth stating because two consecutive runs showed it: absolute rates move with the boost
+ramp, and back-to-back probes read bf16 304.5 against 284.1 TFLOP/s (+7.2%, outside the spread) and
+fp16 301.6 against 284.9 (+5.9%) while the integer mode and the paired ratios barely moved. So the
+absolute comparison detects "the card is not doing what it did", and the **paired ratio** is the
+quantity to fit a band on — which is why the router uses ratios and why this comparison never decides
+a regime.
+
 The same artefact separates this host's slow afternoon from its arithmetic: during the degraded
 period the probe still reads **bf16 290.5 TFLOP/s and s8 614.2 TOP/s** with exact outputs, the same
 rates as the morning, so the 22% loss in prefill is not in the tensor pipes.

@@ -402,4 +402,69 @@ std::string format_throughput_probe(const ThroughputProbe& probe) {
     return out.str();
 }
 
+std::string format_throughput_probe_json(const ThroughputProbe& probe) {
+    std::ostringstream out;
+    out << "{";
+    out << "\"device\":\"" << probe.name << "\",";
+    out << "\"multiprocessors\":" << probe.sm_count << ",";
+    out << "\"max_clock_mhz\":" << probe.max_clock_mhz << ",";
+    out << "\"modes\":[";
+    for (std::size_t i = 0; i < probe.modes.size(); ++i) {
+        const ThroughputMode& mode = probe.modes[i];
+        if (i != 0) { out << ","; }
+        out << "{\"name\":\"" << mode.name << "\",\"rate\":" << mode.rate
+            << ",\"median_ms\":" << mode.median_ms << ",\"spread\":" << mode.spread
+            << ",\"checked\":" << (mode.checked ? "true" : "false") << "}";
+    }
+    out << "],\"ratios\":[";
+    for (std::size_t i = 0; i < probe.ratios.size(); ++i) {
+        const ThroughputRatio& ratio = probe.ratios[i];
+        if (i != 0) { out << ","; }
+        out << "{\"name\":\"" << ratio.name << "\",\"value\":" << ratio.value
+            << ",\"spread\":" << ratio.spread << "}";
+    }
+    out << "],\"verdict\":\"" << probe.verdict << "\",\"rationale\":\""
+        << probe.rationale << "\"}\n";
+    return out.str();
+}
+
+std::string compare_throughput_probe_json(const ThroughputProbe& probe,
+                                         const std::string& document) {
+    // The document is this program's own output, so a scan for each mode's record is enough and
+    // keeps the tool free of a JSON dependency. A missing record is reported, never assumed equal.
+    const auto number_after = [&document](const std::string& key,
+                                          std::size_t from) -> double {
+        const std::size_t at = document.find("\"" + key + "\":", from);
+        if (at == std::string::npos) { return 0.0; }
+        return std::atof(document.c_str() + at + key.size() + 3);
+    };
+    std::ostringstream out;
+    bool changed = false;
+    for (const ThroughputMode& mode : probe.modes) {
+        const std::size_t at = document.find(std::string("\"name\":\"") + mode.name + "\"");
+        if (at == std::string::npos) {
+            out << "  " << mode.name << ": no record in the baseline\n";
+            continue;
+        }
+        const double rate   = number_after("rate", at);
+        const double spread = number_after("spread", at);
+        if (!(rate > 0.0)) {
+            out << "  " << mode.name << ": the baseline record has no rate\n";
+            continue;
+        }
+        const double delta = 100.0 * (mode.rate - rate) / rate;
+        const double band  = 100.0 * std::max(spread, mode.spread);
+        const bool inside  = std::fabs(delta) <= band;
+        if (!inside) { changed = true; }
+        out << "  " << mode.name << ": " << mode.rate << " against " << rate << " ("
+            << (delta >= 0.0 ? "+" : "") << delta << "%, " << (inside ? "inside" : "outside")
+            << " the " << band << "% band)\n";
+    }
+    out << "  same-card verdict: "
+        << (changed ? "changed since the baseline"
+                   : "unchanged within the measured spreads")
+        << "\n";
+    return out.str();
+}
+
 } // namespace ninfer::calibration

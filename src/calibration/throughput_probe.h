@@ -52,4 +52,19 @@ struct ThroughputProbe {
 // The probe as printable lines: one per mode plus the verdict and its provenance.
 [[nodiscard]] std::string format_throughput_probe(const ThroughputProbe& probe);
 
+// The measurement as plain JSON (roadmap 1.2): device, SMs, clock, every mode with its rate,
+// median, spread and result check, the paired ratios, and the verdict with its rationale. A later
+// run on the same card can be compared with it, and a labelled board's numbers can be kept beside
+// the probe that made them.
+[[nodiscard]] std::string format_throughput_probe_json(const ThroughputProbe& probe);
+
+// Compares the probe against a document format_throughput_probe_json produced earlier and returns
+// the printable comparison: per mode, how far the rate moved against the larger of the two measured
+// spreads, and whether anything moved outside it. This is the one classification the probe can make
+// without labelled boards - whether the arithmetic regime changed since a measurement it took
+// itself - and it says nothing about which regime the card is in. A mode the document lacks is
+// reported as such rather than treated as agreement.
+[[nodiscard]] std::string compare_throughput_probe_json(const ThroughputProbe& probe,
+                                                       const std::string& document);
+
 } // namespace ninfer::calibration

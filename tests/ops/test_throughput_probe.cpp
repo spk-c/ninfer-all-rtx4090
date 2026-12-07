@@ -76,6 +76,39 @@ int main() {
                          inside.verdict.c_str());
             return 1;
         }
+        // Roadmap 1.2: the cached measurement and the comparison against it, inside the module so
+        // they can be held to a contract here.
+        const std::string document = ninfer::calibration::format_throughput_probe_json(probe);
+        for (const ninfer::calibration::ThroughputMode& mode : probe.modes) {
+            if (document.find(std::string("\"name\":\"") + mode.name + "\"") ==
+                std::string::npos) {
+                std::fprintf(stderr, "throughput probe: %s is missing from the JSON\n", mode.name);
+                return 1;
+            }
+        }
+        const std::string same = ninfer::calibration::compare_throughput_probe_json(probe, document);
+        if (same.find("unchanged") == std::string::npos) {
+            std::fprintf(stderr, "throughput probe: its own document did not compare as unchanged\n");
+            return 1;
+        }
+        // A document whose rates are four times the measurement must read as changed: the probe
+        // has to notice a different regime rather than accept whatever it is handed.
+        std::string doubled = document;
+        for (const ninfer::calibration::ThroughputMode& mode : probe.modes) {
+            const std::size_t at = doubled.find(std::string("\"rate\":") +
+                                                std::to_string(mode.rate).substr(0, 6));
+            if (at == std::string::npos) { continue; }
+            const std::size_t begin = at + std::string("\"rate\":").size();
+            const std::size_t end   = doubled.find_first_of(",}", begin);
+            doubled.replace(begin, end - begin, std::to_string(mode.rate * 4.0));
+        }
+        const std::string moved =
+            ninfer::calibration::compare_throughput_probe_json(probe, doubled);
+        if (moved.find("changed since the baseline") == std::string::npos) {
+            std::fprintf(stderr, "throughput probe: a fourfold baseline read as %s\n",
+                         moved.c_str());
+            return 1;
+        }
         std::printf("PASS throughput probe\n");
         return 0;
     } catch (const std::exception& error) {
