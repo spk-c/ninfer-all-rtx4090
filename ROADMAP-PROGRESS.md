@@ -125,6 +125,11 @@ benchmarking instructions in individual phases. What it changes here:
 
 Numerical correctness, fallback paths and release gates are unchanged by the protocol.
 
+**Gate command and what it covers.** `build-unlock/ci/all-tests.ps1` derives its ranges from `ctest -N`, so it
+covers whatever the build registered — **448 tests** on this build — and `-Slow` then runs the seven that need
+more than 90 s (up to 441 s) with a 600 s limit. Any earlier statement in this file of "268 of 268" describes a
+subset the old fixed bound covered and is superseded.
+
 ## Task board
 
 | Task | Pri | Status | Notes |
