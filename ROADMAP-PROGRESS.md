@@ -69,7 +69,7 @@ multiplicity is not yet attributed (open item).
 |---|---|---|---|---|
 | `UNLOCK_LT` | 0 of 648 | 5 hits of 360 | 3 hits of 216 | `n∈{2048,4096}`, plus m==1024 ⇒ n=k=4096 |
 | `MMQ_TUNE` | 0 of 1,436 | 0 of 869 | 0 of 591 | table names (2048,512) and (1024,2048); production is rows 256…8192, k 2048/4096/10240 |
-| `MOE_TUNE` | 0 of 4,704 | 394 gate/up of 2,832 | 0 of 1,896 | routed columns must be 16 or 64; q4_k down has no key; shared expert runs one pair per token |
+| `MOE_TUNE` | 0 of 4,704 (2,352 after the launch fix) | 394 gate/up of 2,832 | 0 of 1,896 | routed columns must be 16 or 64; q4_k down has no key; shared expert runs one pair per token |
 | `FIXED_TUNE` | 706 of 784 | 197 shared of 472 | 0 of 316 | routed needs T∈{128,512,1024}; shared needs T∈{512,1024,2048} |
 | `SPARSE_TUNE` | 83 at T=1024 | 47 at T=2048 | 29 at T=4096 | T list 128/1024/2048 (+4096 at shift 6) with 2 KV heads, unsplit |
 | `HC_FUSE` (after widening) | 713 at T=1024 | — | — | now covers the default chunk width |
@@ -490,7 +490,10 @@ counted as an executed route with a decode-shaped geometry. Selections now annou
 product asks for a launch (`announce`, false for the fit query). Measured on the same 16,384-token
 chunk-2048 cell, the shape that dominated the ledger (rows 2,048, k 512, one column, J 16) reads **39**
 where it read **392**, and every remaining `mmq_moe` row is a launch by construction. The MoE coverage
-number quoted earlier therefore included queries and is marked for re-derivation.
+number quoted earlier therefore included queries and is marked for re-derivation; re-measured, the MoE
+totals halve (2,352 at chunk 1024 where the table at line 72 says 4,704) while every other route
+reproduces exactly. The `unlock_lt` rows in that table are all declines with reason "off" — the switch
+is off in the base profile — so they count how often the route was considered, not executed.
 
 ### Ledger review: a slot race and an unserialised dump, fixed
 

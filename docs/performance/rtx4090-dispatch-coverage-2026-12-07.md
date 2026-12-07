@@ -937,9 +937,13 @@ prompt, 32 generated, base profile):
 | `moe_fixed` | 784 | 320 | 472 |
 | `hyper_connection` | 812 | 335 | 501 |
 | `sparse_attention` | 292 | 238 | 276 |
-| `unlock_lt` | 648 | 225 | 216 |
+| `unlock_lt` | 648 (all declined: off) | 225 (all off) | 216 (all off) |
 | `kv_read` | 300 | 241 | 280 |
 | `kv_stage` | 256 | 40 | 40 |
+
+The `unlock_lt` rows are all **declines with reason "off"** — the base profile leaves the switch off, and
+the ledger records the reason a route declined as well as the launch it made, which is what roadmap 0.2
+asked for — so those counts describe how often the route was *considered*, not executed.
 
 Only the MoE total moves — every launch had been recorded twice — while the matrix, fixed-reduction,
 hyper-connection, sparse and LT totals reproduce exactly. The coverage *conclusions* are unaffected
