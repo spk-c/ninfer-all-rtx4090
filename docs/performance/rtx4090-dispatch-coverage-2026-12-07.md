@@ -879,7 +879,7 @@ Every "off" default here is an opt-in flag, as the roadmap's release gate requir
 | `UNLOCK_LT` alone | tensor-core LT projections | +0.28% at 204K | negligible, no action |
 | `FIXED_TUNE` alone | fixed-reduction variants | **0.0%** at 16K on chunk 1024 (7,305.0 against 7,306.5) | leave off |
 | `MMQ_TUNE`, `SPARSE_STREAM_TUNE` | quantized matrix / streaming tiles | **zero calls executed** at every chunk width | retired with evidence |
-| `MOE_TUNE` | MoE tile shapes | 394 calls at chunk 2048 only | exercised, not isolated |
+| `MOE_TUNE` | MoE tile shapes | 394 calls at chunk 2048, and isolating it there over three pairs gives **+4.2%, −1.2%, −4.8%** of prefill (16,384 tokens) with identical decode and draft counts — a spread wider than any effect | no measurable effect, leave off |
 | selective staging | copies only the pages a call reads | **−25%** on a 57-token incremental turn, neutral on wide calls; union measured at 1 page for decode against hundreds for a chunk | opt-in, token gate stays |
 | store-gain policy | skips an image whose prefix grew little | **−81%** of store time, −53% on a diverging edit, −50% on a return | opt-in |
 | store guard | stops storing when a workload never restores | **−15%** on the return after a displacement | opt-in, threshold 8 |

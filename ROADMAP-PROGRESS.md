@@ -413,6 +413,14 @@ is the right shape of rule. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### MOE_TUNE isolated: no measurable effect
+
+The one switch the ledger marked "exercised, not isolated" is now measured where it actually runs —
+chunk 2048, 16,384 tokens, three paired runs: prefill **8,858.5 → 9,231.8 (+4.2%)**, **8,767.7 →
+8,665.4 (−1.2%)**, **8,838.4 → 8,417.7 (−4.8%)**, with identical decode (57.1–58.9 ms) and draft counts
+(30/25) in every pair. The spread is wider than any effect, so it stays off; it also confirms that the
+eight-switch bundle's +3.95% at chunk 4096 cannot come from this switch, which does not execute there.
+
 ### Switch and knob ledger (release-gate artefact)
 
 The report now carries one table with a row per switch this session touched — effect, where it was
