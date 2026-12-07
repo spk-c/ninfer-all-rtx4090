@@ -388,7 +388,12 @@ count is therefore a poor proxy for the copy's work — but a gate on that union
 deciding from the last measured union gives 117.7 and 114.1 ms of decode where the token limit gives
 113.0–113.4, with prefill unchanged, because the call shapes alternate (a decode call reads one page, a
 4,096-token chunk reads its whole prefix) and a union from one predicts the other badly. The token
-limit stays; the counter stays as a measurement and as the input a per-shape rule would need. The
+limit stays; the counter stays as a measurement. Per-shape distribution (gate raised so chunks stage
+selectively too): decode calls read **1 page**; a prompt chunk reads **64–512 pages**, i.e. its whole
+prefix or more (12,288 positions at `first` 8,192, 32,768 at 28,672), because the indexer's selection
+spreads over the whole context. For a wide call the selective copy therefore moves *more* than the
+contiguous one, so a union rule would need `union < prefix` — never true there — and the token limit
+is the right shape of rule. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 

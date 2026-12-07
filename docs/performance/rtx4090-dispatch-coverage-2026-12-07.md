@@ -825,6 +825,23 @@ token-count gate imagines — so the token threshold looked like a poor proxy fo
 rows are real too: the readback is one call behind by design, so the first call of a run always
 reports the counter's initial value.
 
+**The per-shape distribution explains why**, and closes the question. Raising the gate above the chunk
+size so both shapes stage selectively gives, on that cell:
+
+| call shape (`n`) | union, in pages | in positions | the prefix it would restage |
+|---|---:|---:|---:|
+| decode (19, 42, 44) | **1** | 64 | thousands |
+| chunk, `first` 4,096 | 64–128 | 4,096–8,192 | 4,096 |
+| chunk, `first` 8,192 | 192 | 12,288 | 8,192 |
+| chunk, `first` 24,576 | 320–384 | 20,480–24,576 | 24,576 |
+| chunk, `first` 28,672 | 448–512 | 28,672–32,768 | 28,672 |
+
+A decode call reads one page; a prompt chunk reads **at least its whole prefix and often more**,
+because the indexer's selection spreads over the whole context rather than staying behind the call.
+So for a wide call the selective copy moves more bytes than the contiguous one, a union-based rule
+would have to require `union < prefix` (which never holds there), and the token limit is the right
+*shape* of rule even though its units are indirect.
+
 **A gate on that union did not pay.** Replacing the token limit with "selective copies fewer
 positions than the prefix it would restage" (decided from the last measured union) gives 117.7 and
 114.1 ms of decode on the same cell, where the token limit gives 113.0–113.4 ms; the prefill is
