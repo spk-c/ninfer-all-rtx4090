@@ -693,9 +693,9 @@ with whole rounds. There is no tuning of its prior, its ramp or its starting poi
 balance, and all three were measured and reverted. **`--adaptive-mtp` therefore cannot beat the best
 fixed width on this workload**, and the fixed default of 6 stands.
 
-A length-aware choice does not need the controller. `NINFER_MTP_REPLY_WIDTH=1` picks the width from
-the request's own output budget instead — seven drafts when the reply may run 96 tokens or more, six
-otherwise, on a lone request — and it reproduces the best fixed width on all three measured cells:
+**A length-aware rule was tried and then removed.** `NINFER_MTP_REPLY_WIDTH=1` picked the width from the
+request's own output budget — seven drafts when the reply might run 96 tokens or more, six otherwise,
+on a lone request — and in the harness it was first measured in it reproduced the best fixed width:
 
 | workload | fixed 6 (default) | fixed 7 | reply-width policy |
 |---|---:|---:|---:|
@@ -745,12 +745,23 @@ With `--adaptive-mtp` also set, the policy stays out of the round (the controlle
 128-token reply drafts 145 and takes 365.9 ms, the controller's own result, not the policy's 175 and
 322.4 ms.
 
-The policy is left **opt-in**: its premise is that the requested budget predicts the reply, so a
-caller who asks for thousands of tokens and gets a thirty-token answer pays the width-7 penalty on
-that answer — 1.5% at worst here, and nothing at 64 tokens — and another artifact has not been
-covered.
+**Removed from the engine.** Re-measured on one harness across prompt lengths it had no reproducible
+gain and one clear loss: a 131,072-token prompt with 32 generated tokens takes 95.9 ms of decode at
+fixed seven against 103.4 under the rule (+7.8%), and 159,780 gives 91.7 against 91.1 (−0.7%, inside
+the spread). Its earlier wins came from a different harness and do not reproduce; a long reply only
+ever asked it for the ceiling `--draft-tokens 7` already sets. The batching, drafting and verification
+code is back to the width `--draft-tokens` names, and the paragraphs above stay as the record of what
+was measured and why it went.
 
-**A real defect found on the way: FP16 KV stops streaming.** The same cell on `--kv-dtype fp16` at a
+### The FP16 investigation, and what it turned out to be
+
+**Read this section as a trail, not as findings.** The conclusion is above it: FP16 KV at a
+131,072-token prompt prefills at 8,019 tok/s on a clean GPU and is qualified. Everything between here
+and the correction — a "20× penalty", a "per-chunk cost", a "pacing defect", a "dependence on
+generation length" and an "intermittent collapse" — was measured while a previous probe's server was
+still holding 96% of the card, and each is withdrawn in turn as the trail reaches it.
+
+The trail begins with what looked like a defect. The same cell on `--kv-dtype fp16` at a
 131,072-token prompt never finished, and the server's own log showed it still prefilling after three
 and a half minutes — it was slow, not crashed; the client's earlier "remote host closed the
 connection" was its own timeout. Probing the boundary:
