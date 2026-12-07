@@ -33,7 +33,7 @@ ninfer::ops::DeviceRouteProfile sample_profile() {
     profile.hardware_class  = "test-gpu-sm86";
     profile.multiprocessors = 82;
     profile.origin          = "unit test";
-    profile.routes["attn_i8_small/h24/rk8v4/w2"] = {{65536, ""}, {1048576, "4x2x32e"}};
+    profile.routes["attn_i8_small/h24/rk8v4/w2"] = {{65536, "", 261.125}, {1048576, "4x2x32e", 375.875}};
     profile.routes["attn_pv_f16"]                = {{1, "on"}};
     return profile;
 }
@@ -50,7 +50,10 @@ bool same_bands(const std::vector<ninfer::ops::DeviceRouteBand>& a,
                 const std::vector<ninfer::ops::DeviceRouteBand>& b) {
     if (a.size() != b.size()) { return false; }
     for (std::size_t i = 0; i < a.size(); ++i) {
-        if (a[i].last != b[i].last || a[i].schedule != b[i].schedule) { return false; }
+        if (a[i].last != b[i].last || a[i].schedule != b[i].schedule ||
+            a[i].measured_us != b[i].measured_us) {
+            return false;
+        }
     }
     return true;
 }

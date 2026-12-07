@@ -149,8 +149,8 @@ stores what it measured:
 [[128,"",261.1],[129,"64",375.9],[4096,"",5781.5]]
 ```
 
-Widths 1–128 keep the compiled route at 261 µs, 129–4,096 take tile 64 (375.9 µs at the band's first width), and
-the last bound records 5,781.5 µs at width 4,096 — so a promoted band can be re-checked from the profile alone.
+The inclusive band bounds give the compiled route at widths 1–128, tile 64 at width 129, and the compiled route
+again at widths 130–4,096. Each time is the measurement at that band's last width.
 
 **One gap closed earlier:** `tests/ops/test_device_route_fallback.cpp` now pins the fallback at the level
 every Op sees it, host-only and in 0.10 s: an unknown key answers empty, a width past the last band answers
