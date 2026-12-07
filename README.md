@@ -26,7 +26,7 @@ benchmarks and model-specific numerical validation.
 
 **[v0.1.19 Stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.19)** integrates SM89 Unlock dev.1 and subsequent experimental kernel work. Normal RTX 4090 cards retain the standard paths: all eight experimental switches are **off by default**. NInfer itself does not unlock hardware or change firmware, voltage or power limits.
 
-**[GPU Unlock benchmarks and setup (EN)](https://spk-c.github.io/ninfer-all-rtx4090/gpu-unlock.html)** · [Deutsche Anleitung](https://spk-c.github.io/ninfer-all-rtx4090/gpu-unlock-de.html) · [Release notes](docs/releases/rtx4090-v0.1.19.md)
+**[GPU Unlock benchmarks and setup](https://spk-c.github.io/ninfer-all-rtx4090/gpu-unlock.html)** · [Release notes](docs/releases/rtx4090-v0.1.19.md)
 
 ### Locked vs unlocked GPU — prefill (tokens/s)
 

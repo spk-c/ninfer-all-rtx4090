@@ -55,7 +55,7 @@ for path in sorted(ROOT.glob("*.html")):
     check(parser.canonical == [expected], f"{path.name}: canonical mismatch")
     check(bool(parser.meta.get("description")), f"{path.name}: missing description")
     check("noindex" not in parser.meta.get("robots",""), f"{path.name}: blocked")
-    expected_image = "monitor-desktop.png" if path.name in ("monitor.html","monitor-de.html") else "social-preview.png"
+    expected_image = "monitor-desktop.png" if path.name in ("monitor.html",) else "social-preview.png"
     check(parser.meta.get("og:image") == BASE+expected_image, f"{path.name}: missing social image")
     check(parser.meta.get("twitter:card") == "summary_large_image", f"{path.name}: incorrect social card")
 
@@ -73,20 +73,12 @@ for name,p in pages.items():
         if u.fragment and dest in pages:
             check(unquote(u.fragment) in pages[dest].ids, f"{name}: missing fragment {raw}")
 
-url_to_page = {BASE + ("" if name == "index.html" else name): p for name,p in pages.items() if name != "404.html"}
 for name,p in pages.items():
-    if name == "404.html": continue
-    check(p.language in ("en", "de"), f"{name}: missing or invalid lang")
-    if p.language == "de":
-        check(bool(p.alternates), f"{name}: missing language alternatives")
-    if p.alternates:
-        check(set(p.alternates) == {"en", "de", "x-default"}, f"{name}: unexpected hreflang set")
-        check(p.alternates.get(p.language) in p.canonical, f"{name}: missing self-referencing hreflang")
-        check(p.alternates.get("x-default") == p.alternates.get("en"), f"{name}: invalid x-default")
-        for lang in ("en", "de"):
-            target = url_to_page.get(p.alternates.get(lang))
-            check(target is not None and target.language == lang and target.alternates == p.alternates, f"{name}: nonreciprocal or invalid {lang} hreflang")
+    check(p.language == "en", f"{name}: English-only portal requires lang=en")
+    check(not p.alternates, f"{name}: unexpected language alternatives")
+    check(name != "de.html" and not name.endswith("-de.html"), f"{name}: translated page remains")
 
+check(not list(ROOT.glob("*-de.svg")), "Translated graphics remain")
 ns = {"s":"http://www.sitemaps.org/schemas/sitemap/0.9"}
 locs = [x.text for x in ET.parse(ROOT/"sitemap.xml").findall("s:url/s:loc", ns)]
 expected = {BASE + ("" if p=="index.html" else p) for p in pages if p!="404.html"}
@@ -94,7 +86,7 @@ check(set(locs)==expected and len(locs)==len(expected), "sitemap mismatch")
 check(bool(pages["index.html"].meta.get("google-site-verification")), "Google verification missing")
 png=(ROOT/"social-preview.png").read_bytes()
 check(png[:8]==b"\x89PNG\r\n\x1a\n" and int.from_bytes(png[16:20],"big")==1200 and int.from_bytes(png[20:24],"big")==630,"social image format/dimensions")
-if "monitor.html" in pages or "monitor-de.html" in pages:
+if "monitor.html" in pages:
     for name,w,h in [("monitor-desktop.png",1440,1200),("monitor-mobile.png",390,1600)]:
         path=ROOT/name
         check(path.is_file(), f"{name}: screenshot missing")
@@ -103,4 +95,4 @@ if "monitor.html" in pages or "monitor-de.html" in pages:
             check(png[:8]==b"\x89PNG\r\n\x1a\n" and int.from_bytes(png[16:20],"big")==w and int.from_bytes(png[20:24],"big")==h,f"{name}: screenshot format/dimensions")
 if errors:
     raise SystemExit("\n".join(errors))
-print(f"PASS: {len(expected)} indexable pages, local links, anchors, canonical URLs, sitemap, Google verification reciprocal hreflang and 1200x630 preview")
+print(f"PASS: {len(expected)} indexable pages, local links, anchors, canonical URLs, sitemap, Google verification English-only pages and 1200x630 preview")

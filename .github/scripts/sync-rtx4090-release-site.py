@@ -105,7 +105,7 @@ def main():
     pages = json.loads(Path(sys.argv[1]).read_text())
     releases = [r for page in pages for r in page] if pages and isinstance(pages[0], list) else pages
     site = Path(sys.argv[2])
-    for name in ('index.html','de.html','changelog.html','changelog-de.html'):
+    for name in ('index.html','changelog.html'):
         update(site / name, releases)
 
 
