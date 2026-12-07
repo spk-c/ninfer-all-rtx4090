@@ -5,6 +5,16 @@ GPU scheduling, driver 621.47, CUDA 13.4.92, 450 W limit unchanged. No firmware,
 power-limit or startup-file changes. This report answers the first question of the roadmap: which of
 the eight experimental routes the production path actually launches, at which call geometry.
 
+## GDN output normalization is already one op (roadmap 5.3)
+
+The item asks to fuse the GDN output's gate with its normalization. It is already fused: `executor.cpp`
+calls `ops::gated_rmsnorm(rows_o, g.norm, rows_z, activation, eps, gated_rows, stream)` once per output
+span, and that op's contract — `ideal[d, r] = x[d, r] * inv_r * weight[d] * act(z[d, r])` with an FP64
+naive oracle and no workspace — is a single fused pass, not two kernels joined at the call site. The
+Qwen3.5 family calls the same op from `execution/text.cpp`, and `bench/ops/rmsnorm_bench.cu` benchmarks it
+for both forms. There is nothing to implement, so the row is closed with the evidence rather than left
+open.
+
 ## Quality evidence in one table
 
 Every numerical claim on this branch, what produced it, and the artefact behind it. Nothing here rests
