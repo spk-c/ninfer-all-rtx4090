@@ -5,6 +5,21 @@ GPU scheduling, driver 621.47, CUDA 13.4.92, 450 W limit unchanged. No firmware,
 power-limit or startup-file changes. This report answers the first question of the roadmap: which of
 the eight experimental routes the production path actually launches, at which call geometry.
 
+## Two dead ends to a dense-tile measurement (roadmap 4.2)
+
+4.2 needs the per-shape tile choice to be checkable. Neither available route works:
+
+* `ninfer-calibrate --only gguf_matrix_tile --detail` reports **0 keys measured**: the route catalog
+  carries `gguf_matrix/<format>` with the single candidate `async` and no tile candidates, so the tile list
+  (`kMatrixColumnTiles = {16, 32, 64, 128}`) lives only in the kernel.
+* A hand-written profile naming `gguf_matrix_tile/iq4_xs` as 32 and as 64 produced prefill 8,939 / 9,013 /
+  8,450 against 9,122 / 9,135 / 8,294 (median −1.3%) — and the ledger showed **identical** `mmq_matrix` rows
+  in both arms, always tile 128. The entry was ignored, so that A/B compared one configuration with
+  itself; the −1.3% is that cell's noise and says nothing about tiles.
+
+So the dense-tile question stays open until the catalog gains per-tile candidates and a timing path for
+them. Recording both failures is what keeps the next attempt from re-deriving them.
+
 ## The MoE down-plus-fixed fusion was tried and lost (roadmap 5.2)
 
 The item asks to fold each pair's weighted down product straight into the fixed-point sum. The source
