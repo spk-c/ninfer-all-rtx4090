@@ -590,6 +590,14 @@ Reading `dispatch_ledger.h` for concurrency found two defects:
 Build green; `kv_stream`, `context_image_store`, `throughput_probe`, `sparse_attention` and
 `hyper_connection` pass (150.8 s).
 
+### nsys only reports kernel times when the run does not capture graphs
+
+A decode-heavy run (`ninfer.exe`, 192 tokens, `--spec dflash2`) profiled the same way ends with
+`SKIPPED: … does not contain CUDA kernel data`, while the scoring run without `--cuda-graph` produced a full
+per-kernel table. So the collection that made the 44.5 % share measurable depends on running without CUDA
+graphs; `--cuda-graph-trace=node` does not rescue it. Any decode-side profiling for the small-call question
+must therefore run with graphs off, which is fine for attribution and not for throughput claims.
+
 ### The expert work is about half of the kernel time, from two independent collections
 
 The share 4.1 needs came out of a second collection. `nsys profile --trace=cuda --cuda-graph-trace=node`
