@@ -1618,6 +1618,27 @@ the first six digits of each rate, which fails when the same value prints with d
 busier machine. The test now builds that document itself with the rates it wants, so it no longer depends
 on formatting at all. Verified: the test passes alone and in the group.
 
+## What an agentic session costs turn by turn
+
+The roadmap's primary metric is time to complete real coding work, so the cached-session shapes were run as a
+series: a 16,384-token history, then six turns that each append 64 tokens and generate 64, with the shipped
+default (page-selective staging on).
+
+| case | prompt | cached | computed | prompt time |
+|---|---:|---:|---:|---:|
+| cold first prompt | 16,384 | 0 | 16,384 | **2,062 ms** |
+| continuation, one new token | 16,448 | 16,447 | 1 | **6.3 ms** |
+| turn 1 … turn 6 | 16,448 → 16,768 | +64 each turn | 1 | **6.3 / 6.5 / 6.6 / 6.9 / 6.7 / 6.9 ms** |
+| an edit near the end (diverge) | 16,467 | 15,872 | 595 | **187.5 ms** |
+| return to an earlier version | 16,384 | 15,872 | 512 | **160.0 ms** |
+| a fresh 1,917-token context (displace) | 1,917 | 0 | 1,917 | **254.6 ms** |
+
+Two things follow. A continuation costs **6–7 ms** against 2,062 ms for the cold prompt, so what an agent pays
+per turn is the edit, not the context: an edit near the end re-computes 595 tokens and costs 187 ms. And the
+same series without the selective stage reads 6.5 / 7.4 / 7.0 / 7.0 / 6.7 / 6.5 ms — the same within this
+cell's noise, which is consistent with the stage's gain being largest on the 200,000-token history measured
+earlier and small here.
+
 ## Release-gate summary for review
 
 What this branch would ship, and what is not verified. No merge and no Stable release has been made; this
