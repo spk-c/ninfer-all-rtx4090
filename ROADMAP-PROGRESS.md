@@ -380,8 +380,11 @@ and a two-byte KV trips it sooner. **All "FP16 streamed" defect claims are withd
 the measurement rule is one server at a time, confirmed by `nvidia-smi` before each run.
 
 What survives: with streamed KV and the default host cache the engine leaves about 4% of a 24 GB card,
-so any concurrent GPU work pages it. A startup check over pinned host allocations against free device
-memory (warn or reduce the host cache) is the fix to make.
+so any concurrent GPU work pages it. The engine now reports that headroom at startup as an INFO line
+(183 MiB of 24,564 free, 99.3%), naming the cause and suggesting a smaller `--host-cache-mib`. It is
+informational only: the same line appears for `--host-cache-mib 4096` (115–183 MiB), because the card
+is nearly full either way once the engine has reserved, so the figure describes headroom rather than
+tracking the knob. An automatic reduction is the next step and needs its own measurement.
 
 ### FP16 streamed: intermittent, about a third to two thirds of runs
 

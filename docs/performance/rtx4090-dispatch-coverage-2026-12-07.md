@@ -732,8 +732,19 @@ per-chunk, per-length and pacing readings that preceded it are withdrawn with it
 
 The operational finding that survives is real and worth acting on: **with streamed KV and the default
 host cache the engine leaves about 4% of a 24 GB card free**, so any other work on the GPU pages it
-catastrophically. A startup check that compares the pinned host allocations against free device memory
-and warns (or reduces the host cache) is the shape of the fix.
+catastrophically. The engine now reports that headroom itself at startup:
+
+```
+INFO  engine | Qwen4-35B-A3B: only 183 MiB of 24564 MiB device memory left free (99.3%): pinned host
+memory is charged against the card on Windows, so another process on it will page this one and
+streamed copies will slow down by an order of magnitude; a smaller --host-cache-mib leaves room
+```
+
+It is informational, not a policy: nothing is reduced automatically, and the message repeats for
+`--host-cache-mib 4096` as well (115–183 MiB free either way), because by the time the engine finishes
+reserving, this card is nearly full whatever the host cache holds — the number describes the
+configuration's headroom rather than measuring a knob. Turning it into an automatic reduction is what
+a memory-aware startup would do next, and needs its own measurement.
 
 **The penalty is intermittent, and fp16-only.** Three repeats of the same cell — a 32,768-token prompt,
 16 generated tokens, identical configuration, one fresh server each time — give fp16 **185, 137 and

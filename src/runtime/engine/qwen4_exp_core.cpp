@@ -624,6 +624,28 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
                 experts.c_str(), shared.c_str(), head.c_str());
         }
     }
+    // On Windows/WDDM a pinned host allocation is mapped into the GPU's address space and charged
+    // against the card, so a large host KV and host cache can leave only a sliver of device memory
+    // free. A second engine instance on the same card then pages this one and every streamed
+    // copy drops by an order of magnitude, which reads as an intermittent engine defect. Say so
+    // while the numbers are still in hand.
+    {
+        std::size_t free_device = 0, total_device = 0;
+        if (cudaMemGetInfo(&free_device, &total_device) == cudaSuccess && total_device != 0) {
+            const double free_fraction =
+                static_cast<double>(free_device) / static_cast<double>(total_device);
+            if (free_fraction < 0.06) {
+                publish_diagnostic(
+                    options.diagnostic_observer, DiagnosticLevel::Info,
+                    "%s: only %.0f MiB of %.0f MiB device memory left free (%.1f%%): pinned host "
+                    "memory is charged against the card on Windows, so another process on it "
+                    "will page this one and streamed copies will slow down by an order of "
+                    "magnitude; a smaller --host-cache-mib leaves room",
+                    family.c_str(), double(free_device) / 1048576.0,
+                    double(total_device) / 1048576.0, 100.0 * (1.0 - free_fraction));
+            }
+        }
+    }
     if (const auto memory = instance->executor->memory(); memory.streamed_kv) {
         publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Info,
                            "%s: sparse-attention KV in pinned host memory (%.0f MiB), %.0f MiB "
