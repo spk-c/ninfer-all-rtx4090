@@ -277,6 +277,12 @@ K7 proposes 70 drafts to commit the same 21 tokens K6 commits with 60, so it is 
 default stays 6**; the three cells (agentic wall, 128-token decode, 32-token decode) show a fixed
 width cannot win all three, and they are the inputs a length-adaptive controller needs.
 
+The engine's own `--adaptive-mtp` (ceiling 7) was then measured on the same cells: at 32 tokens it
+**wins, 114.6 vs 118.0 ms (−2.9%)** by narrowing to 33 drafts for 20 committed tokens, but at 128
+tokens it **loses 9.5%** (368.2 vs 336.3 ms) because it narrows there too (149 drafts for 95) and
+pays more rounds. Its signal tracks draft survival, not the request's remaining output budget, which
+is the missing input: widen toward 7 while a long reply remains, narrow near its end.
+
 ### Read-only throughput probe (1.1, partial)
 
 `ninfer-calibrate --probe` rates the arithmetic regime with register-resident warp MMA: eight

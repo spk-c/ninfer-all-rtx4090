@@ -1,10 +1,11 @@
-param([ValidateSet("dflash2","mtp","none")][string]$Spec="dflash2",[ValidateSet("base","lt","mmq","moe","exact","all","exact-moe","exact-lt","exact-mmq","hc","sparse","fixed","winner")][string]$Mode="base",[string]$Lengths="16384",[int]$Chunk=1024,[string]$Round="A",[switch]$SelectiveStage,[int]$DraftTokens=6,[int]$Generate=128,[Parameter(Mandatory=$true)][string]$Runtime,[Parameter(Mandatory=$true)][string]$ModelPath,[Parameter(Mandatory=$true)][string]$NgramPath,[Parameter(Mandatory=$true)][string]$OutputDir)
+param([ValidateSet("dflash2","mtp","none")][string]$Spec="dflash2",[ValidateSet("base","lt","mmq","moe","exact","all","exact-moe","exact-lt","exact-mmq","hc","sparse","fixed","winner")][string]$Mode="base",[string]$Lengths="16384",[int]$Chunk=1024,[string]$Round="A",[switch]$SelectiveStage,[int]$DraftTokens=6,[int]$Generate=128,[switch]$Adaptive,[Parameter(Mandatory=$true)][string]$Runtime,[Parameter(Mandatory=$true)][string]$ModelPath,[Parameter(Mandatory=$true)][string]$NgramPath,[Parameter(Mandatory=$true)][string]$OutputDir)
 $ErrorActionPreference='Stop'
 $bin=(Resolve-Path -LiteralPath $Runtime).Path
 $dir=[IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Force $dir | Out-Null
 $selective = if ($SelectiveStage) { '1' } else { '0' }
-$tag="$Round-$Spec-$Mode-c$Chunk-k$DraftTokens-g$Generate-sel$selective"
+$adaptiveTag = if ($Adaptive) { 'ad' } else { 'fx' }
+$tag="$Round-$Spec-$Mode-c$Chunk-k$DraftTokens-g$Generate-$adaptiveTag-sel$selective"
 $port=18080
 if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){throw 'Benchmark port occupied'}
 if(Get-Process ninfer,ninfer-serve -ErrorAction SilentlyContinue){throw 'Another NInfer process is running; will not stop it'}
@@ -42,6 +43,7 @@ $settings['KV_SELECTIVE_STAGE']=$selective
 $settings|ConvertTo-Json|Set-Content "$dir\$tag.flags.json"
 $argv=@($model,'--ngram-table',$ngram,'--model-id','qwen4-35b-a3b','--host','127.0.0.1','--port',"$port",'--device','0','--max-context','204800','--max-concurrency','1','--prefill-chunk',"$Chunk",'--kv-dtype','int8','--kv-resident','32768','--expert-residency','device','--ngram-residency','ram','--host-cache-mib','20480','--device-profile','auto','--spec',$Spec,'--cuda-graph','--default-max-tokens','256','--default-reasoning-effort','none','--log-level','info','--log-colours','off','--log-stats-panel','off','--request-log-jsonl',"$dir\$tag.requests.jsonl")
 if($Spec -ne 'none'){$argv+=@('--draft-tokens',"$DraftTokens",'--draft-min-p','0.6')}
+if($Adaptive){$argv+=@('--adaptive-mtp')}
 $stdout="$dir\$tag.stdout.log";$stderr="$dir\$tag.stderr.log"
 $argv -join ' ' | Set-Content "$dir\$tag.args.txt"
  $telemetry=Start-Process -FilePath (Get-Command nvidia-smi).Source -ArgumentList @("--query-gpu=timestamp,memory.used,power.draw,temperature.gpu,clocks.sm,clocks.mem,utilization.gpu,utilization.memory","--format=csv","-lms","250") -RedirectStandardOutput "$dir\$tag.gpu.csv" -RedirectStandardError "$dir\$tag.gpu.err" -WindowStyle Hidden -PassThru

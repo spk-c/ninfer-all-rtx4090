@@ -596,6 +596,25 @@ A fixed width cannot win all three; 6 is the best fixed choice, and the adaptive
 7.1 asks for should pick 7 for long replies and 6 for short ones. These three cells give it the
 inputs and the control.
 
+**The engine's existing controller does not do that yet.** `--adaptive-mtp` (with `--draft-tokens 7`
+as its ceiling) was measured on the same two cells, two runs each:
+
+| reply | fixed 6 | fixed 7 | adaptive (ceiling 7) | adaptive vs fixed 6 |
+|---|---:|---:|---:|---:|
+| 32 tokens | **118.0 ms** (21/60) | 119.8 ms (21/70) | **114.6 ms** (20/33) | **−2.9%** |
+| 128 tokens | **336.3 ms** (100/162) | **328.2 ms** (102/175) | 368.2 ms (95/149) | **+9.5%** |
+
+At 32 tokens the controller does exactly what a length-aware policy wants: it narrows to widths that
+commit 20 tokens with 33 drafts instead of 60 and wins. At 128 tokens it *narrows too*, drafting 149
+against fixed 6's 162, and that costs it 9.5% — more verification rounds, each with its own fixed
+cost, which its survival-and-cost model did not price. Its `MtpAdaptiveSignal` tracks how far drafts
+survive; nothing in it knows how many tokens the request still has to produce.
+
+So `--adaptive-mtp` is not a drop-in here, and the fixed-width dilemma stands. The missing input is
+the request's remaining output budget: a policy that widens toward 7 while a long reply remains and
+narrows near its end would win both cells without new measurement, and the controller already has
+the width plumbing to execute such a window.
+
 ## Route decision table
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
