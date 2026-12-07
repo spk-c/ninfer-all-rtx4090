@@ -25,8 +25,17 @@ Every expert is used, and the heaviest carries **11.2 % of the pairs where an ev
 work issued evenly wastes most of its parallelism. The cost is not measurable (10,014 tok/s with the
 counter on, against 9,073 and about 8,900 in neighbouring runs).
 
-Whether scheduling on this skew reaches the 2 % threshold is a separate measurement, and the counter now
-exists to make it checkable.
+Whether scheduling on this skew could reach 2 % turns out to be the wrong question, and the launch code
+answers it: `launch_moe_matrix` builds `listed = (pairs + J - 1) / J + max_active` tiles and launches
+`dim3 grid(rows / launch.I, listed, 1)`, so the work is handed out **per tile**. A heavy expert contributes
+more tiles instead of a longer serial run, which is exactly what a histogram-driven scheduler would arrange.
+The skew is therefore absorbed for the wide calls, and the remaining exposure is the opposite end: a decode
+step with 64 pairs yields about a dozen blocks for 128 SMs, where the block count — not the balance — is the
+limit.
+
+So 4.1's premise holds by construction and the measurement does not justify a scheduling change. The lever
+that this data does point at is a kernel shape for tiny calls, which is a different task. The counter stays
+in the tree behind its switch, because it is what made this answerable.
 
 ## An expert histogram read the wrong array and cost 73 % of prefill (roadmap 4.1)
 
