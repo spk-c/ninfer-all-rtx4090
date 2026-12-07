@@ -418,6 +418,21 @@ versus hundreds reading survives either way. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
+### Ledger review: a slot race and an unserialised dump, fixed
+
+Reading `dispatch_ledger.h` for concurrency found two defects:
+
+* **A lost-fields race.** A thread that found an empty slot wrote `route/tag/a/b/c/d` *before* the
+  compare-exchange that claims it, so a loser with a different key could scribble over the winner's row
+  and the published row would carry mismatched fields. Only the winner writes them now, and the count
+  publishes the row (`memory_order_release`), so a reader sees either a zero count or complete fields.
+  The dump gates on the count rather than the key for the same reason.
+* **Two writers to one file.** The interval thread and the exit hook both call `dump_now`, which
+  truncates the same path; a mutex now serialises them.
+
+Build green; `kv_stream`, `context_image_store`, `throughput_probe`, `sparse_attention` and
+`hyper_connection` pass (150.8 s).
+
 ### The full test suite passes, in four groups
 
 `ctest` in four numbered ranges with a 90 s per-test timeout: **1–60, 61–120 and 121–180 all 100%**,

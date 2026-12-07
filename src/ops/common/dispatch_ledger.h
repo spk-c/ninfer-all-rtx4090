@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <thread>
 
 namespace ninfer::detail::dispatch_ledger {
@@ -99,8 +100,8 @@ inline void dump_to(std::FILE* out) noexcept {
     const Slot* table = slots();
     std::fprintf(out, "route,tag,a,b,c,d,count\n");
     for (std::size_t i = 0; i < kSlotCount; ++i) {
-        const std::uint64_t key = table[i].key.load(std::memory_order_acquire);
-        if (key == 0) continue;
+        // The count publishes a row: a non-zero count means its fields were written first.
+        if (table[i].count.load(std::memory_order_acquire) == 0) continue;
         std::fprintf(out, "%s,%u,%d,%d,%d,%d,%llu\n",
                      route_name(static_cast<Route>(table[i].route)),
                      static_cast<unsigned>(table[i].tag), static_cast<int>(table[i].a),
@@ -115,6 +116,10 @@ inline void dump_to(std::FILE* out) noexcept {
 }
 
 inline void dump_now() noexcept {
+    // The interval thread and the exit hook both dump; one writer at a time keeps a rewrite from
+    // interleaving with another.
+    static std::mutex guard;
+    const std::lock_guard lock(guard);
     const char* path = std::getenv("NINFER_DISPATCH_LEDGER_OUT");
     if (path != nullptr && path[0] != '\0') {
         if (std::FILE* file = std::fopen(path, "w")) {
@@ -181,16 +186,19 @@ inline void record(Route route, std::uint16_t tag, std::int32_t a = 0, std::int3
             return;
         }
         if (current == 0) {
-            slot.route = static_cast<std::uint16_t>(route);
-            slot.tag   = tag;
-            slot.a     = a;
-            slot.b     = b;
-            slot.c     = c;
-            slot.d     = d;
+            // Only the thread that wins the key writes the fields: writing them before the
+            // exchange let a loser with a different key scribble over the winner's row. The
+            // count publishes the row, so a reader sees either a zero count or complete fields.
             std::uint64_t expected = 0;
             if (slot.key.compare_exchange_strong(expected, hash, std::memory_order_release,
                                                  std::memory_order_relaxed)) {
-                slot.count.store(1, std::memory_order_relaxed);
+                slot.route = static_cast<std::uint16_t>(route);
+                slot.tag   = tag;
+                slot.a     = a;
+                slot.b     = b;
+                slot.c     = c;
+                slot.d     = d;
+                slot.count.store(1, std::memory_order_release);
                 return;
             }
             if (expected == hash) {
