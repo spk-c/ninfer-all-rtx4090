@@ -106,6 +106,25 @@ lengths. Not covered: corpus perplexity, sampling laws, tool calls, agentic qual
 zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 `bench/ops/sm89_logprob_delta.py`.
 
+## Working protocol in force (roadmap, maintainer decision 2026-12-07)
+
+The owner added a **Fast development protocol** to `ROADMAP.md` and it takes precedence over the broader
+benchmarking instructions in individual phases. What it changes here:
+
+* **Three** valid order-balanced pairs per performance cell, not six; a completed cell is not re-run
+  routinely, only a run invalidated by an unhealthy card, an overlapping server or a failed admission is
+  replaced. Every cell in this report already uses three pairs.
+* Routine model A/B uses **16K and 200K only**. The 131K, 8,192-token and 200,000-history cells recorded
+  above stay as evidence but are no longer the routine shape; new cells use 16,384 or 204,000 tokens.
+* **2% median improvement** is the threshold to continue investigating. Below it, the result is recorded
+  and the change reverted or left disabled — which is what happened to the empty-split exit (+0.09%) and
+  the tensor-core offer (which never ran).
+* Focused tests after each change; the **full suite only at the end of a phase** and before release.
+* Primary model, backend and platform pinned: Qwen4-35B-A3B Heretic V2 UD-IQ4_XS with its table, DFlash2,
+  the unlocked RTX 4090 on Windows/WDDM with CUDA 13.4.
+
+Numerical correctness, fallback paths and release gates are unchanged by the protocol.
+
 ## Task board
 
 | Task | Pri | Status | Notes |
