@@ -482,6 +482,16 @@ Checked the three additions in `qwen4_exp_core.cpp` and the calibrate entry poin
 * **`--probe`.** It returns before any profile path is touched, and the band file is read with
   `ifstream` into a string rather than passed as a path.
 
+### The ledger counted capacity queries as launches
+
+`select_moe_launch` recorded a `MmqMoe` row every time it ran, and `moe_matrix_fits_impl` — the
+question "does any tile fit this geometry?" — ran it too, with one column, so every fit query was
+counted as an executed route with a decode-shaped geometry. Selections now announce only when a
+product asks for a launch (`announce`, false for the fit query). Measured on the same 16,384-token
+chunk-2048 cell, the shape that dominated the ledger (rows 2,048, k 512, one column, J 16) reads **39**
+where it read **392**, and every remaining `mmq_moe` row is a launch by construction. The MoE coverage
+number quoted earlier therefore included queries and is marked for re-derivation.
+
 ### Ledger review: a slot race and an unserialised dump, fixed
 
 Reading `dispatch_ledger.h` for concurrency found two defects:

@@ -436,8 +436,11 @@ int sm89_measured_moe_tile(int rows, int k, int columns) {
 }
 
 template <ggml_type type, ggml_prec prec = GGML_PREC_Q8>
+// `announce` records the decision in the dispatch ledger. A capacity query (does any tile fit this
+// geometry?) is not an executed route, so `moe_matrix_fits_impl` passes false: without that the
+// ledger counted every fit question as a launch with one column.
 MatrixLaunch select_moe_launch(int rows, int k, int columns, bool tail, int copy = 0,
-                               bool measured_geometry = false) {
+                               bool measured_geometry = false, bool announce = true) {
     const DeviceFacts& device = device_facts();
     constexpr int qk          = ggml_cuda_type_traits<type>::qk;
     MatrixLaunch best;
@@ -500,17 +503,19 @@ MatrixLaunch select_moe_launch(int rows, int k, int columns, bool tail, int copy
             }
         }
     }
-    ::ninfer::detail::dispatch_ledger::record(
-        ::ninfer::detail::dispatch_ledger::Route::MmqMoe,
-        static_cast<std::uint16_t>(static_cast<int>(type) | (tail ? 0x4000 : 0) |
-                                   (forced_tile != 0 ? 0x8000 : 0)),
-        rows, k, columns, best.J);
+    if (announce) {
+        ::ninfer::detail::dispatch_ledger::record(
+            ::ninfer::detail::dispatch_ledger::Route::MmqMoe,
+            static_cast<std::uint16_t>(static_cast<int>(type) | (tail ? 0x4000 : 0) |
+                                       (forced_tile != 0 ? 0x8000 : 0)),
+            rows, k, columns, best.J);
+    }
     return best;
 }
 
 template <ggml_type type, ggml_prec prec>
 bool moe_matrix_fits_impl(int rows, int k, bool tail) {
-    return select_moe_launch<type, prec>(rows, k, 1, tail).J != 0;
+    return select_moe_launch<type, prec>(rows, k, 1, tail, 0, false, /*announce=*/false).J != 0;
 }
 
 template <ggml_type type, int J, int async = 0, ggml_prec prec = GGML_PREC_Q8>
