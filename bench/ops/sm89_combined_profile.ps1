@@ -1,11 +1,15 @@
-param([ValidateSet("dflash2","mtp","none")][string]$Spec="dflash2",[ValidateSet("base","lt","mmq","moe","exact","all","exact-moe","exact-lt","exact-mmq","hc","sparse","fixed","winner")][string]$Mode="base",[string]$Lengths="16384",[int]$Chunk=1024,[string]$Round="A",[switch]$SelectiveStage,[int]$DraftTokens=6,[int]$Generate=128,[switch]$Adaptive,[string]$KvDtype='int8',[int]$MaxContext=204800,[int]$HostCacheMib=20480,[Parameter(Mandatory=$true)][string]$Runtime,[Parameter(Mandatory=$true)][string]$ModelPath,[Parameter(Mandatory=$true)][string]$NgramPath,[Parameter(Mandatory=$true)][string]$OutputDir)
+param([ValidateSet("dflash2","mtp","none")][string]$Spec="dflash2",[ValidateSet("base","lt","mmq","moe","exact","all","exact-moe","exact-lt","exact-mmq","hc","sparse","fixed","winner")][string]$Mode="base",[string]$Lengths="16384",[int]$Chunk=1024,[string]$Round="A",[switch]$SelectiveStage,[switch]$LeaveStagingUnset,[int]$DraftTokens=6,[int]$Generate=128,[switch]$Adaptive,[string]$KvDtype='int8',[int]$MaxContext=204800,[int]$HostCacheMib=20480,[Parameter(Mandatory=$true)][string]$Runtime,[Parameter(Mandatory=$true)][string]$ModelPath,[Parameter(Mandatory=$true)][string]$NgramPath,[Parameter(Mandatory=$true)][string]$OutputDir)
 $ErrorActionPreference='Stop'
+if ($SelectiveStage -and $LeaveStagingUnset) {
+ throw '-SelectiveStage and -LeaveStagingUnset are mutually exclusive'
+}
 $bin=(Resolve-Path -LiteralPath $Runtime).Path
 $dir=[IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Force $dir | Out-Null
 $selective = if ($SelectiveStage) { '1' } else { '0' }
+$stagingTag = if ($LeaveStagingUnset) { 'unset' } else { $selective }
 $adaptiveTag = if ($Adaptive) { 'ad' } else { 'fx' }
-$tag="$Round-$Spec-$Mode-c$Chunk-k$DraftTokens-g$Generate-$adaptiveTag-sel$selective"
+$tag="$Round-$Spec-$Mode-c$Chunk-k$DraftTokens-g$Generate-$adaptiveTag-sel$stagingTag"
 $port=18080
 if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){throw 'Benchmark port occupied'}
 if(Get-Process ninfer,ninfer-serve -ErrorAction SilentlyContinue){throw 'Another NInfer process is running; will not stop it'}
@@ -43,8 +47,14 @@ foreach($name in $names){
  [Environment]::SetEnvironmentVariable("NINFER_SM89_$name",$v,'Process')
  $settings[$name]=$v
 }
-[Environment]::SetEnvironmentVariable('NINFER_KV_SELECTIVE_STAGE',$selective,'Process')
-$settings['KV_SELECTIVE_STAGE']=$selective
+# Clear inherited overrides when measuring the engine default.
+if($LeaveStagingUnset){
+  Remove-Item Env:NINFER_KV_SELECTIVE_STAGE -ErrorAction SilentlyContinue
+  $settings['KV_SELECTIVE_STAGE']='unset'
+} else {
+  [Environment]::SetEnvironmentVariable('NINFER_KV_SELECTIVE_STAGE',$selective,'Process')
+  $settings['KV_SELECTIVE_STAGE']=$selective
+}
 $settings|ConvertTo-Json|Set-Content "$dir\$tag.flags.json"
 $argv=@($model,'--ngram-table',$ngram,'--model-id','qwen4-35b-a3b','--host','127.0.0.1','--port',"$port",'--device','0','--max-context',"$MaxContext",'--max-concurrency','1','--prefill-chunk',"$Chunk",'--kv-dtype',"$KvDtype",'--kv-resident','32768','--expert-residency','device','--ngram-residency','ram','--host-cache-mib',"$HostCacheMib",'--device-profile','auto','--spec',$Spec,'--cuda-graph','--default-max-tokens','256','--default-reasoning-effort','none','--log-level','info','--log-colours','off','--log-stats-panel','off','--request-log-jsonl',"$dir\$tag.requests.jsonl")
 if($Spec -ne 'none'){$argv+=@('--draft-tokens',"$DraftTokens",'--draft-min-p','0.6')}
@@ -85,7 +95,7 @@ try{
   $r=Post '/completion' @{prompt=$ids;n_predict=$Generate;temperature=0;seed=123;cache_prompt=$false;ignore_eos=$true} 550
   $sw.Stop()
   $gpuAfter=(& nvidia-smi --query-gpu=memory.used,power.draw,temperature.gpu --format=csv,noheader|Out-String).Trim()
-  Save @{mode=$Mode;flags=$settings;spec=$Spec;chunk=$Chunk;configured_context=204800;requested_prompt_tokens=$n;wall_seconds=$sw.Elapsed.TotalSeconds;gpu_before=$gpuBefore;gpu_after=$gpuAfter;response=$r} "$dir\$tag-$n.json"
+  Save @{mode=$Mode;flags=$settings;spec=$Spec;chunk=$Chunk;configured_context=$MaxContext;requested_prompt_tokens=$n;wall_seconds=$sw.Elapsed.TotalSeconds;gpu_before=$gpuBefore;gpu_after=$gpuAfter;response=$r} "$dir\$tag-$n.json"
   Write-Output ("RESULT $tag N=$n "+($r.timings|ConvertTo-Json -Compress))
  }
  $tasks=@(
