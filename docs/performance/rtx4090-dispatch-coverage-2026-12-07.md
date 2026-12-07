@@ -523,6 +523,13 @@ guards the contract that matters — every mode exact, every rate and ratio posi
 `indeterminate` verdict whenever no labels are given — skipping with 77 on a box without a usable
 device.
 
+**The classification is confidence-rated.** A mode clears a band only by more than twice its own
+measured dispersion plus a quarter of the band gap; anything else, including a sample whose interval
+overlaps both bands, stays `indeterminate`. The test exercises the three outcomes against synthetic
+labels: bands far above the measurement read `ordinary`, bands that straddle it refuse, and no
+bands at all refuse. That is the property a stock card depends on — a 10% noisy sample cannot
+promote it past a band, and a fast card still needs its labels to be told apart.
+
 ## Route decision table
 
 Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows

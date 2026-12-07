@@ -330,6 +330,7 @@ ThroughputProbe run_throughput_probe(int device, int repeats, const std::string&
 
     const auto bands = parse_reference(reference);
     std::vector<std::string> classified;
+    std::vector<std::string> ambiguous;
     bool missing = false;
     for (const ThroughputMode& mode : probe.modes) {
         const auto found = bands.find(mode.name);
@@ -337,15 +338,19 @@ ThroughputProbe run_throughput_probe(int device, int repeats, const std::string&
             missing = true;
             continue;
         }
-        const double low = std::min(found->second.first, found->second.second);
-        const double top = std::max(found->second.first, found->second.second);
-        const double gap = top - low;
-        if (mode.rate >= top + 0.25 * gap) {
+        // Confidence-rated: the measured dispersion widens the margin a mode must clear, so an
+        // unstable sample cannot produce a classification that its own interval contradicts.
+        const double low   = std::min(found->second.first, found->second.second);
+        const double top   = std::max(found->second.first, found->second.second);
+        const double gap   = top - low;
+        const double slack = 2.0 * std::max(0.0, mode.spread);
+        if (mode.rate >= top * (1.0 + slack) + 0.25 * gap) {
             classified.push_back(std::string(mode.name) + ":high");
-        } else if (mode.rate <= low - 0.25 * gap) {
+        } else if (mode.rate <= low * (1.0 - slack) - 0.25 * gap) {
             classified.push_back(std::string(mode.name) + ":ordinary");
         } else {
-            missing = true; // inside or between the bands: no answer
+            missing = true; // inside its bands, or inside the dispersion it measured
+            ambiguous.push_back(std::string(mode.name) + ":inside");
         }
     }
     const bool all_high =
@@ -363,7 +368,9 @@ ThroughputProbe run_throughput_probe(int device, int repeats, const std::string&
         probe.rationale = "no labelled reference bands: a stock card must stay on the stock plan";
     } else if (missing) {
         probe.verdict   = "indeterminate";
-        probe.rationale = "a measured mode is inside its bands or has none: " + join(classified);
+        probe.rationale =
+            "a measured mode is inside its bands or inside its own dispersion, or has no band: " +
+            join(ambiguous) + (ambiguous.empty() && !classified.empty() ? join(classified) : "");
     } else if (all_high) {
         probe.verdict   = "high";
         probe.rationale = "every classified mode is above its high-rate band";

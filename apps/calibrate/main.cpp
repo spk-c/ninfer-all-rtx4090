@@ -19,6 +19,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <fstream>
+#include <iterator>
 #include <stdexcept>
 #include <filesystem>
 #include <string>
@@ -126,9 +128,21 @@ int main(int argc, char** argv) {
         CUDA_CHECK(cudaSetDevice(device));
         if (arguments.probe) {
             // Read-only: rate the arithmetic regime, print it and stop before any profile work.
+            // The reference file holds the labelled bands, one "<mode> <ordinary> <high>" a line;
+            // without it the probe measures and refuses to classify.
+            std::string bands;
+            if (!arguments.probe_reference.empty()) {
+                std::ifstream file(arguments.probe_reference);
+                if (!file) {
+                    throw std::runtime_error("cannot read the probe reference: " +
+                                             arguments.probe_reference);
+                }
+                bands.assign(std::istreambuf_iterator<char>(file),
+                             std::istreambuf_iterator<char>());
+            }
             const ninfer::calibration::ThroughputProbe probe =
                 ninfer::calibration::run_throughput_probe(device, arguments.probe_repeat,
-                                                          arguments.probe_reference);
+                                                          bands);
             std::fputs(ninfer::calibration::format_throughput_probe(probe).c_str(), stdout);
             return 0;
         }

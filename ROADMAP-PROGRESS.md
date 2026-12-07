@@ -280,7 +280,10 @@ telemetry to stratify, and the bands need labelled boards.
 
 `tests/ops/test_throughput_probe.cpp` guards the contract: every mode exact, every rate and ratio
 positive, `indeterminate` whenever no labels are passed, and a 77 skip on a box without a usable
-device. On an idle host the same probe reports 1.6–6.7% dispersion against 5–17% beside builds and
+device. Classification is **confidence-rated**: a mode clears a band only by more than twice its own
+dispersion plus a quarter of the band gap, and the test exercises all three outcomes against
+synthetic labels (far above → `ordinary`, straddling → refuse, none → refuse). The CLI reads the
+band file now (it previously passed the path as if it were the text). On an idle host the same probe reports 1.6–6.7% dispersion against 5–17% beside builds and
 benchmarks, so the spread tracks competing load rather than the measurement.
 
 ### Route decision table (this session's evidence)

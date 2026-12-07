@@ -48,6 +48,34 @@ int main() {
             return 1;
         }
         std::printf("%s", ninfer::calibration::format_throughput_probe(probe).c_str());
+
+        // The classification path itself: bands every mode sits far below must read "ordinary", and
+        // bands that straddle a measurement must refuse. This is what keeps a stock card off an
+        // unlocked schedule when the labels and the sample disagree.
+        std::string below;
+        for (const ninfer::calibration::ThroughputMode& mode : probe.modes) {
+            below += std::string(mode.name) + " " + std::to_string(mode.rate * 20.0) + " " +
+                     std::to_string(mode.rate * 40.0) + "\n";
+        }
+        const ninfer::calibration::ThroughputProbe ordinary =
+            ninfer::calibration::run_throughput_probe(0, 3, below);
+        if (ordinary.verdict != "ordinary") {
+            std::fprintf(stderr, "throughput probe: bands far above the measurement read %s\n",
+                         ordinary.verdict.c_str());
+            return 1;
+        }
+        std::string straddling;
+        for (const ninfer::calibration::ThroughputMode& mode : probe.modes) {
+            straddling += std::string(mode.name) + " " + std::to_string(mode.rate * 0.9) + " " +
+                          std::to_string(mode.rate * 1.1) + "\n";
+        }
+        const ninfer::calibration::ThroughputProbe inside =
+            ninfer::calibration::run_throughput_probe(0, 3, straddling);
+        if (inside.verdict != "indeterminate") {
+            std::fprintf(stderr, "throughput probe: straddling bands read %s\n",
+                         inside.verdict.c_str());
+            return 1;
+        }
         std::printf("PASS throughput probe\n");
         return 0;
     } catch (const std::exception& error) {
