@@ -368,6 +368,21 @@ turn, and the gaps in the table are those stores — the diverging edit pays 0.3
 The incremental turn is therefore dominated by ~0.22 s of image writing per turn, which is forty
 times the 5 ms a cached append spends on prefill and twice its 0.12 s of token work.
 
+**Pinning readiness decides a quarter of that.** The store pins its pages from an idle worker, so
+back-to-back turns never wait for it. Two runs per pacing at a 200,000-token history:
+
+| pacing between the five requests | stores | state d2h seconds | bytes | per store |
+|---|---:|---:|---:|---:|
+| none (back to back) | 6, 6 | 1.346, 1.388 s | 13.65 GB | **224.3, 231.3 ms** |
+| 5 s idle before each turn | 7, 7 | 1.170, 1.172 s | 14.80 GB | **167.2, 167.4 ms** |
+
+The same image is written 27% faster once the pages are pinned, from 9.9 GB/s to 12.7 GB/s, and the
+requests' TTFT−prefill gaps follow (the fourth and fifth requests fall from 0.59/0.41 s to
+0.27/0.20 s). Benchmarks and tight tool loops therefore see the *unpinned* rate, and a real agentic
+session with seconds between turns sees the faster one. Closing that gap in-request — pinning the
+destination before the copy, or staging through a pinned ring — is the concrete next step; it needs
+to be measured against the cost of registering 2.3 GB mid-request.
+
 An earlier revision of this section said "9 GB, four times the nominal KV"; that divided a
 four-store interval by one store and is corrected here. The preceding statement that the counters
 were "not instrumented" is likewise superseded by the timing above. Second, the request log's `materialization` block is **zero for every request
