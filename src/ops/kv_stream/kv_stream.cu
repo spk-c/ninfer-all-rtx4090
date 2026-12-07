@@ -314,9 +314,12 @@ __global__ void clear_visited_kernel(int pages, unsigned char* __restrict__ visi
 }
 
 __global__ void __launch_bounds__(kCopyThreads)
-    copy_pages_kernel(StagePlanes planes, int pages, const unsigned char* __restrict__ visited) {
+    copy_pages_kernel(StagePlanes planes, int pages, const unsigned char* __restrict__ visited,
+                      int* __restrict__ copied_pages = nullptr) {
     const int page = static_cast<int>(blockIdx.x);
     if (page >= pages || visited[page] == 0) { return; }
+    // One block per page, so the blocks that do not return early are exactly the union a call reads.
+    if (copied_pages != nullptr && threadIdx.x == 0) { atomicAdd(copied_pages, 1); }
     for (int a = 0; a < planes.count; ++a) {
         const std::size_t page_bytes =
             static_cast<std::size_t>(kHostPage) * planes.heads * planes.row_bytes[a];
@@ -474,8 +477,8 @@ std::size_t kv_stream_visited_bytes(std::int32_t pages) {
 
 void kv_stream_stage_selected(const Tensor& first_position, const Tensor& selected,
                               const Tensor& counts, const PagedKVLayerView& host,
-                              const PagedKVLayerView& staging, void* visited,
-                              cudaStream_t stream) {
+                              const PagedKVLayerView& staging, void* visited, cudaStream_t stream,
+                              int* staged_pages) {
     require(first_position.dtype == DType::I32 && first_position.data != nullptr &&
                 first_position.numel() >= 1,
             "first_position must be a device I32 word");
@@ -533,7 +536,8 @@ void kv_stream_stage_selected(const Tensor& first_position, const Tensor& select
         static_cast<const int*>(first_position.data),
         static_cast<const int*>(selected.data), static_cast<const int*>(counts.data), shift,
         pages, visited_bytes);
-    copy_pages_kernel<<<pages, kCopyThreads, 0, stream>>>(planes, pages, visited_bytes);
+    copy_pages_kernel<<<pages, kCopyThreads, 0, stream>>>(planes, pages, visited_bytes,
+                                                          staged_pages);
     CUDA_CHECK(cudaGetLastError());
 }
 

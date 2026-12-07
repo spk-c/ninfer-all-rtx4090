@@ -952,6 +952,11 @@ struct RankState {
     std::array<DeviceBuffer, 4> kv_staging;
     // Selective staging (NINFER_KV_SELECTIVE_STAGE): the pages one call reads, marked on the device.
     DeviceBuffer kv_visited;
+    // The union a selective stage copied, counted on the device. Its readback lands in the next
+    // call, so it never stalls the copy it describes; it feeds the ledger's distribution.
+    DeviceBuffer kv_staged_pages;
+    PinnedHostBuffer kv_staged_pages_host{sizeof(int)};
+    int kv_staged_pages_seen = 0;
     const LayerState* kv_staged = nullptr;
     std::uint32_t kv_staged_end = 0;
     // A looping loop adapter's pass states of a chunk's columns, on a rank that runs its core, and
@@ -3125,7 +3130,8 @@ struct Executor::Impl {
             }
             rank.kv_visited =
                 DeviceBuffer(ops::kv_stream_visited_bytes(static_cast<std::int32_t>(pages)));
-            memory.ranks[rank.rank].workspace_bytes += rank.kv_visited.bytes;
+            rank.kv_staged_pages = DeviceBuffer(sizeof(int));
+            memory.ranks[rank.rank].workspace_bytes += rank.kv_visited.bytes + sizeof(int);
         }
     }
 
@@ -5164,8 +5170,24 @@ struct Executor::Impl {
             if (selective_stage() && n <= selective_stage_max_tokens()) {
                 // The indexer has named the blocks this call reads, so the staging copy takes
                 // only their pages: the host copy already holds the part's own positions.
+                // The previous call's union reaches the ledger here, one call late by design.
+                const int union_pages = rank.kv_staged_pages_seen;
+                if (rank.kv_staged_pages.p != nullptr) {
+                    CUDA_CHECK(cudaMemsetAsync(rank.kv_staged_pages.p, 0, sizeof(int), s));
+                }
                 ops::kv_stream_stage_selected(first, selected, counts, cache, read,
-                                              rank.kv_visited.p, s);
+                                              rank.kv_visited.p, s,
+                                              static_cast<int*>(rank.kv_staged_pages.p));
+                if (rank.kv_staged_pages.p != nullptr) {
+                    CUDA_CHECK(cudaMemcpyAsync(rank.kv_staged_pages_host.data(),
+                                               rank.kv_staged_pages.p, sizeof(int),
+                                               cudaMemcpyDeviceToHost, s));
+                    rank.kv_staged_pages_seen =
+                        *static_cast<const int*>(rank.kv_staged_pages_host.data());
+                }
+                ::ninfer::detail::dispatch_ledger::record(
+                    ::ninfer::detail::dispatch_ledger::Route::KvStage, 3,
+                    static_cast<std::int32_t>(in.first), union_pages, n, 0);
                 rank.kv_staged = nullptr;
                 ::ninfer::detail::dispatch_ledger::record(
                     ::ninfer::detail::dispatch_ledger::Route::KvStage, 2,

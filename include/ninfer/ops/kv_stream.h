@@ -82,10 +82,14 @@ void kv_stream_evict(const KvStreamMap& map, std::int32_t first_block, std::int3
 // them, because the attention addresses exactly the selected positions plus the query's own page.
 // `visited` is a device byte array of `pages` entries and is cleared by this call.
 [[nodiscard]] std::size_t kv_stream_visited_bytes(std::int32_t pages);
+// Copies the pages of a call's prefix that its selected blocks touch from the host copy into the
+// staging copy. `staged_pages`, when not null, receives the number of distinct pages that were
+// copied: the union a call reads, which is what a gate on this path should be set from rather than
+// guessed from its token count.
 void kv_stream_stage_selected(const Tensor& first_position, const Tensor& selected,
                               const Tensor& counts, const PagedKVLayerView& host,
-                              const PagedKVLayerView& staging, void* visited,
-                              cudaStream_t stream);
+                              const PagedKVLayerView& staging, void* visited, cudaStream_t stream,
+                              int* staged_pages = nullptr);
 
 struct KvStreamCounters {
     std::uint64_t calls = 0, lookups = 0, copies = 0;
