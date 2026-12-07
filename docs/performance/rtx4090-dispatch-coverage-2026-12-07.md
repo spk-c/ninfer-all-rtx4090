@@ -1084,6 +1084,27 @@ RAM, experts on the device:
 | `ninfer/00.txt` | 64,898 | 1.875260 | **1.875260** | 3,083 tok/s | 3,117 tok/s |
 | `pg19/00.txt` | 65,484 | 10.387290 | **10.387290** | 3,243 tok/s | 3,283 tok/s |
 
+Each switch alone, against the same corpus (`pg19/00.txt`, 65,484 scored tokens), so that no
+individual route hides behind the bundle:
+
+| arm | mean NLL | PPL |
+|---|---:|---:|
+| base | 2.340583 | 10.387290 |
+| `UNLOCK_LT` | 2.340583 | 10.387290 |
+| `MMQ_TUNE` | 2.340583 | 10.387290 |
+| `MOE_TUNE` | 2.340583 | 10.387290 |
+| `FIXED_TUNE` | 2.340583 | 10.387290 |
+| `SPARSE_TUNE` | 2.340583 | 10.387290 |
+| `SPARSE_STREAM_TUNE` | 2.340583 | 10.387290 |
+| `HC_TUNE` | 2.340583 | 10.387290 |
+| `HC_FUSE` | 2.340583 | 10.387290 |
+
+All nine arms agree to six decimals. That is what these switches are supposed to be — a different tile,
+schedule or fusion for the same arithmetic — so any arm that had moved the number would have been a
+precision change in disguise, and none did. A side effect worth noting: the figure reproduces exactly
+across runs on a machine whose prefill rate had fallen 22%, which is the determinism the protocol wants
+and the reason perplexity is a usable check even when throughput is not.
+
 Identical to six decimals on both domains — 130,382 scored tokens — where the earlier check compared
 logprobs on eval requests. This is the strongest quality evidence the profile has: it does not perturb
 the model's distribution, and it scores 1.1–1.2% faster while doing so. The perplexity tool's own prompt
