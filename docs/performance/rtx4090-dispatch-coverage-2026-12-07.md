@@ -340,15 +340,20 @@ INT8 KV, chunk 4096, DFlash2 K6, text hashes identical inside every case:
 | diverging edit | 199,424 / 659 | 850.9, 859.3 ms | 830.0, 835.5 ms | −3% |
 | unrelated 2,723-token prompt | 0 / 2,723 | 911.1, 922.6 ms | 907.7, 909.5 ms | −1% |
 | return to the original history | 199,936 / 64 | 250.7, 253.7 ms | 225.7, 221.9 ms | **−11.6%** |
+| the same with a 98,450-token displacement (one run per arm) | 199,936 / 64 | 518.1 ms | 484.0 ms | −6.6% |
 
 Two observations matter beyond the staging question. First, a **2,723-token prompt that follows a
 200,000-token session costs 911 ms** — about 3,000 tok/s, against 7,800 tok/s for a cold 200,000
-token prefill — and no switch moves it (907–911 ms with selective staging). That is image
-management, not token work, and it is a fixed cost any cache-heavy agentic session pays when a
-sequence is displaced. Second, the return case reuses 199,936 tokens for 250 ms, but the request
-log's `materialization` block is zero for it, so this was a live reuse of the sequence's own KV
-rather than a restore from a stored image. A genuine evicted-image restore is therefore **still
-unexercised** (roadmap 8.1), and the −11.6% here is a live-hit number.
+token prefill — and no switch moves it. The same prompt against a 98,450-token unrelated history
+costs a normal 12.7 s prefill instead, so the 911 ms is the cost of displacing a long session, not
+of the short prompt. Second, the request log's `materialization` block is **zero for every request
+in both runs**, including the returns, so the 199,936-token reuse comes from the sequence's own
+host KV copy being re-resolved rather than from a stored context image. The return's cost tracks the
+displacement (250 ms after 2,723 tokens, 518 ms after 98,450), which fits that mechanism.
+
+Roadmap 8.1's image store/restore path is therefore **not exercised by this harness**: its triggers
+(multiple concurrent anchors, eviction under pressure, compaction) need a different workload, and
+the −11.6%/−6.6% here are host-KV re-resolution numbers.
 
 ## Task-level effect: a bounded agentic suite
 
