@@ -17,6 +17,7 @@ on "the code looks right".
 | …and no single switch hides inside the bundle | each switch alone, `pg19/00.txt` | nine arms all 2.340583 NLL / 10.387290 PPL | table above |
 | the sampler obeys its laws | `sampling_laws.ps1` | greedy deterministic, seed reproducible, 6/6 distinct at T = 0.9 and 1.5, `top_k = 1` equals greedy | script output |
 | selective KV staging copies exactly what it should | `test_kv_stream.cpp` | the four selected pages staged, nothing else copied, union counter reads 4 | `ninfer_kv_stream_test` |
+| each KV format's cost | same corpus, only `--kv-dtype` changed | fp16 PPL 10.383078, bf16 10.386227 (+0.03%), int8 10.387290 (+0.04%) | table below |
 | the whole suite still passes | `build-unlock/ci/all-tests.ps1` | 268 of 268 | grouped ctest run |
 | the ledger counts launches, not queries | re-measured coverage | MoE totals halve; every other route reproduces | corrected table above |
 
