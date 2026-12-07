@@ -203,11 +203,15 @@ MatrixLaunch select_matrix_launch(int rows, int columns,
         best.blocks = tiles;
     }
     // Which tile the dense product actually took, and whether the measured table or a calibration
-    // route chose it: the profile's "a selected flag is not an executed launch" answer.
-    ::ninfer::detail::dispatch_ledger::record(
-        ::ninfer::detail::dispatch_ledger::Route::MmqMatrix,
-        static_cast<std::uint16_t>(static_cast<int>(type) | (tuned ? 0x8000 : 0)), rows, columns, k,
-        best.J);
+    // route chose it: the profile's "a selected flag is not an executed launch" answer. The
+    // workspace query passes k == 0, and a product of zero depth does not exist (the product
+    // rejects k <= 0), so a record with k == 0 would be a query wearing a launch's clothes.
+    if (k > 0) {
+        ::ninfer::detail::dispatch_ledger::record(
+            ::ninfer::detail::dispatch_ledger::Route::MmqMatrix,
+            static_cast<std::uint16_t>(static_cast<int>(type) | (tuned ? 0x8000 : 0)), rows,
+            columns, k, best.J);
+    }
     return best;
 }
 

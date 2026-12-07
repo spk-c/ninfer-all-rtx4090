@@ -922,6 +922,30 @@ at 32K and 204K, so **int8 streaming is fine and fp16 streaming is not**, at rou
 the resident cost where a two-byte element would explain two. FP16 long context is therefore unusable
 on this path, independent of the draft-width work, which has no FP16 long-context number.
 
+## A corrected route total
+
+The ledger recorded a `MmxMoe` row every time `select_moe_launch` ran, and `moe_matrix_fits_impl` ran it
+too — so every capacity question ("does any tile fit this geometry?") was counted as a launch with one
+column. Selections now announce only for a product, and `select_matrix_launch` no longer records its
+k == 0 workspace query either. Re-measured on the same conditions as the coverage table (8,192-token
+prompt, 32 generated, base profile):
+
+| route | chunk 1024 | chunk 2048 | chunk 4096 |
+|---|---:|---:|---:|
+| `mmq_matrix` | 1,436 | 593 | 891 |
+| `mmq_moe` | **2,352** (was 4,704) | 960 | 1,416 |
+| `moe_fixed` | 784 | 320 | 472 |
+| `hyper_connection` | 812 | 335 | 501 |
+| `sparse_attention` | 292 | 238 | 276 |
+| `unlock_lt` | 648 | 225 | 216 |
+| `kv_read` | 300 | 241 | 280 |
+| `kv_stage` | 256 | 40 | 40 |
+
+Only the MoE total moves — every launch had been recorded twice — while the matrix, fixed-reduction,
+hyper-connection, sparse and LT totals reproduce exactly. The coverage *conclusions* are unaffected
+(which routes run at which width, and that the tuned switch either fires or does not), but the MoE
+count in the tables above is halved and the numbers here supersede it.
+
 ## Chunk width against profile (roadmap 6.1)
 
 Each prefill width engages a different set of tuned routes, so the width and the profile interact.
@@ -960,7 +984,7 @@ Every "off" default here is an opt-in flag, as the roadmap's release gate requir
 | `UNLOCK_LT` alone | tensor-core LT projections | +0.28% at 204K | negligible, no action |
 | `FIXED_TUNE` alone | fixed-reduction variants | **0.0%** at 16K on chunk 1024 (7,305.0 against 7,306.5), and no call at all at chunk 4096 | removed from the candidate profile |
 | `MMQ_TUNE`, `SPARSE_STREAM_TUNE` | quantized matrix / streaming tiles | **zero calls executed** at every chunk width | retired with evidence |
-| `MOE_TUNE` | MoE tile shapes | at chunk 2048 the shape that dominates the ledger (rows 2048, k 512, one column) reads **39 launches** after the fix below, where it read 392 before; isolating the switch over three pairs gives **+4.2%, −1.2%, −4.8%** of prefill (16,384 tokens) with identical decode and draft counts — a spread wider than any effect | no measurable effect, leave off; its call count needs re-deriving from a fresh ledger |
+| `MOE_TUNE` | MoE tile shapes | with the ledger's query inflation removed, the MoE route totals **2,352 launches at chunk 1024 where the earlier table counted 4,704** (each launch was recorded twice, once by the capacity query and once by the launch); isolating the switch over three pairs gives **+4.2%, −1.2%, −4.8%** of prefill (16,384 tokens) with identical decode and draft counts — a spread wider than any effect | no measurable effect, leave off; its call count needs re-deriving from a fresh ledger |
 | selective staging | copies only the pages a call reads | **−25%** on a 57-token incremental turn, neutral on wide calls; union measured at 1 page for decode against hundreds for a chunk | opt-in, token gate stays |
 | store-gain policy | skips an image whose prefix grew little | **−81%** of store time, −53% on a diverging edit, −50% on a return | opt-in |
 | store guard | stops storing when a workload never restores | **−15%** on the return after a displacement | opt-in, threshold 8 |
