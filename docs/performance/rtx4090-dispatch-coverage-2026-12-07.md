@@ -22,6 +22,7 @@ on "the code looks right".
 | speculative decoding is exact for greedy | same three prompts with and without `--spec dflash2` | all three answers identical | `spec_exactness.ps1` |
 | streamed KV is output-neutral | same slice and context, `--kv-resident 8192` against `2048` (streaming confirmed by the engine log) | 2.256461 NLL / 9.549237 PPL in both | table below |
 | the prefix cache is neutral and not stale | same prompt twice, then a changed one | repeat identical, changed prompt differs | `cache_neutrality.ps1` |
+| functional coding | four function-writing tasks, answers executed against their tests | **4/4 pass** | `agentic_grade.py` |
 | the whole suite still passes | `build-unlock/ci/all-tests.ps1` | 268 of 268 | grouped ctest run |
 | the ledger counts launches, not queries | re-measured coverage | MoE totals halve; every other route reproduces | corrected table above |
 
@@ -1263,6 +1264,29 @@ output-neutral; the third differs, so the cache is not answering from a stale en
 in French as asked, which is a small bonus check that the instruction was read and not skipped. (The
 console renders its accented characters as mojibake, an encoding artefact of the capture, not of the
 output.)
+
+## Functional coding, graded by running the code (roadmap 9.2)
+
+The roadmap listed an isolated code executor as 9.2's prerequisite. `bench/ops/agentic_grade.py` is one:
+it asks the server for a function, writes the answer into a fresh temporary directory, and runs the
+task's tests in a child Python process (`-S`, cwd the temporary directory, 6 s timeout) that imports
+the candidate. Nothing reaches the network or the repository.
+
+Four tasks, greedy decoding, on the restarted host:
+
+| task | what it asks for | tests | result |
+|---|---|---|---|
+| `nth_prime` | the n-th prime | 3 | **pass** |
+| `merge_sorted` | merge two sorted lists without `sorted` | 3 | **pass** |
+| `word_counts` | lowercase word counts, punctuation at word ends ignored | 2 | **pass** |
+| `run_lengths` | run-length pairs | 2 | **pass** |
+
+**4 of 4.** The answers are also the shape the prompts asked for — trial division for the primes, a
+two-pointer merge with no sort call, `str.strip(".,!?;:\"'()[]{}")` for the punctuation rule, in-place
+run extension for the pairs — so the score reflects the model's coding rather than a forgiving checker.
+This is the first functional coding measurement on this branch, and it is the metric the roadmap cares
+most about; it is a small suite, and the honest reading is "no functional failure found on four
+representative tasks", not "coding quality measured".
 
 ## Sampling laws (roadmap 9.1)
 

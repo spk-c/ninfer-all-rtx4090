@@ -98,7 +98,9 @@ def grade(task: dict, source: str, timeout: float) -> tuple[bool, str]:
         runner.write_text("\n".join(lines), encoding="utf-8")
         try:
             completed = subprocess.run(
-                [sys.executable, "-I", "-c", "import sys; exec(open(sys.argv[1]).read())", str(runner)],
+                # Running the file (rather than -c or -I) puts its directory on sys.path, which is
+                # what lets it import the candidate; -S keeps site-packages out of the child.
+                [sys.executable, "-S", str(runner)],
                 cwd=workdir,
                 capture_output=True,
                 text=True,
