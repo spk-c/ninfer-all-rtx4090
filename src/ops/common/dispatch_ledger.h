@@ -22,6 +22,8 @@
 //   Route::SparseAttention tag = (page_shift << 8) | split;         a,b,c,d = tokens,group,page_tokens,heads
 //   Route::HyperConnection tag = 1 plain | 2 grouped inject | 3 fused norm+inject;
 //                          a,b,c,d = tokens,hidden,streams,0
+//   Route::KvStage        tag = 1;                        a,b,c,d = first_position,pages,KiB_per_plane,planes
+//   Route::KvRead         tag = 1 pooled | 2 staged;      a,b,c,d = tokens,first_position,page_tokens,heads
 #include <atomic>
 #include <chrono>
 #include <cstddef>
@@ -39,6 +41,8 @@ enum class Route : std::uint16_t {
     MoeFixed,
     SparseAttention,
     HyperConnection,
+    KvStage,
+    KvRead,
     Count,
 };
 
@@ -50,6 +54,8 @@ inline const char* route_name(Route route) noexcept {
     case Route::MoeFixed: return "moe_fixed";
     case Route::SparseAttention: return "sparse_attention";
     case Route::HyperConnection: return "hyper_connection";
+    case Route::KvStage: return "kv_stage";
+    case Route::KvRead: return "kv_read";
     case Route::Count: break;
     }
     return "unknown";

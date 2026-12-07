@@ -168,6 +168,38 @@ further exact-token gates would not change that. The next optimization for this 
 shape-adaptive (a measured band that covers arbitrary widths) or target the incremental path's own
 cost (KV restaging, restore, partial-chunk replay).
 
+## Where the incremental turn's time goes: KV restaging
+
+The ledger now also counts the streamed layers' historical-prefix restage (`stage()`, route
+`kv_stage`) and which read path attention took (route `kv_read`). One run of the cached scenario
+above, chunk 4096, 32,768 resident positions, INT8 KV, `base` arm:
+
+| History | cold prompt_ms | append prompt_ms (57 computed) | diverge prompt_ms (595–659 computed) | restaged in the run |
+|---:|---:|---:|---:|---:|
+| 200,000 | 26,586.7 | 130.9 | 983.7 | 47,682 MiB |
+| 32,768 | 3,929.7 | 57.4 | 228.8 | 780 MiB |
+
+The append turn restages 10 layers × 2 planes × 100,032 KiB ≈ 1.95 GiB plus 61 MiB of scale
+planes; the ledger rows are keyed by first position, so the append (`first=200,007`) and the
+diverging edit (`first=199,424`) are attributable individually. Dropping the history 6.1× drops
+the append turn by 73.5 ms, which values the copy at ~22 GB/s of effective PCIe bandwidth and
+identifies it as the dominant term of an incremental turn.
+
+Why it cannot simply be skipped: the device staging copy is **one buffer shared by every streamed
+layer** (`RankState::kv_staging`), so each layer copies its prefix from the authoritative host
+copy on every wide call — the per-layer reuse guard (`kv_staged_end >= first`) only helps
+consecutive chunks of the same layer. A per-layer staging copy would fix it and costs 10 × 200 MiB
+= 2 GiB of device memory, which the 204,800-position configuration does not have (237 MiB free).
+The narrow pooled path cannot take these calls either: `kv_stream_resolve` needs
+`tokens × 513` slots and the pool has 8,192, so it serves at most 15 queries, and every
+incremental suffix here is wider than that.
+
+So the measured target for roadmap 3.2 is concrete: ~2 GiB per incremental turn, ~22 GB/s, ~73 ms
+at 200K, and the fix is a union-resolve that copies the distinct blocks a call selects instead of
+its whole prefix, falling back to contiguous staging when the union does not fit the pool. That is
+a KV-contract change (compaction table, capture-safe sizing, fallback) and was not attempted in
+this pass.
+
 ## Limitations
 
 * One artifact (IQ4_XS) and one table; the IQ3_S artifact, host/disk expert placement, Vision,

@@ -60,6 +60,11 @@ def describe(route: str, tag: int, a: int, b: int, c: int, d: int) -> dict:
     elif route == "hyper_connection":
         variant = {1: "plain", 2: "grouped_inject", 3: "fused_norm_inject"}.get(tag, str(tag))
         out.update(variant=variant, tokens=a, hidden=b, streams=c, rows=d)
+    elif route == "kv_stage":
+        out.update(first_position=a, pages=b, kib_per_plane=c, plane=d)
+    elif route == "kv_read":
+        out.update(path={1: "pooled", 2: "staged"}.get(tag, str(tag)), tokens=a,
+                   first_position=b, page_tokens=c, kv_heads=d)
     else:
         out.update(tag=tag, a=a, b=b, c=c, d=d)
     return out
@@ -91,7 +96,11 @@ def main(argv: list[str] | None = None) -> int:
     for route in sorted(by_route):
         entries = sorted(by_route[route], key=lambda r: (-r["count"], r["route"]))
         total = sum(r["count"] for r in entries)
-        print(f"== {route}: {len(entries)} distinct decisions, {total} recorded calls")
+        note = ""
+        if route == "kv_stage":
+            kib = sum(r["count"] * r.get("kib_per_plane", 0) for r in entries)
+            note = f", {kib / 1024:,.1f} MiB restaged"
+        print(f"== {route}: {len(entries)} distinct decisions, {total} recorded calls{note}")
         for entry in entries[: args.top]:
             fields = {k: v for k, v in entry.items() if k not in ("route", "count")}
             print(f"   {entry['count']:>10}  " + " ".join(f"{k}={v}" for k, v in fields.items()))

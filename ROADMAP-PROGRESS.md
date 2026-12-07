@@ -149,6 +149,16 @@ per arm): cold is 2.5–3.4% faster for `hc`/`all` (reproducing the 204,000 resu
 append is ~130 ms in every arm (±1.5%); the diverging edit is inside `base`'s own 7% run-to-run
 spread.
 
+**Where the incremental turn's time goes.** The ledger now counts `stage()` restage bytes and the
+attention read path. Append turn (57 computed tokens, 200,000-token history): 130.9 ms and 1.95 GiB
+of KV restaged (10 layers × 2 planes × 100,032 KiB) plus 61 MiB of scale planes. Control at
+32,768-token history: 57.4 ms and ~0.35 GiB — same 57 computed tokens, 6.1× less copying, 73.5 ms
+saved ⇒ ~22 GB/s effective PCIe and restaging as the dominant term. A run at 200K restages
+47,682 MiB in total. Cause: one staging buffer is shared by all streamed layers, so each layer
+rewrites its prefix per wide call; per-layer staging would fix it and needs 2 GiB of device memory,
+which the 204,800 configuration does not have (237 MiB free). The fix is a union-resolve (copy the
+distinct selected blocks, fall back to contiguous staging) — a KV-contract change, not attempted.
+
 **Structural finding — the profile is inert on the cached workload.** Every executing switch gates
 on an exact token count (128/512/1024/2048/4096). A cached turn recomputes an arbitrary remainder:
 57, 659, 2,816 or 2,048 tokens in these runs, all of which the ledger shows as `plain` rather than
@@ -163,11 +173,13 @@ linked against another build tree; the 16K "loss" was not attributable and does 
 
 ## Next actionable steps
 
-1. Make the two winning routes shape-adaptive: measure `HC_FUSE` and the tuned sparse kernel across
+1. Implement the union-resolve for streamed layers (roadmap 3.2): compute the distinct block union
+   a call selects, copy those blocks into the pool, read through the compaction table, and fall back
+   to contiguous staging when the union exceeds the slots. Measured target: replace ~1.95 GiB and
+   ~73 ms per incremental turn at 200K. Needs KV-ops work plus `tests/ops/test_kv_stream.cpp`.
+2. Make the two winning routes shape-adaptive: measure `HC_FUSE` and the tuned sparse kernel across
    the arbitrary widths a cached turn produces (57, 659, 2,048, 2,816 …) and replace the exact-token
    gates with a measured band, or prove the band is not worth it (5.1, 6.2).
-2. Attack the incremental path's own cost: the 57-token append costs ~130 ms and the 659-token
-   divergent turn ~0.86 s with 199,424 cached tokens, so restaging/restore dominates (3.2, 8.1).
 3. Per-replay attribution and request-phase NVTX spans (restore, cold/incremental prompt, draft,
    verify, commit, first visible token) so phase time reconciles with the kernel trace (0.2).
 4. Separate the 16,384-token position effect from the switch effect with more balanced pairs.

@@ -18,6 +18,7 @@
 #include "core/stage_link.h"
 #include "core/tensor_parallel.h"
 #include "core/weight_view.h"
+#include "ops/common/dispatch_ledger.h"
 #include "ninfer/ops/target_logprobs.h"
 #include "models/qwen4_exp/dflash2.h"
 #include "models/dspine/drafter.h"
@@ -3134,6 +3135,15 @@ struct Executor::Impl {
             if (plane.p == nullptr || used == 0) { continue; }
             CUDA_CHECK(cudaMemcpyAsync(rank.kv_staging[i].p, plane.p, plane.bytes / pages * used,
                                        cudaMemcpyDefault, rank.stream));
+            // The historical-prefix restage one streamed layer's plane takes: the device staging
+            // copy is shared by every layer, so each layer copies its prefix from the host copy
+            // again. KiB keeps the value inside the ledger's 32-bit field; one 204,800-position
+            // plane of a layer is 102,400 KiB.
+            ::ninfer::detail::dispatch_ledger::record(
+                ::ninfer::detail::dispatch_ledger::Route::KvStage, 1,
+                static_cast<std::int32_t>(first), static_cast<std::int32_t>(used),
+                static_cast<std::int32_t>(plane.bytes / pages * used / 1024),
+                static_cast<std::int32_t>(i));
         }
         rank.kv_staged = &state;
     }
@@ -5062,6 +5072,13 @@ struct Executor::Impl {
                     rank.block_table.p, paged_count, nk);
         const bool streamed = state.map.table != nullptr;
         const bool pooled_read = streamed && n <= static_cast<std::int32_t>(stream_width);
+        // Whether the attention reads the four-position pool or the staged copy: a wide call
+        // stages its whole prefix, a narrow one resolves only the blocks it selects.
+        ::ninfer::detail::dispatch_ledger::record(
+            ::ninfer::detail::dispatch_ledger::Route::KvRead,
+            static_cast<std::uint16_t>(pooled_read ? 1 : 2), n,
+            static_cast<std::int32_t>(in.first), streamed ? static_cast<std::int32_t>(ops::kKvStreamPageTokens) : 64,
+            nk);
         const auto block       = [](std::uint32_t position) {
             return static_cast<std::int32_t>(position / ops::kKvStreamPageTokens);
         };
