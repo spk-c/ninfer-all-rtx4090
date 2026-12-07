@@ -7,6 +7,7 @@
 #include "core/device_wait.h"
 #include "core/host_pages.h"
 #include "core/file_read_error.h"
+#include "core/nvtx.h"
 #include "core/pinned_memory.h"
 #include "core/startup.h"
 #include "core/tensor_parallel.h"
@@ -3379,6 +3380,10 @@ struct Qwen4ExpCore::Impl {
     void speculative_round(const std::vector<std::shared_ptr<Request>>& batch) {
         auto& executor      = *instance.executor;
         const std::size_t b = batch.size();
+        const bool dflash2 = draft_backend == SpeculativeBackend::DFlash2;
+        const auto category = dflash2 ? nvtx::Category::DFlash : nvtx::Category::Mtp;
+        const nvtx::ScopedRange round_range(
+            dflash2 ? nvtx::Name::DecodeDFlashRound : nvtx::Name::DecodeMtpRound, category, b);
         std::vector<std::uint32_t> sequences;
         std::vector<TokenId> anchors;
         for (const auto& request : batch) {
@@ -3470,8 +3475,13 @@ struct Qwen4ExpCore::Impl {
             std::vector<TokenId> mtp_drafts(mtp_sequences.size() * drafts);
             std::vector<std::uint32_t> mtp_extents(mtp_sequences.size(), steps);
             double draft_seconds = 0.0;
-            mtp_steps = executor.draft(mtp_sequences, mtp_anchors, mtp_drafts, mtp_extents, steps,
-                                       mtp_configs, mtp_lengths, &draft_seconds);
+            {
+                const nvtx::ScopedRange draft_range(
+                    dflash2 ? nvtx::Name::DFlashProposal : nvtx::Name::DecodeMtpDraft, category,
+                    steps);
+                mtp_steps = executor.draft(mtp_sequences, mtp_anchors, mtp_drafts, mtp_extents,
+                                           steps, mtp_configs, mtp_lengths, &draft_seconds);
+            }
             for (std::size_t j = 0, m = 0; j < b; ++j) {
                 if (looked_up[j]) { continue; }
                 std::copy_n(mtp_drafts.begin() + std::ptrdiff_t(m * drafts), drafts,
@@ -3541,7 +3551,12 @@ struct Qwen4ExpCore::Impl {
                 std::vector<TokenId>(proposed.begin() + std::ptrdiff_t(j * k),
                                      proposed.begin() + std::ptrdiff_t(j * k + own)));
         }
-        executor.verify(sequences, tokens, widths);
+        {
+            const nvtx::ScopedRange verify_range(
+                dflash2 ? nvtx::Name::DecodeDFlashTarget : nvtx::Name::DecodeMtpTarget, category,
+                verified_columns);
+            executor.verify(sequences, tokens, widths);
+        }
 
         RankBinding bind(device, executor.head_rank());
         const cudaStream_t stream = executor.head_stream();
@@ -3668,8 +3683,12 @@ struct Qwen4ExpCore::Impl {
             cudaMemcpyAsync(host + b * w, spec_counts.p, b * 4, cudaMemcpyDeviceToHost, stream));
         CUDA_CHECK(cudaMemcpyAsync(host + b * w + b, spec_accepted.p, b * 4, cudaMemcpyDeviceToHost,
                                    stream));
-        CUDA_CHECK(ninfer::wait_for_stream(stream));
-        instance.executor->raise_service_failure();
+        {
+            const nvtx::ScopedRange wait_range(
+                dflash2 ? nvtx::Name::DecodeDFlashWait : nvtx::Name::DecodeMtpWait, category);
+            CUDA_CHECK(ninfer::wait_for_stream(stream));
+            instance.executor->raise_service_failure();
+        }
 
         // The output policy takes its part of each licensed run; the executor then keeps the tokens
         // fed up to the last one taken.
@@ -3775,7 +3794,10 @@ struct Qwen4ExpCore::Impl {
                 committed[j] = std::min(*fewer, kept[j]);
             }
         }
-        executor.commit(sequences, committed);
+        {
+            const nvtx::ScopedRange commit_range(nvtx::Name::EngineCommitOutput, category, b);
+            executor.commit(sequences, committed);
+        }
         // The controller measures the rounds it picked of MTP drafts only: a lookup changes the
         // round's width. The plan prices the rows verified, whatever proposed them.
         if (adapts) {

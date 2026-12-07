@@ -8,6 +8,23 @@ milestone.
 
 ## Handoff review (2026-12-08, starting at `592d4224e`)
 
+- After relinking the updated test bundle, `ninfer_device_profile_test` and
+  `ninfer_device_route_fallback_test` both passed on Windows in 0.30 seconds total.
+- Phase 7.2 now has Qwen4 NVTX ranges around the speculative round, proposal, target
+  verification submission, stream wait and commit submission. These report host intervals;
+  GPU work queued during verification can extend into the wait. No schedule was promoted.
+  The focused `ninfer_qwen4_exp_dflash2_contracts_real` test passed in 24.14 seconds using
+  the primary Heretic IQ4_XS V2 artifact and the local IQ4_NL table. It exercised fixed
+  and adaptive DFlash2, seeded and constrained output, checkpoint reuse and two requests.
+  This is correctness evidence for the instrumented build, not a throughput comparison.
+- Nsight Systems 2026.5.1 captured the same mixed contract fixture with CUDA, NVTX and
+  graph-node tracing. In `build-134/qwen4-spec-handoff.nsys-rep`,
+  `nsys stats -r nvtx_pushpop_sum,nvtx_gpu_proj_sum` reports 97 outer DFlash2 rounds.
+  Host medians were 8.329 ms per round, 1.566 ms for target submission, 5.119 ms
+  in stream wait and 0.190 ms for commit submission. The target's projected GPU
+  span had a 6.698 ms median. Projections may overlap host intervals and these
+  mixed-fixture medians are not additive. The 16K/200K traces for fixed DFlash2
+  and MTP are still needed before choosing an optimization.
 - Both the standalone CLI and Engine enter `calibrate_device_routes`, which removes the
   current device's installed profile before its first measurement. The Engine's explicit
   calibration mode also bypasses disk selection. A sweep can use prerequisite routes measured
