@@ -342,20 +342,32 @@ INT8 KV, chunk 4096, DFlash2 K6, text hashes identical inside every case:
 | return to the original history | 199,936 / 64 | 250.7, 253.7 ms | 225.7, 221.9 ms | **−11.6%** |
 | the same with a 98,450-token displacement (one run per arm) | 199,936 / 64 | 518.1 ms | 484.0 ms | −6.6% |
 
-Two observations matter beyond the staging question. First, a **2,723-token prompt that follows a
-200,000-token session costs 911 ms** — about 3,000 tok/s, against 7,800 tok/s for a cold 200,000
-token prefill — and no switch moves it. The request's own breakdown separates it: prefill 0.318 s,
-decode 0.012 s, **TTFT 0.911 s, total 0.923 s**, with prepare at 2e-5 s. About 0.59 s therefore sits
-outside token work, in admission or state movement. The throughput interval covering that request
-records five device→host state transfers and a 12,238,979,072-byte host-KV footprint where the two
-earlier intervals recorded none; the interval's `state_transfers.d2h.seconds` field is zero, i.e.
-**not instrumented**, so the 0.59 s is attributed to state parking by elimination rather than
-measured directly. The same 2,723-token prompt against a 98,450-token unrelated history costs a
-normal 12.7 s prefill, which is why the cost is read as displacement rather than prompt size.
+**The state store, not the prefill, is the incremental turn's cost.** The engine's
+`state_transfers.*.seconds` fields were always zero because `store_image` and `restore_stored` in
+`qwen4_exp_core.cpp` counted bytes without timing them. Timing both around `store.put` and
+`store.load` makes the field a measurement:
 
-For an agentic session this is a first-class number: any turn that displaces a long history pays
-roughly half a second of state movement before the first token, an order of magnitude more than the
-cache-turn work this report's other sections optimise. Second, the request log's `materialization` block is **zero for every request
+| request (200,000-token history, INT8, chunk 4096) | prefill | TTFT | total | reuse path | reused | TTFT − prefill |
+|---|---:|---:|---:|---|---:|---:|
+| cold 200,000 | 26.639 s | 26.641 s | 26.669 s | `root` | 0 | 0.002 s |
+| append 64 | 0.131 s | 0.136 s | 0.165 s | `private_endpoint` | 200,007 | 0.005 s |
+| diverging edit | 0.620 s | 0.951 s | 0.976 s | `private_long_anchor` | 199,424 | **0.331 s** |
+| unrelated 98,450-token prompt | 12.162 s | 12.893 s | 12.918 s | `root` | 0 | 0.731 s |
+| return to the original history | 0.123 s | 0.589 s | 0.616 s | `private_long_anchor` | 199,936 | **0.466 s** |
+
+With the fields filled, the same intervals report **state d2h 4 transfers / 0.870 s / 9.10 GB** and
+**2 transfers / 0.729 s / 4.55 GB**, and state h2d 1 transfer / 0.096 s / 2.27 GB. So a 200,000
+position session's image store moves about 9 GB at 10–12 GB/s and costs **0.87 s**, against 0.096 s
+to load 2.27 GB back at 24 GB/s. The gaps in the table are those stores: the diverging edit pays
+0.33 s and the return 0.47 s before its first token, while the append pays 5 ms because no store
+runs on it.
+
+Two consequences. First, the incremental turn's latency is dominated by **image stores of the
+previous state**, an order of magnitude more than the prefill work the rest of this report
+optimises — and the stored payload (9 GB) is more than four times the session's nominal 2.05 GB of
+INT8 KV, so what an image contains is worth auditing. Second, the earlier reading of this section
+("attributed to state parking by elimination, seconds not instrumented") is superseded: the
+attribution is now measured. Second, the request log's `materialization` block is **zero for every request
 in both runs**, including the returns, so the 199,936-token reuse comes from the sequence's own
 host KV copy being re-resolved rather than from a stored context image. The return's cost tracks the
 displacement (250 ms after 2,723 tokens, 518 ms after 98,450), which fits that mechanism.

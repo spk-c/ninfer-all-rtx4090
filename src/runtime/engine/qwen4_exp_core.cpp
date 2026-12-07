@@ -1599,15 +1599,21 @@ struct Qwen4ExpCore::Impl {
         auto& executor      = *instance.executor;
         const auto position = at != nullptr ? at->position : executor.position(s);
         if (position != tokens.size()) { return; } // the state holds other tokens
+        // The store moves the image out of device memory; timing it is what makes the
+        // telemetry's state d2h seconds a measurement instead of a zero.
+        const auto store_started = Clock::now();
         const auto bytes = store.put(
             tokens, media, path, position,
             [&](std::span<std::byte* const> pages, std::size_t page_bytes) {
                 return executor.save_image(s, at, pages, page_bytes);
             });
+        const double store_seconds =
+            std::chrono::duration<double>(Clock::now() - store_started).count();
         if (!bytes) { return; }
         std::lock_guard lock(stats_mutex);
         stats.state_d2h_count += 1;
         stats.state_d2h_bytes += *bytes;
+        stats.state_d2h_seconds += store_seconds;
         stats.host_kv_occupied_bytes = store.host_used();
     }
 
@@ -1631,14 +1637,19 @@ struct Qwen4ExpCore::Impl {
     bool restore_stored(std::uint32_t s, const std::vector<TokenId>& tokens,
                         const std::vector<MediaMark>& media) {
         auto& executor   = *instance.executor;
+        // Mirror of the store's timing: the load moves the image back into device memory.
+        const auto load_started = Clock::now();
         const auto bytes = store.load(
             tokens, media,
             [&](const models::qwen4_exp::SequenceImage& header, std::span<std::byte* const> pages,
                 std::size_t page_bytes) { executor.load_image(s, header, pages, page_bytes); });
+        const double load_seconds =
+            std::chrono::duration<double>(Clock::now() - load_started).count();
         if (!bytes) { return false; }
         std::lock_guard lock(stats_mutex);
         stats.state_h2d_count += 1;
         stats.state_h2d_bytes += *bytes;
+        stats.state_h2d_seconds += load_seconds;
         stats.host_kv_occupied_bytes = store.host_used();
         return true;
     }
