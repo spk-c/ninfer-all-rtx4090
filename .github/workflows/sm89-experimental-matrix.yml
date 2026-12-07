@@ -1,0 +1,40 @@
+name: SM89 experimental build matrix
+
+on:
+  push:
+    branches: ['perf/sm89-tensor-unlock']
+    paths:
+      - '.github/workflows/sm89-experimental-matrix.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sm89-experimental-matrix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/perf/sm89-tensor-unlock'
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ['12.9.2', '13.4.3']
+    uses: ./.github/workflows/ci-cuda-sm89.yml
+    with:
+      cuda: ${{ matrix.cuda }}
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+
+  windows:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/perf/sm89-tensor-unlock'
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ['12.9.2', '13.4.3']
+    uses: ./.github/workflows/sm89-experimental-windows.yml
+    with:
+      cuda: ${{ matrix.cuda }}
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}

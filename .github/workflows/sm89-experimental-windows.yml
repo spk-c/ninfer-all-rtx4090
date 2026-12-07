@@ -1,0 +1,166 @@
+name: SM89 experimental Windows validation
+
+on:
+  workflow_call:
+    inputs:
+      cuda:
+        type: string
+        required: true
+    secrets:
+      HF_BUILD_CACHE_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  objects:
+    name: Windows CUDA ${{ inputs.cuda }} SM89 objects ${{ matrix.shard }}
+    runs-on: windows-2022
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [0, 1, 2, 3]
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 1800Mi
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: 'true'
+      CCACHE_COMPRESSLEVEL: '5'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/windows-sm89
+        with:
+          cuda: ${{ inputs.cuda }}
+          testing: 'ON'
+          hf-cache-token: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+      - name: Restore compatible release compiler objects (optional)
+        env:
+          HF_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+          CUDA_VERSION: ${{ inputs.cuda }}
+          SHARD: ${{ matrix.shard }}
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          if (-not $env:HF_TOKEN) { exit 0 }
+          python .github/scripts/hf-build-cache.py restore --optional --directory "$env:CCACHE_DIR" --family "rtx4090-windows-cuda$env:CUDA_VERSION-sm89-v1-shard-$env:SHARD" --source-ref refs/heads/master
+          if ($LASTEXITCODE -ne 0) { throw 'Optional cache restore failed' }
+      - name: Compile full-graph object subset
+        timeout-minutes: 305
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          ccache --zero-stats
+          python .github/scripts/run-cached-build.py --log build-release/build.log --timeout-seconds 18000 -- python .github/scripts/build-object-shard.py --ci --build build-release --shard $env:SHARD --count 4 --jobs 2
+          if ($LASTEXITCODE -ne 0) { throw 'Object compilation failed' }
+      - name: Pack exact-revision object subset
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHA: ${{ github.sha }}
+        run: |
+          python .github/scripts/rtx4090-shard-cache.py pack --ci --source .cache/objects --objects build-release/object-shard.json --output ci-handoff/cache.zip --revision $env:SHA --shard $env:SHARD --count 4
+          if ($LASTEXITCODE -ne 0) { throw 'Shard pack failed' }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: experimental-win-${{ inputs.cuda }}-objects-${{ matrix.shard }}
+          path: ci-handoff/cache.zip
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 5
+      - name: Preserve compiler logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: experimental-win-${{ inputs.cuda }}-logs-${{ matrix.shard }}
+          path: |
+            build-release/*.log
+            build-release/.ninja_log
+            build-release/object-shard.json
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  link:
+    name: Windows CUDA ${{ inputs.cuda }} SM89 link and CTest
+    needs: objects
+    runs-on: windows-2022
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/objects
+      CCACHE_MAXSIZE: 8Gi
+      CCACHE_COMPILERCHECK: content
+      CCACHE_DEPEND: 'true'
+      CCACHE_COMPRESSLEVEL: '5'
+      HF_HUB_DISABLE_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/windows-sm89
+        with:
+          cuda: ${{ inputs.cuda }}
+          testing: 'ON'
+          hf-cache-token: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: experimental-win-${{ inputs.cuda }}-objects-*
+          path: incoming-shards
+      - name: Verify source revision and full object graph
+        env:
+          CUDA_VERSION: ${{ inputs.cuda }}
+          SHA: ${{ github.sha }}
+        run: |
+          foreach ($i in 0..3) {
+            Rename-Item "incoming-shards/experimental-win-$env:CUDA_VERSION-objects-$i" "rtx4090-objects-$i"
+          }
+          python .github/scripts/rtx4090-shard-cache.py restore --ci --input incoming-shards --dest .cache/objects --build build-release --revision $env:SHA --count 4
+          if ($LASTEXITCODE -ne 0) { throw 'Shard restore failed' }
+          Remove-Item -Recurse -Force incoming-shards
+      - name: Build all programs and tests
+        timeout-minutes: 280
+        run: |
+          python -m pip install --disable-pip-version-check pytest jinja2 numpy safetensors
+          if ($LASTEXITCODE -ne 0) { throw 'Test dependencies unavailable' }
+          ccache --zero-stats
+          python .github/scripts/run-cached-build.py --log build-release/build.log --timeout-seconds 16200 -- cmake --build build-release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw 'Full native build failed' }
+          python .github/scripts/rtx4090-shard-cache.py check-hits --minimum 40
+          if ($LASTEXITCODE -ne 0) { throw 'Compiler-cache handoff not reused' }
+      - name: Verify executable loader and run CTest
+        timeout-minutes: 25
+        run: |
+          $testProgram=Join-Path $pwd 'build-release/tests/ninfer_tests.exe'
+          $savedPath=$env:PATH
+          try {
+            $env:PATH="$env:SystemRoot\System32;$env:SystemRoot"
+            & $testProgram --list | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw 'Test bundle cannot start without Toolkit on PATH' }
+          } finally {
+            $env:PATH=$savedPath
+          }
+          ctest --test-dir build-release --parallel 2 --output-on-failure --output-junit build-release/ctest.xml
+          if ($LASTEXITCODE -ne 0) { throw 'CTest failed' }
+      - name: Preserve build and test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: experimental-win-${{ inputs.cuda }}-link-logs
+          path: |
+            build-release/*.log
+            build-release/.ninja_log
+            build-release/ctest.xml
+            build-release/Testing/Temporary/LastTest.log
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
