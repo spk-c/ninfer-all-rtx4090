@@ -432,9 +432,16 @@ On the bounded agentic suite (six tasks, 146,315-token first prompt, two rounds 
 policy gives 34.78 s against 34.12 s, **−1.9%**, with 6/6 submitted and 30 tool calls in both. The
 effect is smaller there because each task's turns are shorter and its stores cheaper in proportion.
 
+A twenty-turn append loop (200,000-token history, +64 tokens a turn) shows **no difference**: both
+settings compute 57 tokens per turn and take 130 ms of prefill, 2.60 s of prompt time over the loop
+for `gain 0` and 2.61 s for `gain 1024`. In a continuous session one live slot serves every turn,
+so no image lookup and no per-turn store is on the turn's path at all. The policy's benefit is
+therefore confined to traffic that **displaces or branches** — exactly the diverging edit and the
+return above — and it costs nothing in a steady loop.
+
 The default stays 0. What it would take to change: a multi-turn trace with media, concurrent
 sessions, and restore-heavy behaviour, since a policy that stores fewer images trades store cost for
-recomputation and this evidence covers only text turns on one artifact.
+recomputation and this evidence covers text turns on one artifact.
 
 ## Task-level effect: a bounded agentic suite
 
