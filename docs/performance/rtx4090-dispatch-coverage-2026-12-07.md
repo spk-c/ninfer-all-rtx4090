@@ -1077,6 +1077,15 @@ open-ended runs had not hung; they were working through those two.
 two slow tests named, and `-Slow` to re-run them with a 600 s timeout — so a regression check is one
 command instead of an open-ended suite.
 
+## The three open cells, ready to run
+
+`bench/ops/sm89_pending_cells.ps1` holds the cells this session could not finish, behind the health gate
+the protocol names: it measures the 16,384-token base arm first and stops unless it reads at least
+8,500 tok/s. Then it runs chunk 4,096's three order-balanced pairs, a fresh union distribution with
+selective staging and the ledger writing every second, and the 131,000-token cell's three pairs — each
+run waiting until the card shows under 3 GiB in use. Verified here against a degraded host: it read
+6,964 tok/s and stopped before spending a single cell on it.
+
 ## Blocked cells and their exact prerequisites
 
 Ten months of roadmap cells stay open for reasons outside this host, and each has a concrete missing
