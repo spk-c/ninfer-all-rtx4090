@@ -1009,6 +1009,25 @@ prefill-side calls and a decode step does not reach cuBLAS at all. That matches 
 of "only 3–5 calls per request reach it" and reduces 2.1 to nothing this fork can tune: there is no
 cuBLASLt plan list to key by caller, only a handul of shapes for cuBLAS's own heuristic.
 
+## Sparse-attention geometry, and a tag that could not be decoded (roadmap 3.1)
+
+3.1 asks for the traversal at the widths that actually run. The ledger's `sparse_attention` tag encoded
+the kernel in bits 0–3, the page shift in bits 8+, **and the "writes partials" flag in bit 0** — the same
+bit as the kernel's low bit — so a split call with partials read as kernel 3, which does not exist. That
+made the geometry unreadable: a first pass decoded "page shift 34", which is not a page layout this engine
+has. The flag moved to bit 4, and the same 16,384-token run then reads cleanly:
+
+| tag | shift | kernel | partials | `first` | n | calls |
+|---:|---:|---|---|---|---:|---:|
+| 15,360 | 6 | plain SIMT | no | 19 | 8 | 9 |
+| 15,360 | 6 | plain SIMT | no | 4,096 | 8 | 40 |
+| 8,720 | 2 | SIMT | yes | 1…7 | 8 | 20–40 each |
+
+So the attention work in this workload is **8-row calls**: verification rows over the four-position pool
+(shift 2, split with a merge, 200 calls) and the same eight rows over staged 64-position pages (shift 6, no
+split). No prompt-chunk attention reaches these kernels at all, which is why the earlier "wide calls"
+description did not match what the ledger held.
+
 ## The 131,000-token cell re-measured on the restarted host
 
 Three order-balanced pairs, base against `winner`, chunk 4,096, 32 generated:

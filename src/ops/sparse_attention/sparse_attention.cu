@@ -1078,15 +1078,16 @@ void launch_group(const __nv_bfloat16* q, const int* first, const int* selected,
                   const KvPlanes& planes, const std::int32_t* table, float scale,
                   std::int32_t tokens, float* partial, __nv_bfloat16* out, cudaStream_t stream) {
     const int q_heads = planes.heads * Group;
-    // Which kernel this call launched, over which page layout and split. Shift 6 is the staged
-    // 64-position pages a wide prompt reads; Shift 2 the four-position pool a decode or
-    // verification call reads. High nibble: 0 SIMT, 8 the switch's tuned SIMT, 4 tensor cores,
-    // 2 the split SIMT plus its merge. Recorded per launch, so a captured graph counts once per
-    // capture rather than once per replay.
+    // Which kernel this call launched, over which page layout, and whether it wrote partial
+    // softmaxes. Bits 0-3 hold the kernel (0 SIMT, 8 the switch's tuned SIMT, 4 tensor cores, 2 the
+    // split SIMT plus its merge), bit 4 says a merge follows, bits 8-11 the page shift. The partial
+    // flag used to share bit 0 with the kernel code, so a split call with partials read as kernel 3
+    // and could not be told from a kernel that does not exist. Recorded per launch, so a captured
+    // graph counts once per capture rather than once per replay.
     const auto note = [&](int kernel) {
         ::ninfer::detail::dispatch_ledger::record(
             ::ninfer::detail::dispatch_ledger::Route::SparseAttention,
-            static_cast<std::uint16_t>(kernel | (Shift << 8) | (partial == nullptr ? 0 : 1)),
+            static_cast<std::uint16_t>(kernel | (partial == nullptr ? 0 : 0x10) | (Shift << 8)),
             tokens, Group, Shift == 6 ? 64 : 4, planes.heads);
     };
     if constexpr (Group == 8 && Storage == KvCacheStorage::Int8Group64 && (Shift == 6 || Shift == 2)) {
