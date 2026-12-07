@@ -890,6 +890,7 @@ struct Qwen4ExpCore::Impl {
     const std::uint32_t drafts; // MTP drafts a speculative round proposes; 0 without speculation
     // The drafter this Engine resolved (MTP, DFlash2 or DSpine), reported with each round's stats.
     const SpeculativeBackend draft_backend;
+    const std::uint32_t max_concurrency; // what the server admits: one request keeps the wider round
     const std::uint32_t lookup_ngram; // --lookup-ngram: tokens a context lookup matches; 0 is off
     const std::uint32_t lookup_drafts; // the most drafts a context lookup proposes a round
     const std::uint32_t verify_drafts; // the most drafts a round verifies: the wider of the two
@@ -991,6 +992,7 @@ struct Qwen4ExpCore::Impl {
           structured_output(options.structured_output),
           reuse_prefixes(options.context_cache.enabled), drafts(i.executor->draft_tokens()),
           draft_backend(options.speculative.backend),
+          max_concurrency(options.max_concurrency),
           lookup_ngram(options.speculative.lookup_ngram),
           lookup_drafts(i.executor->options().lookup_tokens),
           verify_drafts(i.executor->verify_tokens()),
@@ -3388,7 +3390,13 @@ struct Qwen4ExpCore::Impl {
         // has: a 128-token reply pays a wider round (328 against 336 ms measured) and a 32-token one
         // does not (120 against 118). A lone request with a known-bounded reply therefore takes the
         // widest window it can repay; NINFER_MTP_REPLY_WIDTH=1 enables the choice.
-        if (!adapts && b == 1 && reply_width_policy() && batch[0]->reply_tokens > 0) {
+        // A server that admits several requests cannot keep the choice: a lone first round widens
+        // before its peer joins, and the wider round then serves a batch whose rows the automatic
+        // width already covers (measured: 66 drafts against 70 with the peer present, and 3.5%
+        // slower overall). The choice is for a single-request server, which is what --max-concurrency
+        // 1 declares.
+        if (!adapts && b == 1 && max_concurrency == 1 && reply_width_policy() &&
+            batch[0]->reply_tokens > 0) {
             const std::uint32_t widest = batch[0]->reply_tokens >= kLongReplyTokens ? 7U : 6U;
             steps = std::clamp(std::min(widest, drafts), 1U, drafts);
         }

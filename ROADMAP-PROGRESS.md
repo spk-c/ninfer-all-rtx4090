@@ -309,9 +309,15 @@ drafted against 114) for 237.6 ms against 242.5, and a 256-token reply runs 601.
 Two alternative rules were implemented and measured: the budget still remaining agrees inside the
 1.5% spread (116.3 / 325.8 ms), while widening only after 32 tokens of output drafted exactly what
 fixed 6 drafts (162) because its gate never fires before a 128-token reply is spent, and gives only
-1%. Both were reverted; the whole-budget rule stays. Opt-in because its premise is that the requested
-budget predicts the reply (a short answer to a large request pays the width-7 penalty, at most 1.5%
-measured), and concurrency above one is uncovered.
+1%. Both were reverted; the whole-budget rule stays.
+
+A **concurrent server must not use it**: two requests at once to `--max-concurrency 2` made the lone
+first round widen before its peer joined (66 drafted against 70, 128.7/129.9 ms against 124.5/124.4).
+The choice is now gated on `--max-concurrency 1`; under the gate the same pair is identical to
+policy-off (70/70, 124.3/125.4 ms) and a single request still widens (175 drafted) for 322.4 ms at
+128 tokens. Opt-in because its premise is that the requested budget predicts the reply (a short
+answer to a large request pays the width-7 penalty, at most 1.5% measured), and another artifact is
+uncovered.
 
 ### Read-only throughput probe (1.1, partial)
 

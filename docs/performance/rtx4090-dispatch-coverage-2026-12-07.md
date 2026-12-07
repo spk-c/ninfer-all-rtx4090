@@ -686,10 +686,17 @@ drafts — because the 32-token gate and the 96-token budget test are never both
 is spent, so it delivers only the 1% a mixed-width round gives. Both alternatives were reverted
 rather than kept as untested code paths.
 
+**A server that admits concurrent requests must not use it.** Two requests sent at once to a
+`--max-concurrency 2` server (7,380-token prompts, 64 tokens each) showed the lone first round
+widening before its peer joined: 66 drafted against 70 with the policy off, and 128.7/129.9 ms
+against 124.5/124.4. The choice is now gated on `--max-concurrency 1`, and the same pair under the
+gate is identical to the policy-off run — 70/70 drafted, 124.3/125.4 ms — while a single request on
+a single-request server still widens (175 drafted) for **322.4 ms** at 128 tokens.
+
 The policy is left **opt-in**: its premise is that the requested budget predicts the reply, so a
 caller who asks for thousands of tokens and gets a thirty-token answer pays the width-7 penalty on
-that answer — 1.5% at worst here, and nothing at 64 tokens — and neither concurrency above one nor
-another artifact has been covered.
+that answer — 1.5% at worst here, and nothing at 64 tokens — and another artifact has not been
+covered.
 
 ## Route decision table
 
