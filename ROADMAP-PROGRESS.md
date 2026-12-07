@@ -622,6 +622,16 @@ against winner 8,264.1/8,314.4/8,481.5/9,072.8/8,121.2/8,179.5 — **median +3.3
 with deltas +3.43, −6.69, +2.31, +6.30, +3.24, +4.12. Together with the 16,384 cell (+3.38%, 6/6) the
 candidate profile now has two clean lengths and twelve paired runs.
 
+### An uncommitted roadmap edit is in the tree, and is left untouched
+
+`ROADMAP.md` carries one uncommitted change that this session did not make: in the "Vision and
+endurance" row, *"Run a 2 h screen then ≥24 h finalist soak per OS"* is replaced by *"Run a single 1 h
+finalist stability test per OS (no separate 2 h screen or 24 h soak required)"*. It is preserved exactly
+as found — not reverted and not committed — because the roadmap is the owner's document and the change
+alters an acceptance requirement. The endurance cell is therefore still recorded as blocked on external
+conditions in this report, which is what the committed roadmap asks for; whoever made the edit can decide
+whether to commit it.
+
 ### Restarted and healthy: all three open cells measured
 
 The host came back from a restart healthy — the gate read **8,555 tok/s**, and the cells read base arms of
