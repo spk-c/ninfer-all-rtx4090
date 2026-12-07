@@ -328,6 +328,34 @@ quality gate asks for this class of change, but it covers only these routes at t
 zero-coverage switches cannot be judged by it, and no corpus perplexity, sampling distribution,
 tool-call or agentic-task quality was measured.
 
+## Route decision table
+
+Every row is this artifact, this table, chunk 4096 unless stated, DFlash2 K6, one RTX 4090, Windows
+WDDM, CUDA 13.4. "Effect" is a prefill-rate delta against the same-binary `base` arm; decode rate,
+draft counts and greedy text were unchanged in every cell unless noted.
+
+| Route | Coverage | Measured effect | Evidence | Disposition |
+|---|---|---|---|---|
+| `HC_FUSE` (T=2048/4096) | executes | **+2.97%** at 204,000 | 2 order-reversed rounds | candidate, opt-in |
+| `HC_FUSE` (T=1024) | executes | **+1.25%** at 16,384, chunk 1024 | 4 balanced pairs | candidate, opt-in |
+| `SPARSE_TUNE` | executes at the chunk width | **+1.19%** at 204,000 | 2 rounds | candidate, opt-in |
+| `FIXED_TUNE` | executes at T≤1024 | **0.0%** at 16,384, chunk 1024 | 2 pairs | executes, no gain: leave off |
+| `UNLOCK_LT` | 3–5 calls per request | +0.28% at 204,000 (inside noise) | 2 rounds | no value at this volume: leave off |
+| `HC_TUNE` | executes at T=1024/2048 | not isolated | — | unmeasured: leave off |
+| `MOE_TUNE` | only at chunk 512/2048 | not isolated | — | unmeasured: leave off |
+| `MMQ_TUNE` | **zero** at every width | — | ledger, 3 chunk widths | retire from the profile |
+| `SPARSE_STREAM_TUNE` | **zero** at every width | — | ledger, 3 chunk widths | retire from the profile |
+| `NINFER_KV_SELECTIVE_STAGE` (≤1,024 tokens) | the staged read path | **−25%** on a 57-token incremental turn; nothing reproducible on cold prefill or 2,816-token spans | 5 vs 2 runs | candidate, opt-in |
+| `winner` = FIXED+SPARSE+HC_TUNE+HC_FUSE, with selective staging | — | **+3.95%** at 16,384 and **+3.1%** at 204,000 (chunk 4096) | 6 pairs / 2 rounds | candidate profile, opt-in |
+
+Quality: teacher-forced logprobs are bit-identical between `base` and the executing switches at
+164,358 and 198,918 templated prompt tokens (chunk 4096) and 159,088 (chunk 1024); the selective
+staging cells match response hashes exactly after the mapping fix.
+
+Missing cells that block any default change: Linux and CUDA 12.9, a stock (not unlocked) 4090,
+Vision and restored images, FP16/rotated/NVFP4 caches at long context, tensor parallelism,
+concurrency above one, 24-hour endurance, energy, and the agentic/human-eval task suite.
+
 ## Limitations
 
 * One artifact (IQ4_XS) and one table; the IQ3_S artifact, host/disk expert placement, Vision,

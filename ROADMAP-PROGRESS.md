@@ -233,6 +233,22 @@ linked against another build tree; the 16K "loss" was not attributable and does 
 `ninfer_hyper_connection_test`, `ninfer_kv_stream_test` and `ninfer_wide_math_test` pass after the
 gate change (27.8 s total); the tree builds at 1,860/1,860 targets.
 
+### Route decision table (this session's evidence)
+
+| Route | Coverage | Effect | Disposition |
+|---|---|---|---|
+| `HC_FUSE` | executes | +2.97% at 204K; +1.25% at 16K/chunk 1024 | candidate, opt-in |
+| `SPARSE_TUNE` | executes | +1.19% at 204K | candidate, opt-in |
+| `FIXED_TUNE` | executes at T≤1024 | **0.0%** at 16K/chunk 1024 | leave off (no gain) |
+| `UNLOCK_LT` | 3–5 calls/request | +0.28% (noise) | leave off |
+| `HC_TUNE`, `MOE_TUNE` | execute in narrow cells | not isolated | leave off, unmeasured |
+| `MMQ_TUNE`, `SPARSE_STREAM_TUNE` | **zero** | — | retire |
+| selective staging (≤1,024 tok) | staged read path | −25% on a 57-token incremental turn | candidate, opt-in |
+| `winner` + selective staging | — | +3.95% at 16K, +3.1% at 204K (chunk 4096) | candidate profile |
+
+Blocking a default: Linux/12.9, stock card, Vision/restore, other caches at long context, TP,
+concurrency > 1, endurance, energy, and the agentic task suite.
+
 ## Next actionable steps
 
 1. Qualify selective staging (roadmap 3.2) beyond INT8/DFlash2: BF16 and FP16 caches, MTP widths,
