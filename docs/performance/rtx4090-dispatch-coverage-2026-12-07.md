@@ -1346,6 +1346,27 @@ depend on whether a drafter proposed tokens. Three prompts at 48 tokens each is 
 sweep: it shows the accept/reject path is exact, and says nothing about sampled decoding, where
 exactness depends on the acceptance correction and has not been tested here.
 
+## Selective staging is now the default (roadmap 3.2)
+
+The incremental turn is the shape an agentic session actually runs, and the page-selective stage pays
+there. Three order-balanced pairs, a 64-token increment over a 200,000-token history, cached prefix
+199,936 tokens:
+
+| pair | selective | contiguous | delta |
+|---|---:|---:|---:|
+| 1 | 515.1 ms | 563.8 ms | **−8.6%** |
+| 2 | 498.8 | 530.3 | **−5.9%** |
+| 3 | 494.7 | 530.5 | **−6.8%** |
+
+Median **6.8% faster**, every pair better, and the corpus perplexity with the path on is 2.256461 /
+9.549237 — the same six decimals as with it off. A run with no environment variable at all now shows
+`kv_stage` tag 2 rows in the ledger (ten calls at each starting block), so the default really does engage
+the path rather than merely being compiled in.
+
+It is therefore on by default, still gated to calls of 1,024 tokens or fewer, and `NINFER_KV_SELECTIVE_STAGE=0`
+pins the contiguous copy. The earlier "−25% on a 57-token turn" figure came from a different cell and is
+superseded by these three pairs on the increment this report's agentic cells use.
+
 ## Streamed KV does not change the answer (roadmap 3.2)
 
 The branch's central memory optimization keeps the sparse-attention KV in pinned host memory with a
@@ -1537,7 +1558,7 @@ draft counts and greedy text were unchanged in every cell unless noted.
 | `MOE_TUNE` | only at chunk 512/2048 | not isolated | — | unmeasured: leave off |
 | `MMQ_TUNE` | **zero** at every width | — | ledger, 3 chunk widths | retire from the profile |
 | `SPARSE_STREAM_TUNE` | **zero** at every width | — | ledger, 3 chunk widths | retire from the profile |
-| `NINFER_KV_SELECTIVE_STAGE` (≤1,024 tokens) | the staged read path | **−25%** on a 57-token incremental turn; nothing reproducible on cold prefill or 2,816-token spans | 5 vs 2 runs | candidate, opt-in |
+| `NINFER_KV_SELECTIVE_STAGE` (≤1,024 tokens) | the staged read path | **now the default**; on a 64-token increment over a 200,000-token history, three order-balanced pairs ran 515.1, 498.8 and 494.7 ms against 563.8, 530.3 and 530.5 ms for the contiguous copy — median **6.8% faster**, PPL identical; nothing reproducible on cold prefill or 2,816-token spans | 5 vs 2 runs | candidate, opt-in |
 | `winner` = FIXED+SPARSE+HC_TUNE+HC_FUSE, with selective staging | — | **+3.95%** at 16,384 and **+3.1%** at 204,000 (chunk 4096) | 6 pairs / 2 rounds | candidate profile, opt-in |
 
 Quality: teacher-forced logprobs are bit-identical between `base` and the executing switches at
