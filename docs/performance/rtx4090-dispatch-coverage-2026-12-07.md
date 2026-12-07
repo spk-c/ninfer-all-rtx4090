@@ -720,6 +720,14 @@ The cost is paid **per prompt chunk**: the same 32,768-token prompt with `--pref
 101.4 to 360.7 ms, while int8 moves only from 8,688 to 9,603 tok/s. Per-chunk, prefix-proportional work
 that fp16 pays and int8 does not is therefore the shape of the defect.
 
+**The penalty is intermittent, and fp16-only.** Three repeats of the same cell — a 32,768-token prompt,
+16 generated tokens, identical configuration, one fresh server each time — give fp16 **185, 137 and
+8,925 tok/s** while int8 gives **8,541, 8,599 and 8,673**. A bisection across eight, twelve, sixteen
+and twenty-four generated tokens shows the same pattern with no monotone trend (8,976 / 402 / 8,945 /
+835), so the requested length is not the variable; the runs themselves are. What is established is a
+failure rate — two of three at this cell, one of three at the eight-token cell, none in the int8
+controls — and a magnitude, roughly fifty times slower when it happens.
+
 **The penalty depends on how many tokens the request generates, and lands in its first-token
 window.** Two more cells, identical prompt (32,768 tokens), format and configuration, differing only
 in the requested generation length, with int8 run as a control at the same length:

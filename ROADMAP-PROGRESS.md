@@ -370,6 +370,15 @@ Twenty consecutive 64-token appends at a 200,000-token history are identical und
 slot serves every turn, so no image lookup or per-turn store is on the turn's path. The policy's
 benefit is confined to traffic that displaces or branches, and it costs nothing in a steady loop.
 
+### FP16 streamed: intermittent, about a third to two thirds of runs
+
+Three repeats of one cell (32,768-token prompt, 16 generated tokens, fresh server each time):
+fp16 **185, 137, 8,925 tok/s**; int8 **8,541, 8,599, 8,673**. A bisection over 8/12/16/24 generated
+tokens gives 8,976 / 402 / 8,945 / 835 — no monotone trend, so the requested length is not the
+variable, the run is. Measured: a failure rate of one to two runs in three at this cell, none in the
+int8 controls, and a magnitude near fifty times slower when it happens. The "depends on generation
+length" reading below is superseded by this.
+
 ### FP16 streamed: the collapse depends on the generation length
 
 | format | generated | first-token window | decode |
