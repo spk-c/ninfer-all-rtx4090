@@ -18,6 +18,11 @@ went wrong, both instructive:
 * Prefill fell from about 8,900 to **2,406 tok/s**: the copy's `cudaStreamSynchronize` sits inside the
   captured graph and serialises it.
 
+The 16 values have a mundane explanation, found at the call sites: the executor passes `run_bank` either
+`call.cached_ids` or `call.missing_ids` — the experts already on the device and those that are not — so a
+single call sees a subset of the routing, and a bank split narrows it further. The counter was therefore
+not wrong about its input; it was counting one slice of the routing.
+
 Both are reverted; the kernel carries a comment saying so, and prefill is back to 9,073 tok/s. The design
 constraint for the next attempt is therefore concrete — a device-side histogram over the right array,
 with no synchronisation in the hot path — instead of an open question.
