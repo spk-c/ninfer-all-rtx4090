@@ -115,7 +115,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done; corpus PPL, sampling laws and agentic quality open |
 | 9.2 Grade functional code and tool-use outcomes | P0 | not started | |
 | 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe`: bf16 ~286 / fp16 ~285–310 / fp16-acc ~299–304 TFLOP/s, s8 ~605–607 TOP/s, all exact; paired ratios bf16/s8 0.514, fp16/s8 0.509; verdict indeterminate without labelled boards; CTest added (skips with 77 without a device) |
-| 1.2 Cache measured capabilities | P1 | not started | |
+| 1.2 Cache measured capabilities | P1 | in progress | `ninfer-calibrate --probe --probe-out PATH` writes the measurement as JSON (device, SMs, clock, per-mode rate/median/spread/checked, paired ratios, verdict and rationale) so a later run can be compared with it; nothing reads it back yet |
 | 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
 | 2.2 Identify limiting instruction/memory level | P2 | not started | |
 | 3.1 Sparse-attention traversal at real widths | P1 | not started | shift-2 T≤7 split and shift-6 wide calls are the two real geometries |
@@ -432,6 +432,14 @@ The read is now event-gated and the ledger records the shape that produced the u
 versus hundreds reading survives either way. The
 ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
+
+### The probe separates the machine from its arithmetic
+
+Roadmap 1.2 now has an artefact: `--probe-out PATH` writes the measurement as JSON. Run during the
+degraded period it still reads **bf16 290.5 TFLOP/s, fp16 290.0, fp16-accumulate 302.7, s8 614.2 TOP/s**
+with every output exact and ratios 0.524/0.490 — the same rates as the morning. So the 22% loss in
+prefill is not in the tensor pipes, which is further evidence that it is machine state rather than the
+engine, and it is the first thing this probe has paid for.
 
 ### The machine has not recovered (confirmed a third time), so measurement stops for now
 

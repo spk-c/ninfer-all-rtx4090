@@ -35,7 +35,7 @@ namespace {
         "usage: %s [--config FILE] [--device N] [--out PATH] [--print] [--repeat N]\n"
         "          [--margin F] [--no-ternary] [--no-groupwise] [--no-nvfp4] [--no-attention]\n"
         "          [--no-linear-attention] [--only PREFIX] [--detail] [--quiet]\n"
-        "          [--probe] [--probe-reference PATH] [--probe-repeat N]\n"
+        "          [--probe] [--probe-reference PATH] [--probe-out PATH] [--probe-repeat N]\n"
         "  Times every route a device profile can steer on this GPU and stores the profile\n"
         "  at PATH (default: $NINFER_DEVICE_PROFILES, else the user cache), stamped with\n"
         "  this build's route catalog. --only limits it to the route keys starting with\n"
@@ -54,6 +54,7 @@ struct Arguments {
     bool quiet = false;
     bool probe = false;                  // rate the arithmetic regime and exit
     std::string probe_reference;         // "<mode> <ordinary> <high>" lines, optional
+    std::string probe_out;               // writes the measurement as JSON, optional
     int probe_repeat = 7;
     ninfer::calibration::CalibrationOptions options;
 };
@@ -93,6 +94,8 @@ Arguments parse_arguments(const std::vector<std::string>& arguments,
             out.probe = true;
         } else if (arg == "--probe-reference") {
             out.probe_reference = value();
+        } else if (arg == "--probe-out") {
+            out.probe_out = value();
         } else if (arg == "--probe-repeat") {
             out.probe_repeat = std::max(3, std::atoi(value()));
         } else if (arg == "--only") {
@@ -144,6 +147,49 @@ int main(int argc, char** argv) {
                 ninfer::calibration::run_throughput_probe(device, arguments.probe_repeat,
                                                           bands);
             std::fputs(ninfer::calibration::format_throughput_probe(probe).c_str(), stdout);
+            // Roadmap 1.2: cache the measurement so a later run on the same card can be compared
+            // with it, and so a labelled board's numbers can be kept beside the probe that made
+            // them. Plain JSON, no schema of its own.
+            if (!arguments.probe_out.empty()) {
+                std::string json = "{";
+                const auto add = [&json](const char* key, const std::string& value, bool comma) {
+                    json += std::string("\"") + key + "\":" + value + (comma ? "," : "");
+                };
+                add("device", "\"" + probe.name + "\"", true);
+                add("multiprocessors", std::to_string(probe.sm_count), true);
+                add("max_clock_mhz", std::to_string(probe.max_clock_mhz), true);
+                std::string modes;
+                for (const auto& mode : probe.modes) {
+                    if (!modes.empty()) { modes += ","; }
+                    char buffer[256];
+                    std::snprintf(buffer, sizeof(buffer),
+                                  "{\"name\":\"%s\",\"rate\":%.6g,\"median_ms\":%.6g,"
+                                  "\"spread\":%.6g,\"checked\":%s}",
+                                  mode.name, mode.rate, mode.median_ms, mode.spread,
+                                  mode.checked ? "true" : "false");
+                    modes += buffer;
+                }
+                add("modes", "[" + modes + "]", true);
+                std::string ratios;
+                for (const auto& ratio : probe.ratios) {
+                    if (!ratios.empty()) { ratios += ","; }
+                    char buffer[192];
+                    std::snprintf(buffer, sizeof(buffer),
+                                  "{\"name\":\"%s\",\"value\":%.6g,\"spread\":%.6g}",
+                                  ratio.name, ratio.value, ratio.spread);
+                    ratios += buffer;
+                }
+                add("ratios", "[" + ratios + "]", true);
+                add("verdict", "\"" + probe.verdict + "\"", true);
+                add("rationale", "\"" + probe.rationale + "\"", false);
+                json += "}\n";
+                std::ofstream file(arguments.probe_out);
+                if (!file) {
+                    throw std::runtime_error("cannot write the probe measurement: " +
+                                             arguments.probe_out);
+                }
+                file << json;
+            }
             return 0;
         }
         cudaDeviceProp properties{};

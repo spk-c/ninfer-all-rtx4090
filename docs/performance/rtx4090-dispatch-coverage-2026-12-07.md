@@ -587,6 +587,15 @@ construction**: a classification needs labelled stock and high-rate boards, and
 when it lies clear of both bands and refusing every other case. Without labels the probe cannot and
 must not route a card; it reports what it measured and leaves the stock plan in place.
 
+`--probe-out PATH` now writes the measurement as plain JSON — device, SM count, clock, every mode
+with its rate, median, spread and result check, the paired ratios, and the verdict with its rationale —
+so a later run on the same card can be compared with it and a labelled board's numbers can be kept
+beside the probe that produced them (roadmap 1.2).
+
+That artefact also separates this host's slow afternoon from its arithmetic: during the degraded
+period the probe still reads **bf16 290.5 TFLOP/s and s8 614.2 TOP/s** with exact outputs, the same
+rates as the morning, so the 22% loss in prefill is not in the tensor pipes.
+
 Dispersion is the weak point of the number, not of the check. On an idle host the same probe reports
 1.6–6.7% across the four modes, while runs taken beside builds and benchmarks reported 5–17%: the
 spread tracks competing load and clock movement on the stock 450 W limit, not the measurement
