@@ -344,9 +344,18 @@ INT8 KV, chunk 4096, DFlash2 K6, text hashes identical inside every case:
 
 Two observations matter beyond the staging question. First, a **2,723-token prompt that follows a
 200,000-token session costs 911 ms** — about 3,000 tok/s, against 7,800 tok/s for a cold 200,000
-token prefill — and no switch moves it. The same prompt against a 98,450-token unrelated history
-costs a normal 12.7 s prefill instead, so the 911 ms is the cost of displacing a long session, not
-of the short prompt. Second, the request log's `materialization` block is **zero for every request
+token prefill — and no switch moves it. The request's own breakdown separates it: prefill 0.318 s,
+decode 0.012 s, **TTFT 0.911 s, total 0.923 s**, with prepare at 2e-5 s. About 0.59 s therefore sits
+outside token work, in admission or state movement. The throughput interval covering that request
+records five device→host state transfers and a 12,238,979,072-byte host-KV footprint where the two
+earlier intervals recorded none; the interval's `state_transfers.d2h.seconds` field is zero, i.e.
+**not instrumented**, so the 0.59 s is attributed to state parking by elimination rather than
+measured directly. The same 2,723-token prompt against a 98,450-token unrelated history costs a
+normal 12.7 s prefill, which is why the cost is read as displacement rather than prompt size.
+
+For an agentic session this is a first-class number: any turn that displaces a long history pays
+roughly half a second of state movement before the first token, an order of magnitude more than the
+cache-turn work this report's other sections optimise. Second, the request log's `materialization` block is **zero for every request
 in both runs**, including the returns, so the 199,936-token reuse comes from the sequence's own
 host KV copy being re-resolved rather than from a stored context image. The return's cost tracks the
 displacement (250 ms after 2,723 tokens, 518 ms after 98,450), which fits that mechanism.

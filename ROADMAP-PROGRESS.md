@@ -238,6 +238,10 @@ gate change (27.8 s total); the tree builds at 1,860/1,860 targets.
 Two runs per arm at a 200,000-token history, INT8, chunk 4096: append 131.2 / 132.0 → 98.5 / 97.7 ms
 (−25%), return to the original history after a divergent edit and an unrelated prompt 250.7 / 253.7
 → 225.7 / 221.9 ms (−11.6%), diverging edit −3%, cold and a fresh 2,723-token prompt unchanged.
+The displace request's own breakdown: prefill 0.318 s, decode 0.012 s, TTFT **0.911 s**, total
+0.923 s, prepare 2e-5 s — about **0.59 s outside token work**. The throughput interval over it shows
+five state d2h transfers and a 12.2 GB host-KV footprint where earlier intervals show none, but
+`state_transfers.d2h.seconds` is zero (not instrumented), so this is attribution by elimination.
 A 98,450-token displacement raises the return to 518.1 / 484.0 ms (−6.6% selective), and
 `materialization` stays zero for **every** request in both runs, so the reuse is the sequence's own
 host KV being re-resolved, not a stored image. Roadmap 8.1's store/restore path is not triggered by
