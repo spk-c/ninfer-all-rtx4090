@@ -679,6 +679,20 @@ The eighth was `ninfer_throughput_probe_test`, which failed again under parallel
 measurement was the one call the earlier hardening had not wrapped, so all four of its measurements now retry;
 the group then passed with only the four timeouts.
 
+**All seven slow tests pass when given time**, each measured once in this run:
+
+| test | time |
+|---|---:|
+| `ninfer_softmax_attention_test` | **441.1 s** |
+| `ninfer_softmax_attention_quantized_depth_test` | 276.7 s |
+| `ninfer_inkling2_kernels_test` | 196.7 s |
+| `ninfer_linear_stq_test` | 189.8 s |
+| `ninfer_context_kv_materialize_test` | 155.4 s |
+| `ninfer_sparse_attention_test` | 113.5 s |
+| `ninfer_softmax_attention_dflash2_test` | 89.9 s |
+
+So the suite is **448 of 448** with a timeout above 441 s; nothing in it fails on its assertions.
+
 ### Gate re-run with every failure named: nothing fails but the two slow tests
 
 The suite runner now names every failure, not only the `***Timeout` and `***Failed` markers, so a run can
