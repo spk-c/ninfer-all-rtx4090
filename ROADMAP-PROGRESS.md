@@ -119,7 +119,7 @@ zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 | 2.1 cuBLASLt plans per caller | P2 | not started | only 3–5 calls per request reach it |
 | 2.2 Identify limiting instruction/memory level | P2 | not started | |
 | 3.1 Sparse-attention traversal at real widths | P1 | not started | shift-2 T≤7 split and shift-6 wide calls are the two real geometries |
-| 3.2 Reduce KV restaging and dual append | P1 | in progress | selective page staging implemented and measured (−47% on the incremental turn); other storages and Vision open |
+| 3.2 Reduce KV restaging and dual append | P1 | in progress | selective page staging implemented, first mapping bug found and fixed; −25% on a 57-token incremental turn, gated to ≤1,024-token calls |
 | 4.1 Schedule routed work by expert histogram | P1 | not started | |
 | 4.2 Format/destination-specific MMQ | P2 | not started | |
 | 5.1 Consume HC gate logits in the up projection | P1 | not started | |
@@ -186,17 +186,23 @@ DFlash2 verification (≤7) does too, but its 57-token append is staged. A DFlas
 sequences (14 tokens) would fit the pool by arithmetic yet is staged because `stream_width` is the
 per-sequence width — unmeasured here (single sequence), recorded for the concurrency work.
 
-**Selective staging implemented (roadmap 3.2).** `kv_stream_stage_selected` stages only the
-pages a call's indexer selection reads, instead of the whole prefix, behind
-`NINFER_KV_SELECTIVE_STAGE` (default off; contiguous copy is the fallback). Measured at a
-200,000-token history, INT8 KV, chunk 4096, DFlash2 K6, two runs per arm: cold prefill 26,629.5 /
-26,761.6 → 25,396.8 / 25,717.7 ms (**−3.5%**), the 57-token append 131.8 / 129.2 → 68.9 / 70.1 ms
-(**−47%**), the 659-token diverging edit 971.6 / 864.2 → 772.7 / 763.9 ms (**−16%**). With MTP:
-29,383.5 / 138.9 / 994.0 → 28,127.1 / 70.7 / 865.2 ms. Generated text and cached counts are
-identical in every pair. The stage also drops the second append into staging, since the host copy
-already holds the part's own positions. Covered by a new case in `tests/ops/test_kv_stream.cpp`
-(selected and own pages staged across all INT8 planes, every other page keeps its sentinel).
-Open: other KV storages, Vision, restored images, pool exhaustion, tensor parallelism.
+**Selective staging implemented (roadmap 3.2), first version wrong, corrected.** The mark kernel
+first shifted a selected entry by the page shift, treating the indexer's output as positions; it
+holds four-position block indices, so a 64-position page is `block >> 4` and the kernel marked a
+quarter of the pages it had to. The op test shared the wrong assumption and passed; the defect
+surfaced when a profile arm combining the switch with the tuned sparse kernel produced a different
+response hash. Isolating the factors showed the switches were innocent.
+
+After the fix (INT8, 200,000-token history, chunk 4096, two runs per arm, text hashes identical):
+cold 26,551.0 / 26,653.6 → 26,998.0 / 27,063.3 ms (**+1.7% slower**), the 57-token append 130.3 /
+131.0 → 97.2 / 99.6 ms (**−25%**), the 659-token diverging edit 938.1 / 867.3 → 837.3 / 840.7 ms
+(−5.5%). The copy is therefore gated to calls of at most 1,024 tokens, which keeps the incremental
+win and removes the wide-chunk loss. The pre-fix numbers (−47% append, −3.5% cold, the MTP and BF16
+rows) are **withdrawn**.
+
+BF16 KV at 32,768 history, chunk 1024: no difference (4,366.1 / 69.7 / 304.2 vs 4,390.5 / 70.9 /
+301.5 ms), as expected for a 512-page prefix. The op test covers all six storages (bf16, int8, fp8,
+rk8v4, nvfp4, fp16) and passes. Open: Vision, restored images, pool exhaustion, tensor parallelism.
 
 **Structural finding — the profile is inert on the cached workload.** Every executing switch gates
 on an exact token count (128/512/1024/2048/4096). A cached turn recomputes an arbitrary remainder:

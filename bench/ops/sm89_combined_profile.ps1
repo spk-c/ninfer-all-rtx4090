@@ -1,9 +1,10 @@
-param([ValidateSet("dflash2","mtp","none")][string]$Spec="dflash2",[ValidateSet("base","lt","mmq","moe","exact","all","exact-moe","exact-lt","exact-mmq","hc","sparse","fixed")][string]$Mode="base",[string]$Lengths="16384",[int]$Chunk=1024,[string]$Round="A",[Parameter(Mandatory=$true)][string]$Runtime,[Parameter(Mandatory=$true)][string]$ModelPath,[Parameter(Mandatory=$true)][string]$NgramPath,[Parameter(Mandatory=$true)][string]$OutputDir)
+param([ValidateSet("dflash2","mtp","none")][string]$Spec="dflash2",[ValidateSet("base","lt","mmq","moe","exact","all","exact-moe","exact-lt","exact-mmq","hc","sparse","fixed","winner")][string]$Mode="base",[string]$Lengths="16384",[int]$Chunk=1024,[string]$Round="A",[switch]$SelectiveStage,[Parameter(Mandatory=$true)][string]$Runtime,[Parameter(Mandatory=$true)][string]$ModelPath,[Parameter(Mandatory=$true)][string]$NgramPath,[Parameter(Mandatory=$true)][string]$OutputDir)
 $ErrorActionPreference='Stop'
 $bin=(Resolve-Path -LiteralPath $Runtime).Path
 $dir=[IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Force $dir | Out-Null
-$tag="$Round-$Spec-$Mode-c$Chunk"
+$selective = if ($SelectiveStage) { '1' } else { '0' }
+$tag="$Round-$Spec-$Mode-c$Chunk-sel$selective"
 $port=18080
 if(Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue){throw 'Benchmark port occupied'}
 if(Get-Process ninfer,ninfer-serve -ErrorAction SilentlyContinue){throw 'Another NInfer process is running; will not stop it'}
@@ -11,6 +12,10 @@ $model=(Resolve-Path -LiteralPath $ModelPath).Path
 $ngram=(Resolve-Path -LiteralPath $NgramPath).Path
 $names=@('UNLOCK_LT','MMQ_TUNE','MOE_TUNE','FIXED_TUNE','SPARSE_TUNE','SPARSE_STREAM_TUNE','HC_TUNE','HC_FUSE')
 $exact=@('FIXED_TUNE','SPARSE_TUNE','SPARSE_STREAM_TUNE','HC_TUNE','HC_FUSE')
+# Every switch the production path was measured to execute (docs/performance/rtx4090-dispatch-coverage-2026-12-07.md).
+# MMQ_TUNE and SPARSE_STREAM_TUNE are absent: no real call shape reaches either, so carrying them
+# in a profile only misdescribes what ran.
+$winner=@('FIXED_TUNE','SPARSE_TUNE','HC_TUNE','HC_FUSE')
 $enabled=switch($Mode){
  'base' {}
  'lt' {'UNLOCK_LT'}
@@ -24,6 +29,7 @@ $enabled=switch($Mode){
  'hc' {'HC_TUNE';'HC_FUSE'}
  'sparse' {'SPARSE_TUNE';'SPARSE_STREAM_TUNE'}
  'fixed' {'FIXED_TUNE'}
+ 'winner' {$winner}
 }
 $settings=@{}
 foreach($name in $names){
@@ -31,6 +37,8 @@ foreach($name in $names){
  [Environment]::SetEnvironmentVariable("NINFER_SM89_$name",$v,'Process')
  $settings[$name]=$v
 }
+[Environment]::SetEnvironmentVariable('NINFER_KV_SELECTIVE_STAGE',$selective,'Process')
+$settings['KV_SELECTIVE_STAGE']=$selective
 $settings|ConvertTo-Json|Set-Content "$dir\$tag.flags.json"
 $argv=@($model,'--ngram-table',$ngram,'--model-id','qwen4-35b-a3b','--host','127.0.0.1','--port',"$port",'--device','0','--max-context','204800','--max-concurrency','1','--prefill-chunk',"$Chunk",'--kv-dtype','int8','--kv-resident','32768','--expert-residency','device','--ngram-residency','ram','--host-cache-mib','20480','--device-profile','auto','--spec',$Spec,'--cuda-graph','--default-max-tokens','256','--default-reasoning-effort','none','--log-level','info','--log-colours','off','--log-stats-panel','off','--request-log-jsonl',"$dir\$tag.requests.jsonl")
 if($Spec -ne 'none'){$argv+=@('--draft-tokens','6','--draft-min-p','0.6')}

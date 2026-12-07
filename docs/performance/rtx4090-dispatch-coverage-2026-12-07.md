@@ -226,33 +226,60 @@ The op has its own case in `tests/ops/test_kv_stream.cpp`: three selected positi
 own page are staged from the host copy across all four INT8 planes, and every other page keeps its
 sentinel.
 
-| History 200,000, chunk 4096, INT8 KV | case | contiguous (2 runs) | selective (2 runs) | change |
+**First measurement was wrong, and the correction matters.** The first version of the mark kernel
+shifted a selected entry by the page shift, treating the indexer's output as positions. It holds
+four-position **block indices** (`select_row` writes `out[b] = b` over blocks in
+`src/ops/qsa_indexer/qsa_indexer.cu:580-592`), so a 64-position page is `block >> (6 − 2)`, and the
+kernel marked a quarter of the pages it had to. The op test agreed with the wrong assumption, so it
+passed; the defect surfaced only when a profile arm combined the switch with the tuned sparse
+kernel and produced a different response hash. Isolating the factors — `base`+selective, and
+`winner`+contiguous — showed the switches were innocent and the staging was not.
+
+Re-measured after the fix (two runs per arm, text hashes identical inside every case):
+
+| History 200,000, chunk 4096, INT8 KV | case | contiguous | selective | change |
 |---|---|---:|---:|---:|
-| DFlash2 K6 | cold 200,000 | 26,629.5, 26,761.6 ms | 25,396.8, 25,717.7 ms | **−3.5%** |
-| DFlash2 K6 | append 64 (57 computed) | 131.8, 129.2 ms | 68.9, 70.1 ms | **−47%** |
-| DFlash2 K6 | diverging edit (659 computed) | 971.6, 864.2 ms | 772.7, 763.9 ms | **−16%** |
-| MTP K6 | cold / append / diverging | 29,383.5 / 138.9 / 994.0 ms | 28,127.1 / 70.7 / 865.2 ms | −4.3% / −49% / −13% |
-| BF16 KV, 32,768 history, chunk 1024 | cold / append / diverging | 4,411.0 / 69.5 / 298.9 ms | 4,194.3 / 52.5 / 262.3 ms | −4.9% / −24% / −12% |
+| DFlash2 K6 | cold 200,000 | 26,551.0, 26,653.6 ms | 26,998.0, 27,063.3 ms | **+1.7% slower** |
+| DFlash2 K6 | append 64 (57 computed) | 130.3, 131.0 ms | 97.2, 99.6 ms | **−25%** |
+| DFlash2 K6 | diverging edit (659 computed) | 938.1, 867.3 ms | 837.3, 840.7 ms | −5.5% |
 
-Every run's generated text is byte-identical inside its case (same SHA-256 of the response text
-across the four DFlash2 runs and across the two MTP runs), and the cached counts are identical
-(200,007 or 199,424 reused tokens), so the change is exact on these paths rather than merely close.
+The earlier table in this report — −3.5% cold, −47% append, −16% diverging, −4.3/−49/−13% with MTP,
+and the BF16 pair — was measured with the under-marking kernel. Those numbers are **withdrawn**:
+they describe a computation that read stale KV pages, and the text identity they reported came from
+a fixture whose 8–32 token continuations did not flip. Only the numbers in the table above, taken
+after the fix with matching response hashes, describe this change.
 
-The cold-prefill gain is the interesting part: it means the union of the pages a 4,096-token chunk
-reads is materially smaller than its prefix, i.e. the indexer's selections are concentrated rather
-than spread over the whole history. That is a property of the indexer worth measuring directly, and
-it is why this change helps long prompts as well as cache turns.
+A wide call's union approaches its prefix, so the copy is now gated to calls of at most 1,024
+tokens: a 4,096-token prompt chunk was 1.7% slower with selective staging. The 2,816-token span a
+diverging edit recomputes was also faster with selective staging (−5%), but it sits above the gate
+and is left on the contiguous path; the threshold is a measured choice between a 57-token win and a
+4,096-token loss, and more cells would place it better.
 
-The BF16 pair covers a second storage with different plane widths and no scale planes in the same
-positions; its response hashes differ from the INT8 run's, which is the cache format's own
-semantics and not this change. Not yet covered: FP16, the rotated and NVFP4 caches, Vision, a
-restored image, pool exhaustion, and `--tensor-parallel`.
+The BF16 pair from the withdrawn table is re-run after the fix and is reported separately below.
+Not yet covered: FP16, the rotated and NVFP4 caches (the op test covers all six storages), Vision,
+a restored image, pool exhaustion, and `--tensor-parallel`.
 
 **Side observation.** A BF16-KV cold prefill of 200,000 tokens at chunk 4096 ran at 819.6 tok/s in
 the throughput line before it was abandoned, against roughly 7,500 tok/s for INT8 at the same
 geometry. One observation under a partially completed request, so it is a pointer for the KV-format
 work rather than a measurement, but the direction is large enough to matter for anyone choosing
 `--kv-dtype bf16` at long context.
+
+### BF16 cache, after the fix
+
+Same harness, 32,768-token history, chunk 1024, BF16 KV, one run per arm on the fixed build:
+
+| case | contiguous | selective | change |
+|---|---:|---:|---:|
+| cold 32,768 | 4,366.1 ms | 4,390.5 ms | +0.6% |
+| append 64 (57 computed) | 69.7 ms | 70.9 ms | +1.7% |
+| diverging edit (595 computed) | 304.2 ms | 301.5 ms | −0.9% |
+
+Response hashes match inside each case. There is no gain here, which fits the mechanism: a
+32,768-token prefix at chunk 1024 is only 512 pages, so the union is nearly the whole prefix and the
+copy has nothing to skip. The pre-fix BF16 numbers in the withdrawn table (−24%/−12%) came from the
+under-marking kernel and are not evidence for this change. BF16 is therefore *unchanged* at this
+cell rather than qualified at 200,000 tokens, where the prefix is large enough for the union to pay.
 
 ## The fused hyper-connection gate at the default chunk width
 

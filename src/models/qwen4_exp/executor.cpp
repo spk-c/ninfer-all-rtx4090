@@ -3134,6 +3134,11 @@ struct Executor::Impl {
     // layer's previous chunk.
     // Selective staging: copy only the pages a call reads rather than its whole prefix. Opt-in
     // while it is being measured; the contiguous copy below stays the default and the fallback.
+    // The union approaches the prefix for a wide call, so the copy is only used up to this many
+    // tokens: measured at 200,000 tokens of history, a 57-token call saved 25% of its turn and a
+    // 659-token call 5%, while a 4,096-token prompt chunk was 1.7% slower than the contiguous
+    // copy.
+    static constexpr std::int32_t kSelectiveStageTokens = 1024;
     static bool selective_stage() {
         static const bool on = [] {
             const char* value = std::getenv("NINFER_KV_SELECTIVE_STAGE");
@@ -5148,7 +5153,7 @@ struct Executor::Impl {
         if (pooled_read) {
             ops::kv_stream_resolve(state.map, first, selected, counts, cache, read, s);
         } else if (streamed) {
-            if (selective_stage()) {
+            if (selective_stage() && n <= kSelectiveStageTokens) {
                 // The indexer has named the blocks this call reads, so the staging copy takes
                 // only their pages: the host copy already holds the part's own positions.
                 ops::kv_stream_stage_selected(first, selected, counts, cache, read,

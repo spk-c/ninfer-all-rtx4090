@@ -293,8 +293,11 @@ __global__ void __launch_bounds__(kResolveThreads)
     const int count    = counts[q];
     const int tail_begin = (position + 1) / kKvStreamPageTokens * kKvStreamPageTokens;
     const int* list      = selected + static_cast<long long>(q) * kTopBlocks;
+    // The selection holds block indices of kKvStreamPageTokens positions, so a page of 2^shift
+    // positions takes block >> (shift - log2(kKvStreamPageTokens)) blocks.
+    const int block_shift = shift - 2;
     for (int i = threadIdx.x; i < count; i += kResolveThreads) {
-        const int page = list[i] >> shift;
+        const int page = list[i] >> block_shift;
         if (page >= 0 && page < pages) { visited[page] = 1; }
     }
     for (int p = tail_begin + static_cast<int>(threadIdx.x); p <= position; p += kResolveThreads) {

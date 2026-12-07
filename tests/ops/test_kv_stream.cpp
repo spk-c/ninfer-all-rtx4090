@@ -394,8 +394,8 @@ int run(KvCacheStorage storage, const Plan& plan, std::uint32_t seed) {
 
 // Selective staging: only the pages a call's selection reads reach the staging copy, and the
 // pages it does not read keep what was there.
-int run_selective_stage(std::uint32_t seed) {
-    Layer layer(KvCacheStorage::Int8Group64, 4096, ops::kv_stream_minimum_slots(1));
+int run_selective_stage(KvCacheStorage storage, std::uint32_t seed) {
+    Layer layer(storage, 4096, ops::kv_stream_minimum_slots(1));
     cudaStream_t stream = nullptr;
     CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     std::mt19937 random(seed);
@@ -409,10 +409,11 @@ int run_selective_stage(std::uint32_t seed) {
         for (std::size_t b = 0; b < count; ++b) { bytes[b] = static_cast<std::uint8_t>(random()); }
         layer.resident[i]->fill(0x5a);
     }
-    // One query reads three selected positions and its own incomplete page.
+    // One query reads three selected blocks -- the selection holds four-position block indices,
+    // so blocks 0, 112 and 512 are pages 0, 7 and 32 -- and its own incomplete page.
     const int position = 4000;
     std::vector<std::int32_t> selection(std::size_t(kTop), 0);
-    const std::vector<std::int32_t> chosen{0, 448, 2048};
+    const std::vector<std::int32_t> chosen{0, 112, 512};
     for (std::size_t i = 0; i < chosen.size(); ++i) { selection[i] = chosen[i]; }
     std::vector<std::int32_t> counts{static_cast<std::int32_t>(chosen.size())};
     std::vector<std::int32_t> first{position};
@@ -457,7 +458,8 @@ int run_selective_stage(std::uint32_t seed) {
         if (failures != 0) { break; }
     }
     CUDA_CHECK(cudaStreamDestroy(stream));
-    std::cout << "selective staging: " << (failures == 0 ? "ok" : "FAILED") << '\n';
+    std::cout << "selective staging " << storage_name(storage) << ": "
+              << (failures == 0 ? "ok" : "FAILED") << '\n';
     return failures;
 }
 
@@ -480,7 +482,12 @@ int main() {
     };
     int failures = 0;
     std::uint32_t seed = 7300;
-    failures += run_selective_stage(seed++);
+    for (const KvCacheStorage storage :
+         {KvCacheStorage::BFloat16, KvCacheStorage::Int8Group64, KvCacheStorage::Fp8E4M3Row256,
+          KvCacheStorage::RotatedInt8KeyInt4ValueGroup64, KvCacheStorage::Nvfp4Group16,
+          KvCacheStorage::Float16}) {
+        failures += run_selective_stage(storage, seed++);
+    }
     for (const KvCacheStorage storage :
          {KvCacheStorage::BFloat16, KvCacheStorage::Int8Group64, KvCacheStorage::Fp8E4M3Row256,
           KvCacheStorage::RotatedInt8KeyInt4ValueGroup64, KvCacheStorage::Nvfp4Group16,
