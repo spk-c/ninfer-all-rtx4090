@@ -1363,6 +1363,12 @@ Median **6.8% faster**, every pair better, and the corpus perplexity with the pa
 `kv_stage` tag 2 rows in the ledger (ten calls at each starting block), so the default really does engage
 the path rather than merely being compiled in.
 
+The gate width was tested rather than assumed: raising `NINFER_KV_SELECTIVE_STAGE_MAX_TOKENS` to 4,608 so
+that 4,096-token prompt chunks also take the path, three order-balanced pairs at 131,000 tokens, gives
+prefill deltas of −0.36%, −0.31% and +2.34% and decode deltas of +3.4%, +0.8% and −0.2% — nothing outside
+this cell's noise. A wide call's union reaches most of the context, so the copy it saves is small, and the
+marking and clearing it adds are not. **The 1,024-token limit stands.**
+
 It is therefore on by default, still gated to calls of 1,024 tokens or fewer, and `NINFER_KV_SELECTIVE_STAGE=0`
 pins the contiguous copy. The earlier "−25% on a 57-token turn" figure came from a different cell and is
 superseded by these three pairs on the increment this report's agentic cells use.
