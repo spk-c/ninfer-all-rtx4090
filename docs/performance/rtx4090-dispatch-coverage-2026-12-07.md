@@ -1375,6 +1375,15 @@ The incremental turn is the shape an agentic session actually runs, and the page
 there. Three order-balanced pairs, a 64-token increment over a 200,000-token history, cached prefix
 199,936 tokens:
 
+Checked for a regression on the prefill-heavy cell too, since the default changed behaviour everywhere:
+three order-balanced pairs at 16,384 tokens, staging on against pinned off, read prefill 8,875 / 8,509 /
+**8,921** against 8,231 / 9,098 / 8,442 and decode 469.4 / 487.3 / 542.7 against 472.2 / 449.3 / 526.5 —
+medians **+9.5%** prefill and **+4.5%** decode but with deltas of +7.8%, −6.5%, +5.7% and −0.6%, +8.5%,
++3.1%, i.e. this cell's spread swamps any effect. One run (a 2,325 tok/s prefill) was the degraded card
+and was replaced rather than the cell re-run, as the fast protocol asks. The honest reading is **no
+detectable change on the prefill cell**, which is what the 1,024-token gate implies: a prompt chunk never
+takes the path.
+
 | pair | selective | contiguous | delta |
 |---|---:|---:|---:|
 | 1 | 515.1 ms | 563.8 ms | **−8.6%** |
