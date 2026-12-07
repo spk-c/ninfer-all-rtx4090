@@ -384,8 +384,12 @@ The union counter (device atomic in `copy_pages_kernel`, read back one call late
 32,768-token prompt generating 64 tokens with selective staging on:
 `kv_stage,3,0,1,19,0,5` — **one 64-position page per decode call**, against the 1,024-token threshold
 the gate uses, plus `kv_stage,3,0,0,19,0,4` for the calls before the late readback landed. The token
-count is therefore a poor proxy for the copy's work; gating on the union itself is the next change.
-The ledger needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
+count is therefore a poor proxy for the copy's work — but a gate on that union **did not pay**:
+deciding from the last measured union gives 117.7 and 114.1 ms of decode where the token limit gives
+113.0–113.4, with prefill unchanged, because the call shapes alternate (a decode call reads one page, a
+4,096-token chunk reads its whole prefix) and a union from one predicts the other badly. The token
+limit stays; the counter stays as a measurement and as the input a per-shape rule would need. The
+ledger also needs `NINFER_DISPATCH_LEDGER_INTERVAL_S` set: with only the exit hook, a harness that
 stops the server leaves no file.
 
 ### Vision qualified (first cell of the session)

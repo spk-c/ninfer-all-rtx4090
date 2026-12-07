@@ -821,9 +821,18 @@ kv_stage,3,0,0,19,0,4        the first calls, before the one-call-late readback 
 ```
 
 A decode call on a 32,768-token context reads **one 64-position page** — not the hundreds a
-token-count gate imagines — so the token threshold is a poor proxy for the work, and a gate on the
-union itself would be both simpler and more generous. The zero rows are real too: the readback is one
-call behind by design, so the first call of a run always reports the counter's initial value.
+token-count gate imagines — so the token threshold looked like a poor proxy for the work. The zero
+rows are real too: the readback is one call behind by design, so the first call of a run always
+reports the counter's initial value.
+
+**A gate on that union did not pay.** Replacing the token limit with "selective copies fewer
+positions than the prefix it would restage" (decided from the last measured union) gives 117.7 and
+114.1 ms of decode on the same cell, where the token limit gives 113.0–113.4 ms; the prefill is
+unchanged at 9,141–9,148 against 9,375 tok/s. The reason is visible in the same data: the shapes
+alternate — a decode call reads one page, a 4,096-token prompt chunk reads its whole prefix — so a
+union measured on one shape predicts the other badly, and the wider call then takes the selective path
+it should not. The token limit stays, and the union counter remains as a measurement: it is what
+showed the one-page figure and what would size a per-shape rule built on a per-shape union.
 
 ## Blocked cells and their exact prerequisites
 
