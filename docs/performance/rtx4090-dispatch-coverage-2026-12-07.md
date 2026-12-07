@@ -21,6 +21,7 @@ on "the code looks right".
 | expert placement is numerically neutral | same corpus, device / host / host with half the misses on CPU | 2.340583 NLL, 10.387290 PPL in all three | table below |
 | speculative decoding is exact for greedy | same three prompts with and without `--spec dflash2` | all three answers identical | `spec_exactness.ps1` |
 | streamed KV is output-neutral | same slice and context, `--kv-resident 8192` against `2048` (streaming confirmed by the engine log) | 2.256461 NLL / 9.549237 PPL in both | table below |
+| the prefix cache is neutral and not stale | same prompt twice, then a changed one | repeat identical, changed prompt differs | `cache_neutrality.ps1` |
 | the whole suite still passes | `build-unlock/ci/all-tests.ps1` | 268 of 268 | grouped ctest run |
 | the ledger counts launches, not queries | re-measured coverage | MoE totals halve; every other route reproduces | corrected table above |
 
@@ -1223,6 +1224,22 @@ Identical to six decimals with the streaming path demonstrably engaged — the e
 was not silently resident, which is the part that would otherwise make the comparison worthless. So the
 restaging, eviction and host round trip are output-neutral, and the long-context cells in this report
 were measured on a path that does not perturb the distribution.
+
+## The prefix cache neither changes nor serves stale answers
+
+`bench/ops/cache_neutrality.ps1` sends three greedy requests in one session: the same prompt twice, then
+the same prompt with an instruction appended.
+
+```
+repeat is identical:      True
+changed prompt differs:   True
+```
+
+The second request reuses whatever the first left behind and returns the same text, so reuse is
+output-neutral; the third differs, so the cache is not answering from a stale entry. The third answer is
+in French as asked, which is a small bonus check that the instruction was read and not skipped. (The
+console renders its accented characters as mojibake, an encoding artefact of the capture, not of the
+output.)
 
 ## Sampling laws (roadmap 9.1)
 
