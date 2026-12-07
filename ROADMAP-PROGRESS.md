@@ -384,10 +384,12 @@ timeout). Boundary probes:
 | **fp16** | **32,768** | **32,768** | **under 550 tok/s** |
 | fp16 | 40,000 | 32,768 | 6,100 tok/s |
 
-The streamed path is the culprit: FP16 resident is fine, and every other format streams at
-7,500–8,700 tok/s. `--kv-dtype fp16` with streamed KV is about fifteen times slower than the same
-format resident, so FP16 long context is unusable on this path. Independent of the draft-width work;
-next task is the FP16 stream stage itself.
+The cliff sits exactly where streaming starts: with `--kv-resident 32768` a 8,192-token prompt
+prefills at 10,661 tok/s and a 16,384-token one at 5,940 (both still resident), and a 32,768-token
+prompt — pushed past the window by its generation — falls under 550. int8 streams at 7,500–8,700
+tok/s throughout, so **int8 streaming is fine and fp16 streaming is not**, at about fifteen times the
+resident cost where two would be explained by the element width. Next task: the fp16 streamed write
+path itself.
 
 ### Store policy: low-gain images skipped (opt-in, implemented)
 

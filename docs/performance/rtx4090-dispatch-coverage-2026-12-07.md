@@ -715,11 +715,13 @@ connection" was its own timeout. Probing the boundary:
 | **fp16** | **32,768** | **32,768** | **>60 s (under 550 tok/s)** |
 | fp16 | 40,000 (prompt stays resident) | 32,768 | 6,100 tok/s |
 
-The defect is in the **streamed path only**: with the whole prompt inside the resident window FP16
-prefills at 6,100 tok/s, and every other format this session streams at 7,500–8,700 tok/s at 32K and
-204K. So `--kv-dtype fp16` with a streamed KV is roughly fifteen times slower than the same format
-resident, and FP16 long context is effectively unusable on this path. That is independent of the
-draft-width work and needs its own fix; no FP16 long-context draft-width number exists.
+The defect is in the **streamed path only**, and it turns on exactly where the streamed path begins.
+With `--kv-resident 32768` a 8,192-token prompt prefills at 10,661 tok/s and a 16,384-token one at
+5,940, both with the KV still fully resident; a 32,768-token prompt — which the generation pushes past
+the resident window — falls under 550. Every other format this session streams at 7,500–8,700 tok/s
+at 32K and 204K, so **int8 streaming is fine and fp16 streaming is not**, at roughly fifteen times
+the resident cost where a two-byte element would explain two. FP16 long context is therefore unusable
+on this path, independent of the draft-width work, which has no FP16 long-context number.
 
 ## Route decision table
 
