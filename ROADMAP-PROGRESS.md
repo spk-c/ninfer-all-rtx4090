@@ -303,8 +303,11 @@ a lone request takes seven drafts when its reply may run 96 tokens or more and s
 reproduces the best fixed width everywhere measured — agentic suite **33.48 s** against 34.58 fixed 6
 and 33.53 fixed 7; 128-token decode **323.9 ms** against 336.3 and 328.2; 32-token decode
 **117.2 ms** against 118.0 and 119.8 — that is −3.2%, −3.7% and −0.7% against the default with 6/6
-submitted. Opt-in because its premise is that the requested budget predicts the reply (a short answer
-to a large request pays the width-7 penalty, 1.5% measured), and concurrency above one is uncovered.
+submitted. Threshold checked on both sides: at 64 tokens both widths are identical (176.7 ms, 84
+drafted — `round_drafts` caps the round by what the row needs), at 96 the policy takes seven (126
+drafted against 114) for 237.6 ms against 242.5, and a 256-token reply runs 601.5 ms (425.6 tok/s).
+Opt-in because its premise is that the requested budget predicts the reply (a short answer to a large
+request pays the width-7 penalty, at most 1.5% measured), and concurrency above one is uncovered.
 
 ### Read-only throughput probe (1.1, partial)
 

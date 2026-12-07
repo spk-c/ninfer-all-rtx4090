@@ -656,10 +656,26 @@ otherwise, on a lone request — and it reproduces the best fixed width on all t
 | 204K prompt, 32 generated tokens | 118.0 ms | 119.8 ms | **117.2 ms** |
 
 Against the default that is −3.2% of a coding task, −3.7% of a 128-token reply and −0.7% of a
-32-token one, with 6/6 tasks submitted and the same draft counts as the fixed arms it matches. The
-policy is left **opt-in**: its premise is that the requested budget predicts the reply, so a caller
-who asks for thousands of tokens and gets a short answer pays the width-7 penalty on that answer —
-1.5% measured here — and neither concurrency above one nor another artifact has been covered.
+32-token one, with 6/6 tasks submitted and the same draft counts as the fixed arms it matches.
+
+The threshold itself was checked on both sides. At 64 tokens the two widths are **indistinguishable**
+— 176.7 ms and 84 drafted either way, because `round_drafts` caps the round by what the row still
+needs — so the choice cannot hurt there. At 96 tokens the policy takes seven (126 drafted, against
+114 at six) and gives 237.6 ms against 242.5 at six, 2.0%; a 256-token reply runs at 601.5 ms,
+425.6 tokens a second, 315 drafted.
+
+| reply tokens | fixed 6 | fixed 7 | reply-width policy |
+|---:|---:|---:|---:|
+| 32 | 118.0 ms | 119.8 ms | **117.2 ms** (six) |
+| 64 | 176.7 ms | 176.7 ms | 176.7 ms (six) |
+| 96 | 242.5 ms | 237.8 ms | **237.6 ms** (seven) |
+| 128 | 336.3 ms | 328.2 ms | **323.9 ms** (seven) |
+| 256 | — | — | 601.5 ms (seven) |
+
+The policy is left **opt-in**: its premise is that the requested budget predicts the reply, so a
+caller who asks for thousands of tokens and gets a thirty-token answer pays the width-7 penalty on
+that answer — 1.5% at worst here, and nothing at 64 tokens — and neither concurrency above one nor
+another artifact has been covered.
 
 ## Route decision table
 
