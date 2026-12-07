@@ -277,6 +277,15 @@ twelve-task suite, multi-turn tool error/retry, compaction and branch restore.
 Blocking a default: Linux/12.9, stock card, Vision/restore, other caches at long context, TP,
 concurrency > 1, endurance, energy, and the agentic task suite.
 
+### Store policy: low-gain images skipped (opt-in, implemented)
+
+`store_image` now skips an image whose prefix adds fewer than `NINFER_KV_MIN_STORE_GAIN` tokens
+(default 0 = store every turn, unchanged). Five-request 200K scenario, two runs per setting: stores
+**6 → 1**, store time **1.563/1.370 s → 0.264/0.260 s**, TTFT−prefill on cached turns **0.31–0.72 s
+→ 0.001–0.11 s**, diverging edit **878.4 → 403.7 ms**, return **583.7/530.0 → 282.5/282.0 ms**, all
+responses byte-identical (the return recomputes 576 instead of 64 tokens and is still twice as
+fast). Agentic suite: 34.78 → 34.12 s (**−1.9%**), 6/6 submitted.
+
 ### The state store dominates the incremental turn (measured)
 
 The state-transfer seconds fields were never filled: store_image and restore_stored counted bytes only. Timed now, per interval: **4 stores / 0.870 s / 9.10 GB** and **2 stores / 0.729 s / 4.55 GB**, plus one load / 0.096 s / 2.27 GB; **one image is 2.27 GB and one store costs 0.22 s** at 10.4 GB/s, while loading it back runs at 24 GB/s. That size is exactly the design (200,000 positions x 10 sparse layers x 1 KiB plus the indexer pools = 2.3 GB), so nothing is redundant.
@@ -291,6 +300,10 @@ agentic session the faster one. Closing it in-request (pin before the copy, or s
 pinned ring) is the next prototype, measured against the cost of registering 2.3 GB mid-request.
 
 ## Next actionable steps
+
+-0. Qualify `NINFER_KV_MIN_STORE_GAIN` (skip low-gain images): 6→1 stores and 1.1 s of store time
+   removed from a five-turn 200K scenario with byte-identical output, −1.9% wall on the agentic
+   suite. Needs media, concurrent sessions and restore-heavy traces before it can be a default.
 
 0. Remove the store's host-to-host duplication: with streamed layers the image re-copies ~2.05 GB of
    KV that already lives in host memory (the store shows 13.6 GB/s, a host-copy rate). Prototype the
