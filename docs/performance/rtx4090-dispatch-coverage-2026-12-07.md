@@ -1085,6 +1085,17 @@ The lesson is worth keeping: perplexity identity is not sufficient evidence for 
 change. It exercised the scored path and said "identical" while the draft path was broken, and only an
 end-to-end start caught it.
 
+### No backend choice exists for that geometry on this card
+
+7.2 asks whether the verification critical path should use a different backend. The tensor-core kernel
+is only ever offered to calls that do not split, so an eight-row verification call never sees it. A switch
+that offered it was added and measured — and the ledger, with the switch on, showed **no tensor-core row
+at all**: on this card the route table declines tensor cores for 16 query heads per KV head with the int8
+cache at every token count, so the A/B's +0.83%, +0.12% and +0.23% were noise from a code path that never
+ran. The switch is removed and the finding recorded: for this geometry there is no backend to choose
+between on an RTX 4090 with an int8 cache, and a card whose table allows it would need the measurement
+again.
+
 So the attention work in this workload is **8-row calls**: verification rows over the four-position pool
 (shift 2, split with a merge, 200 calls) and the same eight rows over staged 64-position pages (shift 6, no
 split). No prompt-chunk attention reaches these kernels at all, which is why the earlier "wide calls"

@@ -1119,6 +1119,12 @@ void launch_group(const __nv_bfloat16* q, const int* first, const int* selected,
             }
         }
     }
+    // Roadmap 7.2: the tensor-core kernel is only ever considered for calls that do not split,
+    // which excludes the eight-row verification calls that dominate decode. Offering it those calls
+    // too was tried (NINFER_SM89_TC_VERIFY) and is not retained: on this card the route table
+    // declines tensor cores for group 16 with the int8 cache at every token count, so the switch
+    // changed nothing - the ledger showed no tensor-core row with it on - and what looked like a
+    // +0.2% was noise. A card whose table allows it would need the measurement again.
     if (partial == nullptr) {
         if (launch_tensor_cores<Group, Storage, Shift>(q, first, selected, counts, planes, table,
                                                        scale, tokens, out, stream)) {
