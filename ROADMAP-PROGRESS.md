@@ -283,12 +283,19 @@ The state-transfer seconds fields were never filled: store_image and restore_sto
 
 Per request, TTFT minus prefill is 0.005 s (append), 0.331 s (diverging edit), 0.466 s (return) and 0.731 s (98,450-token displacement) - those gaps are stores. **The cost is frequency, not payload**: four images in a five-request scenario, one per turn, about 0.22 s each against 5 ms of cached-append prefill.
 
+**Pinning readiness decides a quarter of it.** Two runs per pacing: back-to-back turns store the same
+2.28 GB image at 224.3 / 231.3 ms per store (9.9 GB/s), five-second idle gaps at 167.2 / 167.4 ms
+(12.7 GB/s) because the idle worker pins the destination first; the TTFT−prefill gaps of requests 4
+and 5 fall from 0.59 / 0.41 s to 0.27 / 0.20 s. So benchmarks measure the unpinned rate and a real
+agentic session the faster one. Closing it in-request (pin before the copy, or stage through a
+pinned ring) is the next prototype, measured against the cost of registering 2.3 GB mid-request.
+
 ## Next actionable steps
 
-0. Reduce image **store frequency**: one image per turn costs ~0.22 s and the image is already
-   minimal, so the gain is in the policy (which anchors are worth storing, and whether a turn's
-   store can be skipped when the previous image already covers its prefix). It is the largest
-   measured component of an incremental turn.
+0. Close the pinning gap: the same image store costs 224–231 ms unpinned against 167 ms pinned.
+   Prototype pinning the destination before an in-request store (or staging through a pinned ring)
+   and measure against the registration cost; then revisit store frequency on a realistic multi-turn
+   trace (the agentic suite already produces one).
 1. Qualify selective staging (roadmap 3.2) beyond INT8/DFlash2: BF16 and FP16 caches, MTP widths,
    Vision and a restored image, pool exhaustion, and tensor parallelism; then decide whether it can
    be a default or must stay opt-in. Also count the union size on the device for the ledger.
