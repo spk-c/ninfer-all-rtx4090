@@ -1633,6 +1633,21 @@ default (page-selective staging on).
 | return to an earlier version | 16,384 | 15,872 | 512 | **160.0 ms** |
 | a fresh 1,917-token context (displace) | 1,917 | 0 | 1,917 | **254.6 ms** |
 
+The same series on a **200,000-token** history, which is the other context the protocol names:
+
+| case | prompt | cached | computed | prompt time |
+|---|---:|---:|---:|---:|
+| cold first prompt | 200,000 | 0 | 200,000 | **26,364 ms** |
+| continuation, one new token | 200,064 | 200,063 | 1 | **8.9 ms** |
+| turn 1 … turn 6 | 200,064 → 200,384 | +64 each turn | 1 | **8.0 / 7.5 / 7.6 / 7.9 / 8.1 / 8.0 ms** |
+| an edit near the end (diverge) | 200,083 | 199,424 | 659 | **859.9 ms** |
+| return to an earlier version | 200,000 | 199,936 | 64 | **220.4 ms** |
+| a fresh 1,917-token context | 1,917 | 0 | 1,917 | **963.7 ms** |
+
+The continuation is **8 ms against 26 seconds** cold — a factor of about 3,000 — and it does not grow with the
+history: 6–7 ms at 16K, 7.5–8.9 ms at 200K. What scales is the work a turn actually creates: 659 recomputed
+tokens at 200K cost 860 ms, and a 1,917-token context that has to be read from nothing costs 964 ms.
+
 Two things follow. A continuation costs **6–7 ms** against 2,062 ms for the cold prompt, so what an agent pays
 per turn is the edit, not the context: an edit near the end re-computes 595 tokens and costs 187 ms. And the
 same series without the selective stage reads 6.5 / 7.4 / 7.0 / 7.0 / 6.7 / 6.5 ms — the same within this
