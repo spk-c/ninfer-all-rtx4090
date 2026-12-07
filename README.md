@@ -76,6 +76,12 @@ The reversed-order 204K repeat measured +2.63% prefill and -2.44% decode. Cold-p
 
 49/49 identical aggregated NLL windows across 462,934 scored tokens (corpora may overlap), identical source code on all 12 tasks and identical tool-call arguments. Long-prefix scoring reached 48K, not 204K. No observed quality regression in these bounded tests; no universal quality or coding-speed claim.
 
+### Optional hardware GPU unlock (external projects)
+
+For the UEFI-based hardware unlock used in our Windows development tests, see **[physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker)** ([releases](https://github.com/physicsdolphin/nv-uefi-unlocker/releases)). The related [Zagitta/gpu-unlock](https://github.com/Zagitta/gpu-unlock) repository documents GPU-unlock research and community benchmarks; it is a separate project, not the NInfer kernel implementation.
+
+Follow the respective project's compatibility, boot and recovery instructions. Hardware unlocking is optional, experimental and not required for normal NInfer operation. The environment variables below only select NInfer software kernels; they do not unlock the GPU.
+
 ### Enable the experimental Exact profile (optional)
 
 In the same PowerShell session, before launching a fresh `ninfer-serve.exe` process:
