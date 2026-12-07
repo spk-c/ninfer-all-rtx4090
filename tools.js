@@ -1,10 +1,10 @@
 "use strict";
 (() => {
  const models=[{"id":"inkling-modern","name":"Inkling 2 Mini AtomicChat Modern AD-IQ3_S","repo":"SPK1337/Inkling-2-Mini-Uncensored-AD-IQ3S-Modern-NInfer-v3","file":"Inkling-2-Mini-Uncensored-AD-IQ3S-Vision-DSpark-DFlash2-ninfer-v3.ninfer","modes":["none","dspark","dflash2"],"cap":{}},{"id":"huihui","name":"Huihui Qwen3.8-27B IQ3_S","repo":"SPK1337/Huihui-Qwen3.8-27B-Uncensored-GSQ-RCO-IQ3S-Vision-DFlash2-MTP-NInfer","file":"Huihui-Qwen3.8-27B-GSQ-RCO-IQ3S-Vision-DFlash2.ninfer","modes":["none","mtp","dflash2"],"cap":{}},{"id":"swift","name":"Huihui Qwen3.8-27B Swift 1.5","repo":"SPK1337/Huihui-Qwen3.8-27B-Swift1.5-Abliterated-IQ3S-DFlash2-NInfer","file":"Huihui-Swift15-Abliterated-IQ3S-DFlash2.ninfer","modes":["none","mtp","dflash2"],"cap":{}},{"id":"qwen","name":"Qwen3.8-27B (upstream official artifact)","repo":"neroued/Qwen3.8-27B-NInfer","file":"qwen3_8_27b.ninfer","modes":["none","mtp","dflash2"],"cap":{"rk8v4":[278528,221184,131072],"rk4v4":[405504,323584,192512]}},{"id":"iq3s","name":"Qwen3.8-27B IQ3_S (upstream)","repo":"WaveCut/Qwen3.8-27B-GSQ-RCO-IQ3_S-NInfer-v3","file":"Qwen3.8-27B-GSQ-RCO-IQ3_S-ninfer-v3.ninfer","modes":["none","mtp","dflash2"],"cap":{"rk8v4":[null,413696,null]}},{"id":"bonsai2","name":"Ternary Bonsai 2 27B","repo":"WaveCut/Ternary-Bonsai-2-27B-NInfer-v3","file":"Ternary-Bonsai-2-27B-ninfer-v3.ninfer","modes":["none","mtp","dflash2"],"cap":{"rk8v4":[655360,585728,548864],"rk4v4":[958464,851968,802816]}},{"id":"ptq","name":"Ternary Bonsai 2.5 27B PTQ1_0","repo":"WaveCut/Ternary-Bonsai-2.5-27B-PTQ1_0-NInfer-v3","file":"Ternary-Bonsai-2.5-27B-PTQ1_0-ninfer-v3.ninfer","modes":["none","mtp"],"cap":{"rk8v4":[700416,634880],"rk4v4":[1019904,925696]}},{"id":"pq","name":"Ternary Bonsai 2.5 27B PQ2_0","repo":"WaveCut/Ternary-Bonsai-2.5-27B-PQ2_0-NInfer-v3","file":"Ternary-Bonsai-2.5-27B-PQ2_0-ninfer-v3.ninfer","modes":["none","mtp"],"cap":{"rk8v4":[655360,593920],"rk4v4":[958464,864256]}}];
- const $=id=>document.getElementById(id), de=document.documentElement.lang==="de", tr=(a,b)=>de?b:a;
+ const $=id=>document.getElementById(id), tr=a=>a;
  const kvBytes={rk4v4:17920,rk8v4:26112,int8:33792,bf16:65536};
  const modeOrder=["none","mtp","dflash2"];
- const fmt=n=>n.toLocaleString(de?"de-DE":"en-US",{maximumFractionDigits:2});
+ const fmt=n=>n.toLocaleString("en-US",{maximumFractionDigits:2});
  const form=$("config-form");
  if(form){
  const model=$("model"), spec=$("spec"), draft=$("draft");
