@@ -42,6 +42,7 @@
 #include <cuda_bf16.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <atomic>
 #include <cmath>
 #include <bit>
@@ -1592,10 +1593,35 @@ struct Qwen4ExpCore::Impl {
     // Keeps the state of sequence `s` up to `tokens`, with the media units `media` among them
     // (its live state, or the snapshot `at`), in the store, unless the store already holds that
     // prefix or it is too short to be worth it.
+    // A turn whose state adds few tokens to the best image already stored gains less than the
+    // store costs: writing a ~2.3 GB image takes about 0.2 s, while prefilling a few hundred
+    // tokens of tail takes a fraction of that. Zero stores every turn, the current behaviour.
+    static std::uint32_t min_store_gain() {
+        static const std::uint32_t gain = [] {
+            const char* text = std::getenv("NINFER_KV_MIN_STORE_GAIN");
+            const int parsed = text != nullptr ? std::atoi(text) : 0;
+            return parsed > 0 ? static_cast<std::uint32_t>(parsed) : 0U;
+        }();
+        return gain;
+    }
+
     void store_image(std::uint32_t s, const std::vector<TokenId>& tokens,
                      const std::vector<MediaMark>& media,
                      const models::qwen4_exp::SequenceSnapshot* at, PrefixReusePath path) {
         if (tokens.size() < kMinStoredTokens || !store.enabled()) { return; }
+        if (media.empty() && min_store_gain() != 0) {
+            const auto covered =
+                store.best([&](const Store::Image& image) -> std::uint32_t {
+                    if (!image.media.empty() || image.tokens.size() > tokens.size()) { return 0; }
+                    if (!std::equal(image.tokens.begin(), image.tokens.end(), tokens.begin())) {
+                        return 0;
+                    }
+                    return static_cast<std::uint32_t>(image.tokens.size());
+                });
+            if (covered.second != 0 && tokens.size() - covered.second < min_store_gain()) {
+                return;
+            }
+        }
         auto& executor      = *instance.executor;
         const auto position = at != nullptr ? at->position : executor.position(s);
         if (position != tokens.size()) { return; } // the state holds other tokens

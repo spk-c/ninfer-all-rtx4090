@@ -408,6 +408,34 @@ Roadmap 8.1's image store/restore path is therefore **not exercised by this harn
 (multiple concurrent anchors, eviction under pressure, compaction) need a different workload, and
 the −11.6%/−6.6% here are host-KV re-resolution numbers.
 
+## Store policy: skip images that add little (opt-in)
+
+Since an image costs ~0.2 s to write and a turn's state usually extends the previous one by a few
+hundred tokens, `store_image` now compares the new prefix against the best image already stored and
+skips the store when the gain is below `NINFER_KV_MIN_STORE_GAIN` tokens (0, the default, stores
+every turn as before). The comparison only applies to media-free images whose tokens are a prefix.
+
+Five-request scenario at a 200,000-token history, two runs per setting:
+
+| setting | stores | store seconds | TTFT−prefill (req 3/4/5) | diverging edit | return |
+|---|---:|---:|---|---:|---:|
+| gain 0 | 6, 6 | 1.563, 1.370 s | 0.32/0.72/0.46 and 0.31/0.58/0.41 s | 878.4 ms | 583.7, 530.0 ms |
+| gain 1024 | **1, 1** | **0.264, 0.260 s** | **0.10/0.001/0.11 and 0.10/0.001/0.10 s** | **403.7 ms** | **282.5, 282.0 ms** |
+
+Every response is byte-identical between the settings, and the only behavioural difference is the
+return recomputing 576 tokens instead of 64 — it now hits the 199,424-token image rather than the
+199,936-token one — which is still 0.28 s against 0.53–0.58 s. On this trace one image (the cold
+anchor) served every later turn, so five of the six stores were nearly pure waste: **1.1 s of store
+time removed from a five-turn scenario**.
+
+On the bounded agentic suite (six tasks, 146,315-token first prompt, two rounds per setting) the same
+policy gives 34.78 s against 34.12 s, **−1.9%**, with 6/6 submitted and 30 tool calls in both. The
+effect is smaller there because each task's turns are shorter and its stores cheaper in proportion.
+
+The default stays 0. What it would take to change: a multi-turn trace with media, concurrent
+sessions, and restore-heavy behaviour, since a policy that stores fewer images trades store cost for
+recomputation and this evidence covers only text turns on one artifact.
+
 ## Task-level effect: a bounded agentic suite
 
 `bench/ops/sm89_agentic_eval.py` drives six repository-fix tasks through the OpenAI tool-call API
