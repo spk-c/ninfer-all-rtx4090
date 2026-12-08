@@ -1084,7 +1084,7 @@ void launch_group(const __nv_bfloat16* q, const int* first, const int* selected,
                   std::int32_t tokens, float* partial, __nv_bfloat16* out, cudaStream_t stream) {
     const int q_heads = planes.heads * Group;
     // Which kernel this call launched, over which page layout, and whether it wrote partial
-    // softmaxes. Bits 0-3 hold the kernel (0 SIMT, 8 the switch's tuned SIMT, 4 tensor cores, 2 the
+    // softmaxes. Bits 12-15 hold the kernel (0 SIMT, 8 the switch's tuned SIMT, 4 tensor cores, 2 the
     // split SIMT plus its merge), bit 4 says a merge follows, bits 8-11 the page shift. The partial
     // flag used to share bit 0 with the kernel code, so a split call with partials read as kernel 3
     // and could not be told from a kernel that does not exist. Recorded per launch, so a captured
