@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Submit a single official WinGet manifest version using a dedicated publisher credential."""
 import argparse
+from datetime import date
 import json
 from pathlib import Path
 import re
@@ -42,6 +43,9 @@ def manifests(folder, version, release):
         if (data["PackageIdentifier"], data["PackageVersion"], data["ManifestType"]) != (IDENTIFIER, version, kind):
             raise ValueError("WinGet manifest identity mismatch")
         if kind == "installer":
+            # PyYAML resolves a plain ISO date, but WinGet expects a string.
+            if type(data.get("ReleaseDate")) is date:
+                data["ReleaseDate"] = data["ReleaseDate"].isoformat()
             for installer in data["Installers"]:
                 asset = assets[installer["InstallerUrl"]]
                 if asset.get("digest") != "sha256:" + installer["InstallerSha256"].lower():
