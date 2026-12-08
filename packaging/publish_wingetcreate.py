@@ -7,7 +7,8 @@ import subprocess
 import tempfile
 
 from registry_status import status
-from submit_winget import api, manifests, IDENTIFIER, REPO
+IDENTIFIER = "SPKC.NInferRTX4090"
+REPO = "spk-c/ninfer-all-rtx4090"
 
 COMMANDS = ("ninfer", "ninfer-serve", "ninfer_bench", "ninfer-calibrate",
             "ninfer-perplexity", "ninfer-ngram-profile")
@@ -56,6 +57,7 @@ def validate_installer(data, asset):
 
 def main():
     import yaml
+    from submit_winget import api, manifests
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
     parser.add_argument("--tool", type=Path, required=True)
