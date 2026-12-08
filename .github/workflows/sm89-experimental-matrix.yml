@@ -8,6 +8,7 @@ on:
       - '.github/workflows/sm89-experimental-windows.yml'
       - '.github/workflows/ci-cuda-sm89.yml'
       - '.github/scripts/hf-build-cache.py'
+      - '.github/scripts/verify-sm89-gpu-package.py'
   workflow_dispatch:
 
 permissions:

@@ -290,6 +290,26 @@ jobs:
           python3.11 .github/scripts/hf-build-cache.py save --directory .cache/objects
           --family "$CI_CACHE_FAMILY" --exclude-baseline build-cache-baseline.tsv
           ${{ github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock' && '--verify-upload' || '' }}
+      - name: Package exact-revision Linux GPU test runtime
+        if: github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock'
+        timeout-minutes: 20
+        env:
+          NINFER_BUILD_ROOT: ${{ github.workspace }}/build-release
+        run: |
+          scripts/package-release.sh
+          python3.11 .github/scripts/verify-sm89-gpu-package.py dist "$(git rev-parse HEAD)" "$CUDA_VERSION"
+      - name: Upload Linux GPU validation package
+        if: github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock'
+        uses: actions/upload-artifact@v7
+        with:
+          name: gpu-test-linux-cuda-${{ inputs.cuda }}-${{ github.sha }}
+          path: |
+            dist/*.tar.gz.*
+            dist/SHA256SUMS-*.txt
+            dist/*/BUILD-INFO.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - name: Preserve build diagnostics
         if: always()
         uses: actions/upload-artifact@v7

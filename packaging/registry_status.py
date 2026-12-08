@@ -152,6 +152,34 @@ def status(channel, version):
         prs = github(f"repos/microsoft/winget-pkgs/pulls?{query}") or []
         if any(pr.get("state") == "open" for pr in prs):
             return "submitted"
+        # WinGet Create uses a UUID branch suffix. Check actual refs first,
+        # since search may not index a freshly submitted PR immediately.
+        prefix = f"SPKC.NInferRTX4090-{version}-"
+        refs = github(f"repos/spk-c/winget-pkgs/git/matching-refs/heads/{prefix}")
+        if refs is None:
+            raise RuntimeError("Cannot inspect WinGet publisher branches")
+        for ref in refs:
+            branch = ref["ref"].removeprefix("refs/heads/")
+            if not branch.startswith(prefix):
+                continue
+            query = urllib.parse.urlencode({"state": "all", "head": f"spk-c:{branch}", "base": "master"})
+            matches = github(f"repos/microsoft/winget-pkgs/pulls?{query}")
+            if matches is None:
+                raise RuntimeError("Cannot inspect WinGet Create submission")
+            if not matches:
+                raise RuntimeError("WinGet Create branch without PR; inspect before retrying")
+            prs.extend(matches)
+        if any(pr.get("state") == "open" for pr in prs):
+            return "submitted"
+        # Also recognize closed submissions after their source branches are deleted.
+        title = f"Update: SPKC.NInferRTX4090 to {version}"
+        q = urllib.parse.urlencode({"q": f'repo:microsoft/winget-pkgs is:pr author:spk-c in:title "{title}"', "per_page": 100})
+        result = github(f"search/issues?{q}")
+        if result is None or result.get("incomplete_results") or result.get("total_count", 0) > 100:
+            raise RuntimeError("Incomplete WinGet PR search")
+        prs.extend(pr for pr in result["items"] if pr.get("title") == title)
+        if any(pr.get("state") == "open" for pr in prs):
+            return "submitted"
         return "review-closed" if prs else "missing"
     raise ValueError("Unknown channel")
 

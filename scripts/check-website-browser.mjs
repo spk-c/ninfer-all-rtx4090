@@ -58,9 +58,8 @@ try {
   assert.match(await p.evaluate(()=>navigator.clipboard.readText()),/--spec none/);
   await p.locator(".theme-btn").click();
   assert.equal(await p.locator("html").getAttribute("data-theme"),"light");
-  await p.goto(base+"configurator-de.html");
-  assert.match(await p.locator("#kv-estimate").textContent(),/Geschätzter Haupt-KV/);
-  assert.equal(await p.locator(".theme-btn").textContent(),"Design wechseln");
+  assert.equal(await p.locator("html").getAttribute("lang"),"en");
+  assert.equal(await p.locator(".theme-btn").textContent(),"Toggle theme");
   await p.goto(base+"models.html");
   await p.locator("#model-filter").fill("Bonsai");
   assert.equal(await p.locator("main tbody tr:visible").count(),1);
@@ -80,7 +79,7 @@ try {
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,"mobile horizontal overflow");
   await p.goto(base+"changelog.html");
   await p.waitForFunction(()=>document.querySelector("#release-list").textContent.includes("rtx4090-v9.0.0"));
-  for(const path of ["monitor.html","monitor-de.html"]){
+  for(const path of ["monitor.html"]){
     await p.goto(base+path);
     assert.equal(await p.locator("main h1").textContent(),"NInfer Monitor");
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,"monitor mobile overflow");
@@ -98,7 +97,7 @@ try {
     assert.ok(await p.locator('main a[href="#open-monitor"]').count());
     assert.match(await p.locator("#open-monitor").textContent(),/127\.0\.0\.1:8099\/monitor/);
   }
-  for(const path of ["","configurator.html","configurator-de.html","models.html","search.html","benchmarks.html","monitor.html","monitor-de.html"]){
+  for(const path of ["","configurator.html","models.html","search.html","benchmarks.html","monitor.html","gpu-unlock.html"]){
     await p.goto(base+path);
     await p.addScriptTag({path:axe});
     const result=await p.evaluate(async()=>await window.axe.run({runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}}));
@@ -106,12 +105,12 @@ try {
     console.log("axe",path||"/",JSON.stringify(result.violations.map(v=>({id:v.id,impact:v.impact,targets:v.nodes.map(n=>n.target)}))));
     assert.deepEqual(serious.map(v=>v.id),[],`accessibility: ${path}`);
   }
-  for(const path of ["sm89-native.html","sm89-native-de.html","sm89-speculation.html","sm89-speculation-de.html"]){
+  for(const path of ["sm89-native.html","sm89-speculation.html"]){
     await p.goto(base+path);
     assert.ok((await p.locator("main h1").textContent()).includes("SM89"));
     assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,path+" overflow");
   }
-  for(const [path,lang] of [["monitor-demo.html","en"],["monitor-demo-de.html","de"]]){
+  for(const [path,lang] of [["monitor-demo.html","en"]]){
     const requests=[];
     const capture=req=>requests.push(req.url());
     p.on("request",capture);
@@ -124,9 +123,8 @@ try {
     await p.locator("#demoModel").selectOption("mtp");
     await p.waitForFunction(()=>document.querySelector("#mtp").textContent.includes("%"));
     assert.equal(await p.locator("#draft").textContent(),"–");
-    const activeLang=lang==="en"?"de":"en";
-    await p.locator("#lang").selectOption(activeLang);
-    assert.equal(await p.locator("html").getAttribute("lang"),activeLang);
+    assert.equal(await p.locator("#lang").count(),0);
+    assert.equal(await p.locator("html").getAttribute("lang"),"en");
     await p.locator("#persist").check();
     await p.waitForFunction(()=>JSON.parse(localStorage.getItem("ninfer-monitor-public-demo-history-v1")||"{}").samples?.length>0);
     const persisted=await p.evaluate(()=>JSON.parse(localStorage.getItem("ninfer-monitor-public-demo-history-v1")));
@@ -135,21 +133,19 @@ try {
     const csv=p.waitForEvent("download");await p.locator("#csvExport").click();assert.match((await csv).suggestedFilename(),/\.csv$/);
     await p.locator("#chatInput").fill("demo-test-only");
     await p.locator("#chatSend").click();
-    // The test intentionally changed the locale; the response follows the active language,
-    // not the entry page. Wait for the assistant reply, not only the synchronous user echo.
-    const expectedReply=activeLang==="de"?"Simulierte Antwort der \u00f6ffentlichen Demo.":"Simulated public demo reply.";
+    const expectedReply="Simulated public demo reply.";
     await p.waitForFunction(reply=>document.querySelector("#chatLog").textContent.includes(reply),expectedReply);
     const chatText=await p.locator("#chatLog").textContent();
     assert.ok(chatText.includes("demo-test-only"));
     assert.ok(chatText.includes(expectedReply));
-    assert.ok(chatText.includes(activeLang==="de"?"Es wurde kein Modell aufgerufen":"No model was invoked"));
+    assert.ok(chatText.includes("No model was invoked"));
     await p.locator("#chatReset").click();assert.equal(await p.locator("#chatLog").textContent(),"");
     await p.locator("#clearHistory").click();assert.equal(await p.evaluate(()=>localStorage.getItem("ninfer-monitor-public-demo-history-v1")),null);
     p.off("request",capture);
     assert.ok(requests.every(url=>url===base+path),JSON.stringify(requests));
   }
   assert.deepEqual(errors,[]);
-  console.log("PASS: configurator, incompatible backend, invalid input, memory, clipboard, theme, German locale, model filter, full-text search, stars, releases and mobile width");
+  console.log("PASS: configurator, incompatible backend, invalid input, memory, clipboard, theme, English-only locale, model filter, full-text search, stars, releases and mobile width");
 } finally {
   if(browser)await browser.close();
   server.kill();

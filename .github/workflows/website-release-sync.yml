@@ -49,7 +49,7 @@ jobs:
           else
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add index.html de.html changelog.html changelog-de.html
+            git add index.html changelog.html
             git commit -m 'docs(site): synchronize published RTX 4090 releases'
             git push origin HEAD:gh-pages
           fi
