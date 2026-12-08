@@ -9,20 +9,6 @@
  const api="https://api.github.com/repos/spk-c/ninfer-all-rtx4090";
  const get=async(path)=>{const key="ninfer-public:"+path;try{const c=JSON.parse(sessionStorage.getItem(key)||"null");if(c&&Date.now()-c.time<300000)return c.data}catch{};const res=await fetch(api+path,{headers:{Accept:"application/vnd.github+json"}});if(!res.ok)throw Error("GitHub unavailable");const data=await res.json();try{sessionStorage.setItem(key,JSON.stringify({time:Date.now(),data}))}catch{}return data};
  const stars=document.getElementById("star-count");if(stars)get("").then(d=>{if(Number.isInteger(d.stargazers_count))stars.textContent="· "+d.stargazers_count+tr(" stars"," Stars")}).catch(()=>{});
- const variants=document.querySelectorAll("[data-release-variant]");
- if(variants.length)get("/releases/tags/rtx4090-v0.1.10").then(r=>{
-   if(r.draft||!Array.isArray(r.assets))return;
-   const names=r.assets.map(a=>a.name);
-   for(const cell of variants){
-     const [platform,cuda]=cell.dataset.releaseVariant.split("-");
-     const prefix="ninfer-"+platform+"-x64-cuda"+cuda+"-sm89-";
-     const suffix=platform==="windows"?".7z.001":".tar.gz.001";
-     const first=names.find(n=>n.startsWith(prefix)&&n.endsWith(suffix));
-     if(first&&names.includes("SHA256SUMS-"+first.slice(0,-suffix.length)+".txt")){
-       cell.textContent=platform==="windows"&&cuda==="13.4"?tr("Published · GPU smoke verified","Veröffentlicht · GPU-Kurztest"):tr("Published · GPU unverified","Veröffentlicht · nicht GPU-geprüft");
-     }
-   }
- }).catch(()=>{});
  const list=document.getElementById("release-list"),summary=document.getElementById("release-summary"),status=document.getElementById("release-status");
  if(list||summary)get("/releases?per_page=30").then(data=>{if(!Array.isArray(data))return;const releases=data.filter(r=>!r.draft&&/^rtx4090-v\d/.test(r.tag_name));if(!releases.length)return;const stable=releases.find(r=>!r.prerelease),pre=releases.find(r=>r.prerelease);
  if(summary)summary.textContent=tr("Live GitHub metadata: ","Live-GitHub-Daten: ")+(stable?stable.tag_name+tr(" stable"," stabil"):tr("no stable release","keine stabile Version"))+(pre?" · "+pre.tag_name+tr(" prerelease"," Vorabversion"):"")+tr(". Read exact release notes for validation scope.",". Prüfungsumfang siehe Release-Notes.");
