@@ -55,6 +55,15 @@ These v0.1.14 measurements used resident Vision. In the post-v0.1.14 development
 tree, WaveCut #645 adds host-pinned streamed Vision (overlay); CPU Vision remains
 unsupported. The new overlay profiles passed initial RTX 4090/Windows source-build smoke checks and remain opt-in pending repeated qualification.
 
+### Current optional v0.1.20 GPU-resident profile
+
+See [the exact Windows CUDA 13.4 archive measurements](performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md)
+and [the version-specific INI](../configs/rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini) for the
+MTP1207 Q5_K / Q8_0 Engram / DFlash2 K6 setup on the unlocked 4090.
+This profile uses chunk 4096, the measured three-switch SM89 profile,
+selective KV staging and Vision overlay 512. It is memory-constrained and
+not a replacement for the conservative hybrid or IQ4_NL setup.
+
 ### Measured 24 GiB Windows profiles (local source build, not archive qualification)
 
 For IQ4_XS V2, use [the hybrid profile](../configs/rtx4090-qwen4-iq4xs-hybrid.ini) as a

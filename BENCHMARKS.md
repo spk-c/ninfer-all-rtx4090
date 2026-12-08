@@ -1,6 +1,31 @@
 # NInfer RTX 4090 benchmarks
 
 
+## Current measured GPU-resident profile — v0.1.20
+
+**RTX 4090 unlocked, Ryzen 9 9950X3D, 64 GiB DDR5-6000, Windows CUDA 13.4, 450 W.**
+Heretic V2 UD-IQ4_XS MTP1207 Q5_K + Q8_0 Engram, DFlash2 K6/0.6,
+GPU experts, INT8 KV, 204,800 context, chunk 4096, context lookup 8/7,
+Vision overlay 512, XHigh default; three-switch SM89 profile plus selective KV staging.
+
+| Actual input tokens | Prefill (tok/s) | Decode (tok/s) |
+| ---: | ---: | ---: |
+| 16,384 | 8,817.0 | 389.1 |
+| 65,536 | 9,702.8 | 657.5 |
+| 131,072 | 9,185.5 | 296.1 |
+| 200,000 | 8,669.8 | 531.3 |
+
+Exact published Windows archive, three cold measurements per cell, greedy
+256-token output, thinking off. Decode includes context lookup and is
+prompt-dependent. All five feature checks passed, including 204,800 positions.
+Q8_0 vs IQ4_NL coding: 140/187 vs 130/187 functional cases, 13/18 vs 14/18
+fully solved Python tasks; both 3/3 C++ edits. Mixed quality result,
+not a proven Q8_0 advantage. Runtime startup free VRAM was only 52.7 MiB;
+this is an opt-in high-throughput profile, not a general default.
+
+**[Full setup, hardware, and measurements](docs/performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md)** ·
+[INI profile](configs/rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini) · [Numeric evidence](docs/performance/rtx4090-v020-qwen4-q8-device-2026-12-08.json).
+
 ## v0.1.16 - exact archive, near-1M input
 
 16/16 completed cells passed on Windows CUDA 13.4 using the published archives; the candidate archive was SHA-256 verified before extraction. Hardware: RTX 4090 24 GB, Ryzen 9 9950X3D, 64 GB RAM. Both Heretic V2 models use their matching shared IQ4_NL Engram in RAM, device experts, INT8 KV, 1024-token prefill, greedy seed 42, no thinking, CUDA graphs and context lookup 8/7. Each cell generates 256 tokens.
