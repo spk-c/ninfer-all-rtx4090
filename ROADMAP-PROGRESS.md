@@ -281,6 +281,27 @@ lengths. Not covered: corpus perplexity, sampling laws, tool calls, agentic qual
 zero-coverage switches. Tools: `build-unlock/ci/logprob-run.ps1`,
 `bench/ops/sm89_logprob_delta.py`.
 
+## 0.3 WaveCut reconciliation: the checkpoint this work starts from
+
+The roadmap gained **0.3 (P0)** on 2026-12-08: reconcile the pinned WaveCut upstream revision
+`4162eacd36bb5cd6766b595a48504d2a112e1d5e` before any further overlapping Phase 2–8 work, in a separate
+integration branch, without resetting, rebasing or merging over a dirty worktree.
+
+**State found, recorded before touching anything:**
+
+* Branch `perf/sm89-tensor-unlock` at `c5a9bced8`; remotes `origin` (spk-c fork), `upstream` (spk-c) and
+  `wavecut` (iamwavecut) are configured, so the pinned revision can be fetched into a dedicated ref.
+* The working tree carries **the owner's own uncommitted work**, which this session did not write and must not
+  disturb: a new `runtime/engine/prefill_pacing.h` with `PrefillPacing` wired into `qwen4_exp_core.cpp`
+  (Flash-Next prompts paced beside a decoding peer), `engine_options.h` comment and default changes, three
+  lines in `engine.cpp`, `serve_options.cpp`, `docs/serving.md`, plus `.codex/hooks` and `AGENTS.md`.
+* The tree **builds** once nothing holds the linker's output: two failed `LNK1104: tests\infer_tests.exe`
+  runs were caused by my own in-flight gate run still spawning test processes, not by the owner's code. With
+  `ctest` and `ninfer_tests` stopped, the build completes.
+
+Next: fetch the pinned revision into a ref (read-only on this worktree), inventory it, and record a per-PR
+disposition before any port.
+
 ## Working protocol in force (roadmap, maintainer decision 2026-12-07)
 
 The owner added a **Fast development protocol** to `ROADMAP.md` and it takes precedence over the broader
