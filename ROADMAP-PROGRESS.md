@@ -1,5 +1,14 @@
 # ROADMAP progress — perf/sm89-tensor-unlock
 
+## Maintainer handoff — WaveCut upstream integration (2026-12-08)
+
+**Status: planned / not yet integrated or qualified.** The next P0 gate is ROADMAP.md Phase 0.3. Finish the current experiment at a safe checkpoint; preserve every existing result and the unpushed development history. Local HEAD observed during the roadmap edit: `3e1d5df0a84c2f5b5c10df992d8c922cd522aff7`; tracking status was 203 ahead / 1 behind with a dirty worktree. The pinned upstream revision `4162eacd36bb5cd6766b595a48504d2a112e1d5e` was not yet available in the local object database. Refresh these observations before implementation.
+
+Next action: inventory the upstream delta from `6d815f9a9` to `4162eacd3` (75 commits including merges), compare against actual local code and history, and record a disposition per commit/PR before changing source. Create an isolated integration worktree/branch from the safe checkpoint; never overwrite the existing development worktree. Prioritize correctness fixes, shared context images and workspace/streamed KV, then L2 read-ahead and DFlash2/MTP verification. Reuse valid prior evidence, measure upstream and SM89 gains independently, and re-rank remaining phases. Artifact upgrades are a separate comparison. Retain all eight opt-in switches, stock fallbacks, WDDM fixes and native build/qualification matrix. No new release or default is authorized by this roadmap update.
+
+The detailed checklist, PR references and acceptance criteria are in Phase 0.3. All existing progress entries below remain historical evidence.
+
+
 Authoritative plan: [ROADMAP.md](ROADMAP.md). This file is the resumable state: what is done,
 what is running, what failed and why, and the next actionable step. Update it after every
 milestone.
@@ -73,11 +82,29 @@ passed after running the eager case first. The dispatch ledger confirms fused
 norm/injection at both 659 and 2,816. The existing targeted Hyper-Connection
 CTest also passed in 25.93 seconds under the default switches.
 
-The 200K cached text comparison is running (command handle `35747`, artifacts in
-`build-unlock/ab-hc-cached-200k`). Its append is sized to leave approximately
-2,816 uncached tokens. The existing `hc` arm switches are fixed in both arms;
-only `NINFER_SM89_HC_FUSE_BAND` changes. AB, BA, AB order, exact token IDs and
-dispatch ledgers are used to verify the comparison.
+The 200K cached text comparison completed (artifacts in
+`build-unlock/ab-hc-cached-200k`). Both arms used the same Windows CUDA 13.4
+server, Heretic IQ4_XS V2, DFlash2 K6, INT8 KV, 4,096-token chunks, device
+experts and RAM n-gram, with only the band switch differing. AB, BA, AB yielded
+identical IDs and draft/accept counts in all 15 paired turns. Every measured
+append had exactly 2,816 uncached tokens and 79 plain-to-fused route decisions.
+The 659-token diverging edit ran in smaller pieces and did not verify a fused
+659-column model call.
+
+| Metric | Paired wall ratios | Median |
+|---|---|---:|
+| 2,816-token append | -2.28%, +4.89%, +3.15% | +3.15% |
+| Append, diverge and return combined | +0.85%, +3.35%, +2.35% | +2.35% |
+| All five requests | -3.06%, +0.47%, +2.46% | +0.47% |
+
+Cold prefill ranged from -2.39% to +2.50%; the largest adverse result was
+-5.22% on displacement. The opt-in 2,816-column result clears the append
+screen but does not qualify the entire band or a deployment default.
+
+The explicit Flash-Next prefill pacing prototype reuses the Qwen3.5 controller
+for competing unbranched text requests and separates submitted widths from the
+allocated ceiling. Its unbuilt worktree edits and local replay driver are
+preserved while Phase 0.3 takes precedence.
 
 ### File-backed verification prefetch (7.2)
 
@@ -845,6 +872,10 @@ the group then passed with only the four timeouts.
 | `ninfer_softmax_attention_dflash2_test` | 89.9 s |
 
 So the suite is **448 of 448** with a timeout above 441 s; nothing in it fails on its assertions.
+
+**The gate now runs two jobs with a 180 s limit** (it was four jobs at 90 s). At four jobs several tests sat on
+the limit because of the competition rather than their own cost, and a gate that reports those as failures
+measures the runner. A confirmation run is in flight; its result is recorded here rather than assumed.
 
 **Two more tests sit on the 90 s line under load.** The gate run after the band-format change reported nine
 timeouts: the seven above plus `ninfer_speculative_round_test` (#315) and `ninfer_linear_gguf_test` (#351).
