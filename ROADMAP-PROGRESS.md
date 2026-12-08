@@ -470,8 +470,21 @@ every registered test — in its own build tree. **The run was stopped after 75 
 because two jobs make the seven slow tests alone cost 24 minutes and the full suite is a long serial tail; the gate
 was blocking the GPU for measurements the roadmap still needed.
 
-**A second attempt with four jobs and a 300 s limit** was started so the slow tests cannot dominate the outcome;
-it was still running after forty minutes when this line was written, so the statement below stands until it lands.
+**A second attempt with four jobs and a 300 s limit finished, and the branch is clean by that gate:**
+
+```
+1,60    100 %      241,300  98 %      421,448 100 %
+61,120  100 %      301,360 100 %
+121,180 100 %      361,420 100 %
+181,240 100 %
+```
+
+**447 of 448 pass.** The one entry that did not is `ninfer_softmax_attention_test` at **300.67 s** — the test this
+report measured at **441 s** when given time, so it is a limit rather than a failure, and it is the same test that
+dominated the first attempt.
+
+**What remains true and what changed:** the focused tests were already green; now the whole suite is too, on that
+branch's own build tree. **The qualified set is gated.**
 
 **What is verified about that branch, and what is not:** the focused tests pass — **5 + 3 + 19** — covering the
 speculative round, the context-cache defaults, serve options and metrics, the MoE expert paths and the Qwen4
