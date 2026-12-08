@@ -98,6 +98,16 @@ int main() {
                           "explicit max_shared_prefixes override was not preserved");
     }
 
+    // A scoring Engine keeps no context cache. #677's host_cache_sharing field is not in this branch, so
+    // the sharing half of this check is absent here; a disabled cache shares nothing either way.
+    {
+        EngineOptions options;
+        options.purpose                = ninfer::EnginePurpose::CausalScoring;
+        const EngineOptions normalized = normalize_engine_options(options);
+        failures += check(!normalized.context_cache.enabled,
+                          "a scoring Engine kept its context cache");
+    }
+
     // A disabled context cache still normalizes to a root-only zero capacity.
     {
         EngineOptions options;
