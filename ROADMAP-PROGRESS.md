@@ -381,9 +381,21 @@ git worktree add C:\coding\ninfer-integration -b integrate/wavecut-4162eacd 72a3
 All five queued ports apply **without a single conflict** (`git cherry-pick --no-commit`, each aborted before the
 next so the count is honest): `6066db1` (#667), `d3c7163` (#681), `c069c53` and `e07b673` (#692),
 `d04a046` (#673). Their combined diff touches `device_wait`, the per-family engine cores, `engine_core.h`,
-`engine.cpp`, `docs/cli.md`, `docs/serving.md` and the architecture document. The integration build is running
-in its own tree (`C:\coding\ninfer-integration\build-134`); its result is recorded when it finishes rather than
-assumed.
+`engine.cpp`, `docs/cli.md`, `docs/serving.md` and the architecture document. The integration tree **builds** and the five ports are committed there as `2ce34bec0`, with focused tests
+green: `context_cache_defaults` 0.06 s, `serve_options` 0.09 s, `serve_metrics` 0.06 s and
+`speculative_round` 61.38 s — **5 of 5**.
+
+Two adaptations were needed and are recorded in that commit, both because **#677's `host_cache_sharing` is not
+in this branch**: `model_instance.cpp` keeps a disabled scoring cache without resolving a sharing choice, and
+`test_context_cache_defaults` drops the sharing assertion it inherited from that PR. A disabled cache shares
+nothing either way, so the scoring-restart fix stays intact. `#677` itself remains deferred — it is the one with
+the page-identity and invalidation question.
+
+Two more candidates were inspected while the build ran and are queued next: `aa28c4c` (#697) is a **hang** fix —
+"over native host experts such a graph waits for the experts' supervisor, whose copies never finished, and the
+start-up warm-up hung" — so it is a correctness port rather than a tuning one; and `ec9acb7` keeps the compiled
+small-T tiers of **16 query heads over 2 KV heads**, which is exactly the sparse-attention geometry under test
+and therefore worth a measured A/B instead of a blind port.
 
 ## Working protocol in force (roadmap, maintainer decision 2026-12-07)
 
