@@ -72,6 +72,22 @@ class RegistryTests(unittest.TestCase):
         with patch.object(registry, "github", return_value=[{"name":"manifest.yaml"}]):
             self.assertEqual(registry.status("winget", "1.2.3"), "catalog-merged")
 
+    def test_winget_create_existing_and_closed(self):
+        title = "Update: SPKC.NInferRTX4090 to 1.2.3"
+        refs = [{"ref": "refs/heads/SPKC.NInferRTX4090-1.2.3-abc"}]
+        with patch.object(registry, "github", side_effect=[None, [], refs, [{"state": "open"}]]):
+            self.assertEqual(registry.status("winget", "1.2.3"), "submitted")
+        with patch.object(registry, "github", side_effect=[None, [], [], {"items": [{"title": title, "state": "closed"}]}]):
+            self.assertEqual(registry.status("winget", "1.2.3"), "review-closed")
+        with patch.object(registry, "github", side_effect=[None, [], [], {"items": []}]):
+            self.assertEqual(registry.status("winget", "1.2.3"), "missing")
+        with patch.object(registry, "github", side_effect=[None, [], refs, []]):
+            with self.assertRaises(RuntimeError):
+                registry.status("winget", "1.2.3")
+        with patch.object(registry, "github", side_effect=[None, [], [], {"items": [], "incomplete_results": True}]):
+            with self.assertRaises(RuntimeError):
+                registry.status("winget", "1.2.3")
+
     def test_published_metadata_and_site(self):
         revision = "abcdef012345" + "0"*28
         tag = "rtx4090-v1.2.3"
