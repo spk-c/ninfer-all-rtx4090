@@ -335,7 +335,39 @@ the local branch carries far more than the upstream delta.
 
 plus `#689`'s commits merged into `dev/zero-pending-requests` and a `chore: resolve conflicts with upstream
 master`. `#676`, `#669` and `#670` are not named in the roadmap's groupings and are part of the inventory it
-asks for. Next: per-PR disposition by inspecting each merge's diff against this branch, before any port.
+asks for.
+
+### Patch-identity inventory
+
+`git cherry HEAD refs/wavecut/pinned` answers the first question the roadmap asks: **49 of the 75 are already
+present by patch identity** (this branch is 757 commits ahead, and it carried those changes in long ago), and
+**51 differ**. A differing commit is not necessarily missing — it may have been rewritten here — so the
+disposition below is per commit group, with the local condition that decides it.
+
+| Group | Upstream commits | Local condition | Disposition |
+|---|---|---|---|
+| **Speculative round commit** (#667) | `6066db1`, `b22e3ac` | DFlash2 and MTP run here, so a round that finishes its request only after the round commits is in scope | **port** |
+| **GDN workspace by heads** (#668) | `cbc0ab7` | tensor parallelism sizes a rank's heads — this host runs one GPU | **defer** (no local path runs it) |
+| **Scoring engine restart** (#681 part) | `d3c7163` | scoring with state images runs here (9.1 used it) | **port** |
+| **Windows integer limits, zero-pending** (#692) | `c069c53`, `e07b673`, `aec6e3b`, `f7453ab`, `473a08d`, `6e54ede` | serving on Windows is this host | **port** the two code commits, **defer** the docs |
+| **Decode graphs over native host experts** (#697) | `aa28c4c` | host residency exists here but the measured cells use device experts | **inspect, port if it keeps the device path unchanged** |
+| **Projection plan per rank** (#701) | `b23772d` | tensor parallelism only | **defer** |
+| **Idle-device probe** (#673) | `d04a046` | a probe that runs only while a device is in use is a correctness-of-measurement fix | **port** |
+| **MoE workspace by expert shape** (#672) | `28a4d27` | this host sizes the MoE workspace already (6.1 measured it) | **compare before porting** — a shape-sized workspace would change the 6.1 picture |
+| **Shared host pages** (#674/#677/#678) | `4dd9a29`, `059c5b1`, `5a57987` | cache identity and lifetimes are a correctness surface, and old images must never be read silently | **defer until the invalidation question is answered locally** |
+| **Hy4-Flash staging** (#676) | `7e2f4ee` | Hy4-Flash is not the family under test | **defer** |
+| **Streamed-KV spans** (#694) | `225876c`, `f96c9d8` | streamed KV is measured here | **evaluate against the selective staging that is already default** |
+| **Weight read-ahead and batched projections** (#681) | `dd2ae4d`, `b4a85cd`, `6dce338`, `d328dde`, `ef65d13`, `bdb157f`, `7a6e233`, `54b9e02` | a performance family that must be measured on this card, not assumed to add to the SM89 gains | **defer to a measured A/B; the roadmap says not to assume it adds** |
+| **Drafted rounds, DFlash2 width** (#690/#695) | `4478a59`, `03a54e6`, `0f16fb4`, `a45e904` | concurrency one here, and #695 is secondary at that width | **defer** |
+| **Blackwell read launches** (#699) | `71a8512` | architecture-gated to Blackwell | **defer** (not this architecture) |
+| **Small-T tiers** | `ec9acb7` | compiled tiers of 16 query over 2 KV heads — the geometry under test | **inspect for a measured gain** |
+| **Build, CI, packaging** (#682/#685) | `8b3b5a4`, `add35fd`, `d34c7c4`, `3a67443`, `f839da6`, `1c232e1`, `bde9ed6`, `6cc4972` | the local release is not built here | **defer** |
+| **Artifacts** (#684/#686/#687/#691) | `5a0347a`, `b9a93b1`, `4c1ea69`, `17384cc`, `37c1971` | new weights and table formats; the measured artifact is Heretic V2 with its own table | **defer** — artifact work is separate from engine A/B and needs its own qualification |
+| **Docs and sponsors** | `d5697b6`, `6e69ef3` | unrelated to execution | **defer** |
+
+**Ports queued in this order:** #667 (speculative round), #681 scoring restart, #692 (both code commits), #673
+(idle probe), then #697 after inspection. Nothing is promoted as a default, and every port is measured on
+16K/200K before it is kept.
 
 ## Working protocol in force (roadmap, maintainer decision 2026-12-07)
 
