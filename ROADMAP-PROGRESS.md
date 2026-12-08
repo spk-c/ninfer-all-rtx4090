@@ -463,6 +463,12 @@ of that 10.9 % to clear 2 % overall, and nothing in the upstream description pro
 
 **Disposition: `4478a59` is not ported here, and the reason is the chain rather than the size.**
 
+### The qualified set is being gated as a whole
+
+Before it can be offered as mergeable, `integrate/qualified` runs the same gate as this branch — two jobs, 180 s,
+every registered test — in its own build tree. The run is in flight; its result is recorded here when it lands
+rather than assumed from the focused tests that already passed (5 + 3 + 19).
+
 ### A/B measured on the qualified set (0.3's B against A)
 
 With the read-ahead family set aside, the integration branch `integrate/qualified` carries only what survived
