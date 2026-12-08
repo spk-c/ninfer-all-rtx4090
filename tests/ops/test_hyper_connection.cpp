@@ -18,6 +18,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace ninfer;
@@ -408,12 +409,24 @@ int run_expand(int tokens, bool with_streams, std::uint32_t seed) {
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    const bool qwen4_prefill = argc == 2 && std::string_view(argv[1]) == "--qwen4-prefill";
+    if (argc != 1 && !qwen4_prefill) {
+        std::cerr << "usage: ninfer_hyper_connection_test [--qwen4-prefill]\n";
+        return 2;
+    }
     if (cuda_unavailable()) {
         std::cout << "SKIP: no usable CUDA device\n";
         return 77;
     }
     int failures = 0;
+    if (qwen4_prefill) {
+        use_geometry(2048, 256);
+        // Initialize cuBLAS eagerly before the graph case.
+        failures += run_case(2816, true, false, 8816u, true, true, true);
+        failures += run_case(659, true, true, 6659u, true, false, true);
+        return failures == 0 ? 0 : 1;
+    }
     use_geometry(2560, 320);
     // Every narrow width has its own kernels (1..8), then the wide path.
     for (const int tokens : {1, 2, 3, 6, 7, 8, 9, 16, 37}) {

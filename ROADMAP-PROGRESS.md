@@ -48,8 +48,36 @@ The current working candidate measures opt-in fusion for intermediate Qwen4
 hyper-connection widths. The represented-Q8 oracle inputs use 659 and 2,816
 columns, and the operator benchmark adds 512, 659, 2,048, 2,816 and 4,096 columns.
 The experimental band has its own switch and still requires the existing SM89
-fused-route switch. Build and GPU qualification are pending until the cache
-comparison releases the card.
+fused-route switch. The Windows CUDA 13.4 targeted build succeeded.
+
+The RTX 4090 operator screen compared the existing exact-width switch with the
+experimental band, both with HC tuning enabled. It used the Q8_0 write/read
+composition, 61 CUDA Graph samples per arm and both cache treatments, in
+AB, BA, AB order (`build-unlock/ab-hc-prefill-width`). Ratios use baseline time
+divided by candidate time minus one.
+
+| Tokens | Block output | Reused cache median | Evicted cache median |
+|---|---|---:|---:|
+| 659 | BF16 | +2.26% | +2.16% |
+| 659 | FP32 | 0.00% | 0.00% |
+| 2,816 | BF16 | +13.31% | +13.72% |
+| 2,816 | FP32 | +13.22% | +13.49% |
+
+At 2,816 all twelve pairs improved (range +13.03% to +13.74%). At 659, all six
+BF16 pairs improved (+2.14% to +3.76%); FP32 ranged from -2.08% to +1.46%.
+The unchanged 512, 2,048 and 4,096 control-cell medians ranged from -1.06% to
++0.09%. These are operator results. They do not qualify the intervening widths
+or establish an end-to-end gain. The first targeted oracle attempt failed
+because it tried to create the cuBLAS handle during graph capture. The retry
+passed after running the eager case first. The dispatch ledger confirms fused
+norm/injection at both 659 and 2,816. The existing targeted Hyper-Connection
+CTest also passed in 25.93 seconds under the default switches.
+
+The 200K cached text comparison is running (command handle `35747`, artifacts in
+`build-unlock/ab-hc-cached-200k`). Its append is sized to leave approximately
+2,816 uncached tokens. The existing `hc` arm switches are fixed in both arms;
+only `NINFER_SM89_HC_FUSE_BAND` changes. AB, BA, AB order, exact token IDs and
+dispatch ledgers are used to verify the comparison.
 
 ### File-backed verification prefetch (7.2)
 

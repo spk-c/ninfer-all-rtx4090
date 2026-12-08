@@ -875,6 +875,15 @@ bool sm89_hc_fuse_enabled() {
            major == 8 && minor == 9;
 }
 
+bool sm89_hc_fuse_width(std::int32_t tokens) {
+    static const bool band = [] {
+        const char* value = std::getenv("NINFER_SM89_HC_FUSE_BAND");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    return band ? tokens >= 512 && tokens <= 4096
+                : tokens == 512 || tokens == 1024 || tokens == 2048 || tokens == 4096;
+}
+
 void check_blas(cublasStatus_t status, const char* what) {
     if (status != CUBLAS_STATUS_SUCCESS) {
         throw std::runtime_error(std::string("hyper_connection: cuBLAS ") + what + " failed (" +
@@ -1119,10 +1128,7 @@ void read(const Tensor& stack, const Tensor* y, const Tensor* previous_inject,
         int variant = 1; // 1: plain wide path, 2: grouped Q8_0 inject, 3: fused norm+inject
         if constexpr (G::kHidden == 2048) {
             if (has_inject && q8(weights.inject) &&
-                // 1024 is the default prefill chunk, so a cached turn's tail and a whole short prompt
-                // reach this gate at that width most often.
-                (tokens == 512 || tokens == 1024 || tokens == 2048 || tokens == 4096) &&
-                sm89_hc_fuse_enabled()) {
+                sm89_hc_fuse_width(tokens) && sm89_hc_fuse_enabled()) {
                 // The wide path does not use its FP32 low-rank plane: its 256 floats per
                 // token cover the 4 * 8 partial injection sums without new workspace.
                 static_assert(G::kLowrank >= kStreams * 8);

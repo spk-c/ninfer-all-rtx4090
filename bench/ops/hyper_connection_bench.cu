@@ -101,8 +101,9 @@ void run(int tokens, bool fp32, cudaStream_t stream, DeviceBuffer& flush) {
 
 int main(int argc, char** argv) {
     const bool qwen4 = argc == 2 && std::string_view(argv[1]) == "--qwen4-a3b";
-    if (argc != 1 && !qwen4) {
-        std::fprintf(stderr, "usage: hyper_connection_bench [--qwen4-a3b]\n");
+    const bool qwen4_prefill = argc == 2 && std::string_view(argv[1]) == "--qwen4-prefill";
+    if (argc != 1 && !qwen4 && !qwen4_prefill) {
+        std::fprintf(stderr, "usage: hyper_connection_bench [--qwen4-a3b|--qwen4-prefill]\n");
         return 2;
     }
     int devices = 0;
@@ -118,7 +119,11 @@ int main(int argc, char** argv) {
     CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
     auto flush = make_f32(16 * 1024 * 1024, 108);
     for (const bool fp32 : {false, true}) {
-        if (qwen4) {
+        if (qwen4_prefill) {
+            for (const int tokens : {512, 659, 2048, 2816, 4096}) {
+                run<2048, 256>(tokens, fp32, stream, flush);
+            }
+        } else if (qwen4) {
             for (const int tokens : {1, 4, 8, 16}) { run<2048, 256>(tokens, fp32, stream, flush); }
         } else {
             for (const int tokens : {1, 4, 8, 9, 16, 128, 512}) { run<2560, 320>(tokens, fp32, stream, flush); }
