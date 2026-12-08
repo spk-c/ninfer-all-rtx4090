@@ -72,6 +72,7 @@ profile. PowerShell from the repository root:
 ~~~powershell
 $env:NINFER_QWEN4_DEVICE_VISION_SPAN = '1'
 $env:NINFER_QWEN4_DEVICE_SPAN_TRACE = '1'
+# Historical artifact: download from https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/legacy-mtp/Qwen4-Heretic-V2-IQ4_XS-Vision-MTP-DFlash2-Q8_0.ninfer
 ninfer-serve.exe .\models\Qwen4-Heretic-V2-IQ4_XS-Vision-MTP-DFlash2-Q8_0.ninfer --config configs/rtx4090-qwen4-iq4xs-device.ini
 # After stopping that server, restore the normal environment:
 Remove-Item Env:NINFER_QWEN4_DEVICE_VISION_SPAN,Env:NINFER_QWEN4_DEVICE_SPAN_TRACE

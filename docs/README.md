@@ -38,6 +38,8 @@ spelling and defaults.
 
 ## Model artifacts
 
+[December 8 MTP1207 model update and benchmarks](performance/rtx4090-qwen4-mtp1207-2026-12-08.md). Current Heretic V2 IQ4_XS Q5_K and Q8_0 builds, DFlash2 A/B results and validation scope.
+
 The artifacts converted for this engine (Ternary Bonsai 2 and 2.5, the Qwen3.8-27B, Flash-Next, Qwen4-35B-A3B and DeepSeek-V4.1 loop adapters, the GSQ-RCO and Flash-Next conversions,
 the Qwen3.8-27B fine-tunes, Qwen3.6-35B-A3B NVFP4 and the Qwen3.8-27B DSpine drafter) are in the
 the [historical full Supported Models reference](archive/README-2026-12-05.md#supported-models); their cards live on Hugging Face. The official NInfer

@@ -13,15 +13,33 @@ attaches Jason Titus's loop adapter, which runs layers 12-27 three times a token
 
 ## RTX 4090 quick start: community Heretic V2 and stock reference
 
-The [SPK1337 Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) provides two profile-matched Unsloth quantizations with the DenseOnly update merged before quantization, native MTP, DFlash2 Q8_0 and vision:
+The [SPK1337 Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) provides three builds across two profile-matched Unsloth quantizations with the DenseOnly update merged before quantization, native MTP, DFlash2 Q8_0 and vision:
 
 | Qwen4-35B-A3B model | Model size | Required Engram | Total disk size |
 | --- | ---: | ---: | ---: |
-| [Heretic V2 UD-IQ3_S](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Heretic-V2-IQ3_S-Vision-MTP-DFlash2-Q8_0.ninfer?download=true) — lower-memory alternative | 19.73 GB | 11.52 GB | 31.25 GB |
-| [Heretic V2 UD-IQ4_XS](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Heretic-V2-IQ4_XS-Vision-MTP-DFlash2-Q8_0.ninfer?download=true) — recommended measured hybrid profile | 21.96 GB | 11.52 GB | 33.48 GB |
+| [Heretic V2 UD-IQ3_S](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Heretic-V2-IQ3_S-Vision-MTP-DFlash2-Q8_0.ninfer?download=true) — lower-memory alternative, legacy MTP | 19.73 GB | 11.52 GB | 31.25 GB |
+| [Heretic V2 UD-IQ4_XS MTP1207 Q5_K](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-35B-A3B-Heretic-V2-UD-IQ4_XS-MTP1207-Q5_K-DFlash2-Q8_0-Vision.ninfer?download=true) — recommended | 21.96 GB | 11.52 GB | 33.48 GB |
+| [Heretic V2 UD-IQ4_XS MTP1207 Q8_0](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-35B-A3B-Heretic-V2-UD-IQ4_XS-MTP1207-Q8_0-DFlash2-Q8_0-Vision.ninfer?download=true) — optional higher-precision MTP | 22.27 GB | 11.52 GB | 33.79 GB |
 | [WaveCut UD-IQ4_XS](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-v3) — stock reference, MTP | 21.64 GB | 11.52 GB | 33.16 GB |
 
-**Download one Heretic model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; DFlash2 redistribution rights are unverified.
+**Download one Heretic model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; RadixArk now explicitly licenses DFlash2 under Apache-2.0.
+
+Optional [Q8_0 Engram (21.76 GB)](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3/resolve/92204f96be61cf515011bebe002f70685f4e0f5c/Qwen4-35B-A3B-ngram-table-Q8_0-ninfer-v3.ninfer?download=true) from WaveCut (Apache-2.0) is a higher-precision alternative; IQ4_NL remains recommended on 64 GB RAM. Q8_0 Engram is independent of MTP precision and needs 10.24 GB more disk/RAM when resident. No quality advantage has been established. Use one table only. The previous IQ4_XS is preserved on [legacy-mtp](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/tree/legacy-mtp).
+
+### MTP1207 model update (December 8, 2026)
+
+All 32,223 non-MTP binding payloads match the previously published IQ4_XS model; DFlash2, target and vision weights are unchanged. Q5_K direct C++ XHigh MTP throughput was 259.3 vs 235.1 tok/s (+10.3%) with host experts; Q8_0 reached 255.3, DFlash2 306.8. Separate device-expert DFlash2 A/B: 488.9 vs 488.7 tok/s; three of three C++ tasks passed on both. Qwen Code 0.29.5 passed 26/26 assertions for each DFlash2 variant. Four basic image/text smoke tests passed. Linux, CUDA 12.9, locked GPUs and broad quality suites were not independently qualified for this update.
+
+| Context | Old DFlash2 decode | New Q5_K DFlash2 decode | Old prefill | New prefill |
+| --- | ---: | ---: | ---: | ---: |
+| 16K | 237.4 | 236.1 | 9779.8 | 9710.8 |
+| 64K | 249.3 | 248.7 | 9478.1 | 9410.5 |
+| 128K | 236.0 | 235.6 | 9049.6 | 9052.3 |
+| 200K | 238.1 | 237.6 | 8569.8 | 8564.7 |
+
+All rates in tok/s. RTX 4090 unlocked, Windows CUDA 13.4 source build 74f443001, device experts, INT8 KV, chunk 4096, DFlash2 K6/0.6, vision disabled. ABBA, four cold-cache measurements per model and context, 256 output tokens; deterministic output hashes matched. Not an exact stable archive benchmark or a universal speed claim.
+
+[Full measurements and provenance](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-MTP1207.md) · [Previous model](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/tree/legacy-mtp).
 
 Use the card's start profiles (host experts, INT8 KV, DFlash2); start conservatively and increase context according to memory and observed stability. For the unmodified stock reference, use WaveCut UD-IQ4_XS and its matching table, with MTP. See [evaluation](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/EVALUATION.md) and [historical benchmarks](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V1.md). Historical V1 speeds and upstream capability scores are not new V2 results.
 
@@ -46,10 +64,12 @@ with much less memory headroom. IQ3_S remains a lower-memory alternative (1.48-1
 free in the device screening runs versus 0.19-0.33 GiB for IQ4_XS), with slightly higher
 perplexity and no established coding-quality equivalence.
 
+For the MTP1207 update on v0.1.20, use DFlash2 K6/0.6 or, optionally, MTP K2/0.9. Start at 32K, increase toward 204800 only when memory permits. The 4096 prefill chunk is the measured MTP1207 A/B setting; reduce to 2048/1024 if needed. Historical INIs below retain their original settings.
+
 Run from the repository root with the downloaded artifact and matching table paths:
 
 ~~~powershell
-ninfer-serve.exe .\models\Qwen4-Heretic-V2-IQ4_XS-Vision-MTP-DFlash2-Q8_0.ninfer --config configs/rtx4090-qwen4-iq4xs-hybrid.ini
+ninfer-serve.exe .\models\Qwen4-35B-A3B-Heretic-V2-UD-IQ4_XS-MTP1207-Q5_K-DFlash2-Q8_0-Vision.ninfer --config configs/rtx4090-qwen4-iq4xs-hybrid.ini
 # Optional: replace the config with configs/rtx4090-qwen4-iq4xs-device.ini.
 ~~~
 
@@ -59,7 +79,7 @@ may include one final output token beyond it (see [CLI context semantics](cli.md
 See [the release evidence](releases/rtx4090-v0.1.14.md) for limitations and the corrected
 agentic sessions. Neither profile establishes an end-to-end agentic quality improvement. [V2 benchmark notes](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-V2.md).
 
-### Development-only Vision overlay profiles (v0.1.15 candidate)
+### Vision overlay profiles (introduced in v0.1.15)
 
 [Device experts + overlay](../configs/rtx4090-qwen4-iq4xs-device-overlay.ini)
 and [hybrid + overlay](../configs/rtx4090-qwen4-iq4xs-hybrid-overlay.ini) preserve
