@@ -26,6 +26,21 @@ counters in `build-unlock/ab-cache-store-gain`. The orchestrating command handle
 is `39699`. This is a cache-policy comparison, with the compatibility fix in
 both arms.
 
+### Dispatch ledger and irregular prefill widths (5.1 / 6.2)
+
+The sparse-attention decoder now reads the producer's partial-softmax bit (bit 4)
+and accepts archived high-nibble tags with the old bit 0. Python 3.11 syntax and
+the current split, archived split, and unsplit tag cases passed. The archived
+200K selective-stage ledger includes 190 split-SIMT decisions that still need the
+legacy decode. This is a reporting fix; kernel dispatch is unaffected.
+
+The current working candidate measures opt-in fusion for intermediate Qwen4
+hyper-connection widths. The represented-Q8 oracle inputs use 659 and 2,816
+columns, and the operator benchmark adds 512, 659, 2,048, 2,816 and 4,096 columns.
+The experimental band has its own switch and still requires the existing SM89
+fused-route switch. Build and GPU qualification are pending until the cache
+comparison releases the card.
+
 ### File-backed verification prefetch (7.2)
 
 The candidate consumed the joined prefetch callback at the existing Engine readback
