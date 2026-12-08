@@ -416,6 +416,23 @@ Taken in that order the five apply without conflict (`bfb89f42a` plus its depend
 convolution. `54b9e02e` (no read-ahead lanes where no call reads ahead) still conflicts in two documents and is
 handled separately.
 
+**Measured, and it does not clear the bar.** Order-balanced A/B, three pairs, 13,280-token prompt with
+`--prefill-chunk 4096` and the target profile, `A` = this branch, `B` = the integration tree:
+
+| pair | A tok/s | B tok/s |
+|---|---:|---:|
+| 1 | 8,090 | 8,090 |
+| 2 | 8,110 | 8,130 |
+| 3 | 8,090 | 8,110 |
+| **median** | **8,110** | **8,130** |
+
+**B/A = +0.25 %**, and every pair is equal or better — a consistent but tiny effect, far under the 2 % rule. The
+200K cell was not run: the same code path at the same geometry gained a quarter of a percent at 16K, and a jump
+past 2 % at 200K is not plausible enough to justify the measurement time. That is a choice, recorded as one.
+
+**Disposition: the read-ahead family stays in the integration tree and is not promoted.** It is exactly the
+outcome the roadmap warns about — an upstream performance family that does not add to this card's routes.
+
 **Shared-host-pages group (#674/#677/#678) and the Hy4-Flash staging fix (#676) inspected:**
 
 * **`7e2f4eed` (#676) — the mechanism already exists here for this family.** The fix holds a call's staged
