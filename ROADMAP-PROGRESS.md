@@ -19,12 +19,22 @@ store and real Heretic IQ4_XS V2 DFlash2 contracts passed (25.78 s total). These
 exercise the surrounding cache and drafter contracts; the fixture does not cover
 both LoopCD-Hidden modes.
 
-A separate 200K cold/append/diverge/displace/return replay is running with
+A separate 200K cold/append/diverge/displace/return replay completed with
 `NINFER_KV_MIN_STORE_GAIN=0` versus `1024` (AB, BA, AB), with the store guard
-off. It records exact generated IDs, per-turn latency and final state-transfer
-counters in `build-unlock/ab-cache-store-gain`. The orchestrating command handle
-is `39699`. This is a cache-policy comparison, with the compatibility fix in
-both arms.
+off. Both arms used the same Windows CUDA 13.4 binary with the compatibility fix,
+RTX 4090, Heretic IQ4_XS V2, DFlash2 K6, INT8 KV, 4,096-token chunks, device
+experts and RAM n-gram. Each turn generated eight tokens. Raw results and final
+state-transfer counters are in `build-unlock/ab-cache-store-gain`.
+
+All 15 paired turns matched exactly in token IDs and draft/accept counts. Aggregate
+wall ratios (baseline divided by candidate, minus one) were +3.32%, +5.28% and +4.51%.
+Per-turn medians were +0.89% cold, +6.30% append, +101.61% diverging edit, +5.62%
+displacement and +86.23% return. The worst change was -0.60% for the first cold
+request. Return recomputed 576 instead of 64 tokens, while wall time moved from
+601–816 ms to 334–350 ms. State D2H dropped from 18.37 GB to 3.67 GB in every
+pair; state H2D was about 4.88 GB in both arms. The measured text replay clears
+the 2% gate. The rule remains opt-in pending media, competing sessions and
+restore-heavy qualification.
 
 ### Dispatch ledger and irregular prefill widths (5.1 / 6.2)
 
