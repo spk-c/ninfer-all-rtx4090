@@ -53,6 +53,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: '24'
+      - run: python -m pip install pyyaml jsonschema
       - run: python -m unittest discover -s packaging/tests -v
       - run: node --check packaging/npm/cli.mjs && node --check packaging/npm/serve.mjs
   prepare:
@@ -72,7 +73,8 @@ jobs:
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
       REUSE_RUN: ${{ inputs.reuse_run }}
       REBUILD: ${{ inputs.rebuild }}
-      PUBLISH: ${{ github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish }}
+      # A targeted WinGet retry must not rewrite stable release assets or notes.
+      PUBLISH: ${{ github.event_name == 'release' || github.event_name == 'schedule' || (inputs.publish && inputs.registry != 'winget') }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -356,7 +358,7 @@ jobs:
           exit $LASTEXITCODE
   container-tags:
     needs: prepare
-    if: needs.prepare.outputs.prepared == 'true' && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
+    if: needs.prepare.outputs.prepared == 'true' && (github.event_name == 'release' || github.event_name == 'schedule' || (inputs.publish && inputs.registry != 'winget'))
     runs-on: ubuntu-24.04
     permissions:
       contents: read
