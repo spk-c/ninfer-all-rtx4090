@@ -391,11 +391,19 @@ in this branch**: `model_instance.cpp` keeps a disabled scoring cache without re
 nothing either way, so the scoring-restart fix stays intact. `#677` itself remains deferred — it is the one with
 the page-identity and invalidation question.
 
-Two more candidates were inspected while the build ran and are queued next: `aa28c4c` (#697) is a **hang** fix —
-"over native host experts such a graph waits for the experts' supervisor, whose copies never finished, and the
-start-up warm-up hung" — so it is a correctness port rather than a tuning one; and `ec9acb7` keeps the compiled
-small-T tiers of **16 query heads over 2 KV heads**, which is exactly the sparse-attention geometry under test
-and therefore worth a measured A/B instead of a blind port.
+**Two further candidates inspected, both resolved without a port:**
+
+* **`ec9acb7` (compiled small-T tiers of 16 query heads over 2 KV heads) — already present.** The port conflicts
+  in `small_t_route.h` and `small_t_tier.h`, and reading both sides shows why: this branch already carries
+  `W16C1K32`, `W16C1K32E`, `W4C2K32QE`, `W8C2K32QE` **and** `Pipelined` plus the profile-routed
+  `small_t_i8_routed_tier`, which is what the upstream commit adds. Patch identity missed it because the file was
+  rewritten here. **Disposition: already present, nothing to port.**
+* **`aa28c4c` (#697, plain decode graphs over native host experts) — deferred, with the reason.** The commit
+  assumes the graph structure introduced by #656/#680 (`plain_graphs()`, a `parts` array); this executor has a
+  single `part` and no `plain_graphs()`, and the conflict spans ~390 lines in `executor.cpp` — the file this
+  session changed most. Porting it is a structural rework, not a fix. The hang it addresses also has not been
+  reproduced here: the host-residency cells in 9.1 (device/host/host-dma50) all completed. **Deferred until
+  either the hang is reproduced on this host or the graph structure is aligned for another reason.**
 
 ## Working protocol in force (roadmap, maintainer decision 2026-12-07)
 
