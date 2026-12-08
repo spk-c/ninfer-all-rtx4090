@@ -1792,6 +1792,18 @@ when allowed the time — `softmax_attention` 441.1 s, `softmax_attention_quanti
 Earlier gate runs in this report covered only the first 268 tests because the runner's ranges stopped there;
 that bound is gone and the numbers above are the full suite.
 
+**One thing a release decision must account for:** the working tree carries **uncommitted work of the owner's**
+that this report did not write and did not measure — a new `runtime/engine/prefill_pacing.h` with `PrefillPacing`
+wired into `qwen4_exp_core.cpp` (Flash-Next prompts paced beside a decoding peer), plus `engine_options.h`,
+`engine.cpp`, `serve_options.cpp`, `docs/serving.md`, `.codex/hooks` and `AGENTS.md`. It builds. It is not part
+of any number here, and it would travel with a merge. Verify it separately or commit it as its own change.
+
+**The upstream reconciliation (0.3) is measured, not assumed:** of the 75 pinned WaveCut commits, 49 were already
+present, 7 were ported and tested, 2 were found already present in substance, one family measured **+0.25 %** and
+was rejected, and the rest were deferred with a reason each. **B/A = 0.00 %** on prefill throughput against
+**C/B ≈ +3.4 %** for the SM89 profile — the roadmap's warning that upstream gains do not add to this card's gains,
+with a number behind it.
+
 **Not verified, with the prerequisite named:** 204,000-token cells on a host that can hold them; tensor
 parallelism (a second GPU); Linux and CUDA 12.9; a stock card; 24-hour endurance and energy per token (the
 committed roadmap still asks for them); the disk-residency Engram prefetch; and a goodness-of-fit test of the
