@@ -109,6 +109,12 @@ select a span if overlay leaves sufficient space under the existing reserve.
 Keep the resident hybrid profile as default until the matched qualification in
 [the v0.1.15 candidate notes](releases/rtx4090-v0.1.15.md) is complete.
 
+## Maintainer GSQ-RCO Heretic V2 conversion
+
+**[Qwen4 Heretic V2 GSQ-RCO IQ3_S](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Heretic-V2-GSQ-RCO-NInfer-v3) — our fastest measured Qwen4 model in the current matched DFlash2 comparison.** 606.0 tok/s mean decode (+26.6% vs UD-IQ4_XS), 617.9 tok/s at 200K input, 17.52 GB model artifact, BF16 vision and DFlash2 Q8_0; no MTP. Download the matching 21.76 GB Q8_0 Engram separately (39.28 GB total disk).
+
+[Matched measurements and setup](performance/rtx4090-qwen4-heretic-gsq-rco-2026-12-08.md). This is separate from the upstream artifacts below.
+
 ## Published artifacts
 
 Four of Unsloth's GGUFs ([unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF))

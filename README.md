@@ -34,7 +34,26 @@ has not been fully qualified on locked cards.
 
 [Changelog](CHANGELOG.md) · [Latest release](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)
 
-## Current measured GPU-resident profile — v0.1.20
+## Fastest measured Qwen4 model — GSQ-RCO IQ3_S
+
+**[Qwen4 Heretic V2 GSQ-RCO IQ3_S](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Heretic-V2-GSQ-RCO-NInfer-v3) — our fastest measured Qwen4 model in the current matched DFlash2 comparison.** 606.0 tok/s mean decode (+26.6% vs UD-IQ4_XS), 617.9 tok/s at 200K input, 17.52 GB model artifact, BF16 vision and DFlash2 Q8_0; no MTP. Download the matching 21.76 GB Q8_0 Engram separately (39.28 GB total disk).
+
+| Input tokens | IQ4_XS prefill | GSQ-RCO prefill | IQ4_XS decode | GSQ-RCO decode | Decode change |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 10,000 | 8,717.2 | 8,355.9 | 401.4 | 501.0 | +24.8% |
+| 50,000 | 9,259.5 | 9,757.1 | 315.5 | 632.4 | +100.4% |
+| 100,000 | 8,400.1 | 9,448.9 | 638.0 | 676.4 | +6.0% |
+| 150,000 | 8,916.5 | 9,096.6 | 574.0 | 602.2 | +4.9% |
+| 200,000 | 8,384.8 | 9,200.7 | 463.9 | 617.9 | +33.2% |
+| Mean | 8,735.6 | 9,171.9 | 478.6 | 606.0 | +26.6% |
+
+Matched on an unlocked RTX 4090 at 450 W, Ryzen 9 9950X3D, 64 GB DDR5-6000, Windows CUDA 13.4.92, NInfer v0.1.20 (b0a2ab3), device experts, INT8 KV, DFlash2 K6/0.6 and Q8_0 Engram. Three cold runs per model and context, greedy 256-token generation, reasoning off, context lookup enabled. Rates are arithmetic means; different output sequences and draft acceptance influence throughput. Stock GPU and Linux results have not been independently measured for this model.
+
+[Full benchmarks, downloads and tested launch command](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Heretic-V2-GSQ-RCO-NInfer-v3) · [Local comparison report](docs/performance/rtx4090-qwen4-heretic-gsq-rco-2026-12-08.md).
+
+<a id="current-measured-gpu-resident-profile--v0120"></a>
+
+## Previous IQ4_XS GPU-resident profile — v0.1.20
 
 **RTX 4090 unlocked, Ryzen 9 9950X3D, 64 GiB DDR5-6000, Windows CUDA 13.4, 450 W.**
 Heretic V2 UD-IQ4_XS MTP1207 Q5_K + Q8_0 Engram, DFlash2 K6/0.6,
@@ -87,16 +106,17 @@ and vision on compatible artifacts. [Qwen4 guide](docs/qwen4-35b-a3b.md) ·
 
 ### Recommended Qwen4 models
 
-Download native NInfer v3 artifacts; no conversion or separate LoRA is required for the three Heretic V2 builds. All include vision, native MTP and an attached DFlash2 Q8_0 drafter.
+Download native NInfer v3 artifacts. The GSQ-RCO build includes vision and DFlash2 but no MTP; the three UD Heretic V2 builds include vision, MTP and DFlash2.
 
 | Qwen4-35B-A3B model | Model size | Required Engram | Total disk size |
 | --- | ---: | ---: | ---: |
+| [Heretic V2 GSQ-RCO IQ3_S — fastest measured DFlash2](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Heretic-V2-GSQ-RCO-NInfer-v3) | 17.52 GB | 21.76 GB (Q8_0) | 39.28 GB |
 | [Heretic V2 UD-IQ3_S](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Heretic-V2-IQ3_S-Vision-MTP-DFlash2-Q8_0.ninfer?download=true) — lower-memory alternative, legacy MTP | 19.73 GB | 11.52 GB | 31.25 GB |
-| [Heretic V2 UD-IQ4_XS MTP1207 Q5_K](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-35B-A3B-Heretic-V2-UD-IQ4_XS-MTP1207-Q5_K-DFlash2-Q8_0-Vision.ninfer?download=true) — recommended | 21.96 GB | 11.52 GB | 33.48 GB |
+| [Heretic V2 UD-IQ4_XS MTP1207 Q5_K](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-35B-A3B-Heretic-V2-UD-IQ4_XS-MTP1207-Q5_K-DFlash2-Q8_0-Vision.ninfer?download=true) — MTP-capable alternative | 21.96 GB | 11.52 GB | 33.48 GB |
 | [Heretic V2 UD-IQ4_XS MTP1207 Q8_0](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-35B-A3B-Heretic-V2-UD-IQ4_XS-MTP1207-Q8_0-DFlash2-Q8_0-Vision.ninfer?download=true) — optional higher-precision MTP | 22.27 GB | 11.52 GB | 33.79 GB |
 | [WaveCut UD-IQ4_XS](https://huggingface.co/WaveCut/Qwen4-35B-A3B-UD-IQ4_XS-NInfer-v3) — stock reference, MTP | 21.64 GB | 11.52 GB | 33.16 GB |
 
-**Download one Heretic model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; RadixArk now explicitly licenses DFlash2 under Apache-2.0.
+**GSQ-RCO:** download the [model](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Heretic-V2-GSQ-RCO-NInfer-v3/resolve/main/Qwen4-35B-A3B-OS-Software-Heretic-V2-GSQ-RCO-IQ3_S-DFlash2-Q8_0-Vision-NInfer-v3.ninfer?download=true) and [Q8_0 Engram](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Heretic-V2-GSQ-RCO-NInfer-v3/resolve/main/Qwen4-Engram-Q8_0.ninfer?download=true). **For the UD Heretic builds**, download one model plus the [shared IQ4_NL Engram table](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/resolve/main/Qwen4-Engram-IQ4_NL.ninfer?download=true).** For the WaveCut reference, use its [matching upstream table](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3). Sizes are decimal GB; total disk size is not VRAM usage. RTX 4090 24 GB + 64 GB system RAM is a practical starting point with host expert offloading. See the [Heretic V2 model card](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3) for setup, checksums and licensing; RadixArk now explicitly licenses DFlash2 under Apache-2.0.
 
 Optional [Q8_0 Engram (21.76 GB)](https://huggingface.co/WaveCut/Qwen4-35B-A3B-ngram-table-NInfer-v3/resolve/92204f96be61cf515011bebe002f70685f4e0f5c/Qwen4-35B-A3B-ngram-table-Q8_0-ninfer-v3.ninfer?download=true) from WaveCut (Apache-2.0) is a higher-precision alternative; IQ4_NL remains recommended on 64 GB RAM. Q8_0 Engram is independent of MTP precision and needs 10.24 GB more disk/RAM when resident. No quality advantage has been established. Use one table only. The previous IQ4_XS is preserved on [legacy-mtp](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/tree/legacy-mtp).
 
@@ -115,7 +135,7 @@ All rates in tok/s. RTX 4090 unlocked, Windows CUDA 13.4 source build 74f443001,
 
 [Full measurements and provenance](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/blob/main/BENCHMARKS-MTP1207.md) · [Previous model](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Uncensored-Unsloth-NInfer-v3/tree/legacy-mtp).
 
-Additional upstream reference models: [GSQ-RCO IQ2_S and IQ3_S](docs/qwen4-35b-a3b.md#published-artifacts). Upstream GSQ-RCO artifacts now include DFlash2; their published performance measurements are in the Qwen4 guide. Heretic V2 long-context RTX 4090 qualification is complete; fork-specific GSQ-RCO tests remain pending.
+Additional upstream reference models: [GSQ-RCO IQ2_S and IQ3_S](docs/qwen4-35b-a3b.md#published-artifacts). Upstream GSQ-RCO artifacts now include DFlash2; their published performance measurements are in the Qwen4 guide. Heretic V2 long-context RTX 4090 qualification is complete; the separate OS-Software Heretic V2 GSQ-RCO IQ3_S conversion has now been tested as described above; upstream reference artifacts are distinct.
 
 Upstream NVFP4 conversion and SM89-compatible side-stream support are introduced in v0.1.18; GPU qualification is pending. See the [Qwen4 guide](docs/qwen4-35b-a3b.md#from-a-modelopt-nvfp4-checkpoint).
 
@@ -165,6 +185,8 @@ manifest and all numbered parts. [Windows archive guide](docs/release-archive-wi
 from model weights. Release-specific qualification is recorded in the release notes.
 
 ## Quick start
+
+For the fastest measured GSQ-RCO DFlash2 profile, use the [validated Windows launch command](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Heretic-V2-GSQ-RCO-NInfer-v3#quick-start). It uses the separate Q8_0 Engram and does not support MTP. The following UD-IQ4_XS example remains available for MTP-capable or lower-host-memory setups.
 
 **Windows PowerShell:**
 
