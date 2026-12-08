@@ -369,6 +369,22 @@ disposition below is per commit group, with the local condition that decides it.
 (idle probe), then #697 after inspection. Nothing is promoted as a default, and every port is measured on
 16K/200K before it is kept.
 
+### The integration worktree, and five ports that apply cleanly
+
+The roadmap asks for a separate worktree from a recorded checkpoint, so this work does not touch the owner's
+uncommitted tree:
+
+```
+git worktree add C:\coding\ninfer-integration -b integrate/wavecut-4162eacd 72a3669be
+```
+
+All five queued ports apply **without a single conflict** (`git cherry-pick --no-commit`, each aborted before the
+next so the count is honest): `6066db1` (#667), `d3c7163` (#681), `c069c53` and `e07b673` (#692),
+`d04a046` (#673). Their combined diff touches `device_wait`, the per-family engine cores, `engine_core.h`,
+`engine.cpp`, `docs/cli.md`, `docs/serving.md` and the architecture document. The integration build is running
+in its own tree (`C:\coding\ninfer-integration\build-134`); its result is recorded when it finishes rather than
+assumed.
+
 ## Working protocol in force (roadmap, maintainer decision 2026-12-07)
 
 The owner added a **Fast development protocol** to `ROADMAP.md` and it takes precedence over the broader
