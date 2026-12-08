@@ -399,6 +399,24 @@ falls from 1,542 to 1,461 MiB — 81 MiB, 5.3 %** — less than the "third more"
 other buffers dominate the workspace; the two runs also differ in graph capture (30 against 94 MiB), which is
 reported separately rather than folded in.
 
+**Shared-host-pages group (#674/#677/#678) and the Hy4-Flash staging fix (#676) inspected:**
+
+* **`7e2f4eed` (#676) — the mechanism already exists here for this family.** The fix holds a call's staged
+  inputs until the GPU has read them, with an event recorded after the copies. `qwen4_exp` does exactly that:
+  `stage_inputs` waits on `rank.staged` before rewriting the staging buffer ("the staging buffer is rewritten
+  only once the previous upload has left it", `executor.cpp:4299`) and records it after the copies
+  (`executor.cpp:4325`). The bug was Hy4-Flash's own executor, which this family does not use. **No port
+  needed.**
+* **`4dd9a29`/`059c5b1`/`5a57987` (#674/#677/#678) — deferred, and the reason is a measured one.** The commits
+  share host pages between a conversation's context images, take the 8 MiB pages a later image reuses from the
+  earlier one and copy only the rest, and they change the image record header so that **files of earlier builds
+  are not read** — the explicit invalidation the roadmap demands rather than a silent read of old images. That
+  part is sound. What keeps it deferred is scope: it is an image-store change across every family plus a
+  persistence-format change, and the benefit lands on 8.1's restore path, which this report measured at 160 ms
+  (16K) and 220 ms (200K) for a return to an earlier version. Whether page sharing moves those numbers is a
+  measurement of its own, and it cannot be made before the port. Porting first and measuring later is exactly
+  the order the roadmap forbids.
+
 **Two further candidates inspected, both resolved without a port:**
 
 * **`ec9acb7` (compiled small-T tiers of 16 query heads over 2 KV heads) — already present.** The port conflicts
