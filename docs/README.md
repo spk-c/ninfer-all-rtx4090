@@ -4,6 +4,8 @@ Start with the [project README](../README.md) to download an artifact and run th
 the Docker image or from a build. The executables' `--help` output is the exact source for option
 spelling and defaults.
 
+[Changelog](../CHANGELOG.md) · [Current measured RTX 4090 profile](performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md) · [Benchmark index](../BENCHMARKS.md).
+
 ## User guides
 
 | Document | Purpose |

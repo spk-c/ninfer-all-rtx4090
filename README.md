@@ -20,9 +20,19 @@ benchmarks and model-specific numerical validation.
 [Website](https://spk-c.github.io/ninfer-all-rtx4090/) ·
 [Hugging Face collection](https://huggingface.co/collections/SPK1337/ninfer-rtx-4090-qwen4-and-local-llm-models-6b0aa2a573427605f5acb6f8) ·
 [Install](#install-with-your-package-manager) · [Qwen4 setup](#quick-start) ·
-[GPU Unlock](#rtx-4090-gpu-unlock--v0119) · [Benchmarks](#rtx-4090-benchmarks) · [Documentation](docs/README.md)
+[GPU Unlock](#rtx-4090-gpu-unlock-optional) · [Benchmarks](#rtx-4090-benchmarks) · [Documentation](docs/README.md)
 
 **Current stable runtime: [v0.1.20](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.20)** (December 8, 2026). Windows/Linux CUDA 12.9/13.4 packages; see release notes for qualification scope.
+
+**Stock RTX 4090 supported — no GPU unlock required.** Standard optimized CUDA
+kernels are used by default on both stock and hardware-unlocked cards. All eight
+experimental SM89 kernel switches are off unless explicitly enabled. NInfer
+does not automatically detect the hardware unlock or modify firmware, voltage
+or power limits. The optional switches select specialized kernels only where
+applicable; all other operations retain standard routing. Experimental tuning
+has not been fully qualified on locked cards.
+
+[Changelog](CHANGELOG.md) · [Latest release](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)
 
 ## Current measured GPU-resident profile — v0.1.20
 
@@ -49,86 +59,25 @@ this is an opt-in high-throughput profile, not a general default.
 **[Full setup, hardware, and measurements](docs/performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md)** ·
 [INI profile](configs/rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini) · [Numeric evidence](docs/performance/rtx4090-v020-qwen4-q8-device-2026-12-08.json).
 
-## RTX 4090 GPU Unlock — v0.1.19
+<a id="rtx-4090-gpu-unlock--v0119"></a>
 
-**[v0.1.19 (historical release)](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.19)** integrates SM89 Unlock dev.1 and subsequent experimental kernel work. Normal RTX 4090 cards retain the standard paths: all eight experimental switches are **off by default**. NInfer itself does not unlock hardware or change firmware, voltage or power limits.
+## RTX 4090 GPU Unlock (optional)
 
-**[GPU Unlock benchmarks and setup](https://spk-c.github.io/ninfer-all-rtx4090/gpu-unlock.html)** · [Release notes](docs/releases/rtx4090-v0.1.19.md)
+Hardware unlock is not required for normal inference. The current measured
+v0.1.20 experimental profile enables sparse tuning, hyper-connection tuning
+and fusion; selective KV staging is a separate opt-in. The previous five-switch
+Exact profile and all-kernel experiments are historical, not the current recommendation.
 
-### Locked vs unlocked GPU — prefill (tokens/s)
+- [Current v0.1.20 setup and measured kernel profile](docs/performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md)
+- [GPU Unlock guide](https://spk-c.github.io/ninfer-all-rtx4090/gpu-unlock.html)
+- [Historical v0.1.19 measurements](docs/performance/rtx4090-combined-profiles-2026-12-07.md)
+  and [quality evidence](docs/performance/rtx4090-combined-quality-2026-12-07.md)
+- External hardware project: [nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker).
 
-Qwen4-35B-A3B Heretic V2 UD-IQ4_XS, RTX 4090 24 GB, Ryzen 9 9950X3D, 64 GB DDR5, CUDA 13.4.92, DFlash2 K6, INT8 KV cache, GPU-resident experts, 450 W power limit. Measurements from December 6–7, 2026 development builds.
-
-| Input context | GPU locked | GPU unlocked | Unlocked + all kernels | Unlocked + Exact kernels |
-| --- | ---: | ---: | ---: | ---: |
-| 16K | 9,430 | 9,920 | 8,990 | **10,320** |
-| 64K | 9,310 | 8,830 | 9,600 | **9,803** |
-| 128K | 8,090 | 8,140 | 8,822 | **9,201** |
-| 200–204K | 6,000 | 7,360 | 8,433 | **8,783** |
-
-### Locked vs unlocked GPU — decode (tokens/s)
-
-| Input context | GPU locked | GPU unlocked | Unlocked + all kernels | Unlocked + Exact kernels |
-| --- | ---: | ---: | ---: | ---: |
-| 16K | 332.70 | 333.80 | 334.92 | **341.34** |
-| 64K | 286.30 | 281.00 | 306.88 | **320.58** |
-| 128K | 304.10 | 303.70 | 450.79 | **532.60** |
-| 200–204K | 254.10 | 255.30 | 391.41 | **435.65** |
-
-**Comparison scope:** The first two columns are the earlier matched hardware A/B at chunk 1024, with identical prompts and output hashes. The last two columns use a different prompt fixture, server runtime, 128 generated tokens and chunk 4096. The observed 200–204K endpoints (6,000 → 8,783 prefill and 254.10 → 435.65 decode tok/s) are approximately +46.4% and +71.4% across different runs, **not isolated unlock or kernel speedups**. For hardware-only effects compare the first two columns; for kernel effects use the matched A/B below. DFlash2 acceptance and request geometry affect decode throughput.
-
-### Matched kernel A/B — unlocked GPU, chunk 4096
-
-Same experimental binary, prompts, model/table bytes and 450 W cap. Clocks, temperature and desktop load were not controlled.
-
-| Input tokens | Prefill base | Prefill Exact | Change | Decode base | Decode Exact | Change |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 16,384 | 9,857.35 | 10,320.17 | +4.70% | 341.51 | 341.34 | -0.05% |
-| 65,536 | 9,510.79 | 9,802.85 | +3.07% | 293.41 | 320.58 | +9.26% |
-| 131,072 | 8,977.81 | 9,201.25 | +2.49% | 536.54 | 532.60 | -0.73% |
-| 204,000 | 8,285.04 | 8,782.57 | +6.01% | 429.09 | 435.65 | +1.53% |
-
-The reversed-order 204K repeat measured +2.63% prefill and -2.44% decode. Cold-prefill gains were reproducible in these two pairs; decode gains were not consistent. Exact is a measured candidate, not a universal optimum.
-
-### Quality validation
-
-| Metric | Baseline | Exact |
-| --- | ---: | ---: |
-| Held-out perplexity (62,718 tokens) | 5.897526 | 5.897526 |
-| Extended corpus perplexity (391,000 tokens) | 5.024903 | 5.024903 |
-| Long-prefix, chunk 4096 perplexity (9,216 scored tokens) | 4.704503 | 4.704503 |
-| Agentic coding functional tests | 96/102 (94.12%) | 96/102 (94.12%) |
-| Fully solved coding tasks | 10/12 | 10/12 |
-| Agentic coding wall time | 27.27 s | 27.30 s |
-
-49/49 identical aggregated NLL windows across 462,934 scored tokens (corpora may overlap), identical source code on all 12 tasks and identical tool-call arguments. Long-prefix scoring reached 48K, not 204K. No observed quality regression in these bounded tests; no universal quality or coding-speed claim.
-
-### Optional hardware GPU unlock (external projects)
-
-For the UEFI-based hardware unlock used in our Windows development tests, see **[physicsdolphin/nv-uefi-unlocker](https://github.com/physicsdolphin/nv-uefi-unlocker)** ([releases](https://github.com/physicsdolphin/nv-uefi-unlocker/releases)). The related [Zagitta/gpu-unlock](https://github.com/Zagitta/gpu-unlock) repository documents GPU-unlock research and community benchmarks; it is a separate project, not the NInfer kernel implementation.
-
-Follow the respective project's compatibility, boot and recovery instructions. Hardware unlocking is optional, experimental and not required for normal NInfer operation. The environment variables below only select NInfer software kernels; they do not unlock the GPU.
-
-### Enable the experimental Exact profile (optional)
-
-In the same PowerShell session, before launching a fresh `ninfer-serve.exe` process:
-
-```powershell
-$env:NINFER_SM89_FIXED_TUNE = "1"
-$env:NINFER_SM89_SPARSE_TUNE = "1"
-$env:NINFER_SM89_SPARSE_STREAM_TUNE = "1"
-$env:NINFER_SM89_HC_TUNE = "1"
-$env:NINFER_SM89_HC_FUSE = "1"
-$env:NINFER_SM89_UNLOCK_LT = "0"
-$env:NINFER_SM89_MMQ_TUNE = "0"
-$env:NINFER_SM89_MOE_TUNE = "0"
-```
-
-Use the [full setup guide](https://spk-c.github.io/ninfer-all-rtx4090/gpu-unlock.html) for Windows BAT, PowerShell, Linux, external hardware-unlock guidance and benchmark reproduction. Set all eight variables to 0 and restart to restore standard routing. Chunk 4096 at 200K leaves limited VRAM headroom; start with 2048 or a shorter context if necessary.
-
-These are development-build measurements, not GPU verification of the exact v0.1.19 release archives. Linux GPU inference, locked-card qualification and 500/550 W benchmarks remain pending for this release. The later development roadmap is not included in these figures.
-
-[Detailed performance report](docs/performance/rtx4090-combined-profiles-2026-12-07.md) · [Quality report](docs/performance/rtx4090-combined-quality-2026-12-07.md) · [Benchmark runner](bench/ops/sm89_combined_profile.ps1) · [Upstream discussion](https://github.com/iamwavecut/ninfer-all/issues/675).
+To restore standard behavior, clear all experimental environment variables
+(or set the eight SM89 switches and selective KV staging to 0) and restart.
+The optional throughput probe is diagnostic only; automatic unlock-based
+routing is not enabled. See [device profiles](docs/device-profiles.md).
 
 ## Qwen4-35B-A3B — native NInfer support
 
@@ -252,44 +201,11 @@ earlier do not support it for Qwen4.
 
 ## RTX 4090 benchmarks
 
-**v0.1.16 exact Windows CUDA 13.4 archive: 985,854 actual prompt tokens at a 1,048,576-position limit on one RTX 4090.** Heretic V2 IQ3_S reached 162.9 tok/s DFlash2 K6 vs 145.5 MTP K3; 289.0 tok/s at 247,566 input tokens. All 16 text CLI cells passed, with matching same-model/prompt output hashes. Single-run screen, not a coding-quality benchmark. [Full results](docs/releases/rtx4090-v0.1.16.md).
-
-
-Heretic V2 UD-IQ4_XS, RTX 4090, Ryzen 9 9950X3D, 64 GB RAM, Windows CUDA 13.4,
-INT8 KV, DFlash2 K6. Local source builds, not exact published archive GPU tests.
-
-| v0.1.15 device experts, cold 200K actual input | Resident | Overlay |
-| --- | ---: | ---: |
-| Time to first token | 32.60 s | 26.99 s |
-| Long-request decode | 276.52 tok/s | 275.80 tok/s |
-| Mixed weighted decode | 362.99 tok/s | 364.06 tok/s |
-| Free VRAM after startup | 306 MiB | 828 MiB |
-
-Single fresh-server pair; identical fixed reply hashes. Overlay enabled the
-regular grouped 2K prefill span without the experimental shared-span switch.
-
-| v0.1.15 hybrid, separate 65K test mix | Mixed decode | Effective cache |
-| --- | ---: | ---: |
-| Resident, request 13,000 MiB | 287.63 tok/s | 12,762 MiB |
-| Overlay, request 13,000 MiB | 296.43 tok/s | 12,872 MiB |
-| Overlay, request 14,000 MiB | 301.59 tok/s | 13,666 MiB |
-| Overlay, request 16,000 MiB | 299.21 tok/s | 13,666 MiB |
-
-All six initial serving arms passed 12/12 tool tasks; no engine recoveries.
-These are one-pass screens, not repeated A/B evidence or a universal coding
-speed guarantee. The local real-model DFlash2 resident/overlay vision parity
-test and the resident shared-span BF16 oracle passed. Image encode was slower.
-
-Earlier v0.1.14 measurements: 288.8 vs 339.1 tok/s (hybrid/device, eight-request
-mix); a separate 128K mixed device run reached 370.30 tok/s. Mixed throughput
-does not represent sustained decode at 200K. The [DurableQueue coding case
-study](docs/performance/rtx4090-qwen4-durablequeue-2026-12-05.md) reports real
-sessions, including independent audit limitations.
-
-[Full v0.1.15 results](docs/releases/rtx4090-v0.1.15.md) ·
-[v0.1.14 results](docs/releases/rtx4090-v0.1.14.md) ·
-[Benchmark index](BENCHMARKS.md) · [Methodology](docs/performance/methodology.md) ·
-[Historical full README](docs/archive/README-2026-12-05.md).
+The current v0.1.20 Windows CUDA 13.4 archive results appear above.
+See the [benchmark index](BENCHMARKS.md) for detailed methodology, current
+measurements and selected historical references. Earlier releases use
+different fixtures and must not be interpreted as current performance.
+[Historical full benchmark index](https://github.com/spk-c/ninfer-all-rtx4090/blob/d21235d9492d6b919507bf44de07bbd858ff0b1b/BENCHMARKS.md).
 
 ## Supported models
 
@@ -340,7 +256,7 @@ The wrapper uses a separate `build-rtx4090` directory. Follow the [RTX 4090 guid
 
 [Latest stable downloads](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) ·
 [All releases](https://github.com/spk-c/ninfer-all-rtx4090/releases) ·
-[Release matrix](docs/rtx4090-release-matrix.md) · [Active roadmap](roadmap.md).
+[Release matrix](docs/rtx4090-release-matrix.md) · [Active roadmap](ROADMAP.md) · [Changelog](CHANGELOG.md).
 
 All four native variants must pass hosted build, package, loader and checksum
 verification before publication. Source-build GPU tests and exact-archive GPU

@@ -77,8 +77,15 @@ try {
   await p.goto(base);
   await p.waitForFunction(()=>document.querySelector("#star-count").textContent.includes("42 stars"));
   assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,"mobile horizontal overflow");
+  assert.match(await p.locator("#stock-support").textContent(),/no GPU unlock required/i);
+  assert.ok(await p.locator("#current-profile table tbody tr").count()>=4);
+  await p.goto(base+"benchmarks.html");
+  assert.ok(await p.locator("#engram-quality table tbody tr").count()>=5);
+  assert.ok(await p.locator("#cache-checks table tbody tr").count()>=6);
   await p.goto(base+"changelog.html");
   await p.waitForFunction(()=>document.querySelector("#release-list").textContent.includes("rtx4090-v9.0.0"));
+  assert.ok(await p.locator(".release-timeline .release-entry").count()>=10);
+  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),true,"changelog mobile overflow");
   for(const path of ["monitor.html"]){
     await p.goto(base+path);
     assert.equal(await p.locator("main h1").textContent(),"NInfer Monitor");
@@ -97,7 +104,7 @@ try {
     assert.ok(await p.locator('main a[href="#open-monitor"]').count());
     assert.match(await p.locator("#open-monitor").textContent(),/127\.0\.0\.1:8099\/monitor/);
   }
-  for(const path of ["","configurator.html","models.html","search.html","benchmarks.html","monitor.html","gpu-unlock.html"]){
+  for(const path of ["","configurator.html","models.html","search.html","benchmarks.html","changelog.html","monitor.html","gpu-unlock.html"]){
     await p.goto(base+path);
     await p.addScriptTag({path:axe});
     const result=await p.evaluate(async()=>await window.axe.run({runOnly:{type:"tag",values:["wcag2a","wcag2aa","wcag21a","wcag21aa"]}}));
