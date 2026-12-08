@@ -51,6 +51,28 @@ dispositions and do not claim qualification.
 | #699 | `b6d5ef5d8` | `71a8512e2` | Defer Blackwell-only tuning until Blackwell qualification; keep the local SM89 selection. |
 | #701 | `4162eacd3` | `b23772d47` | Port rank-local projection ownership with PR 668; keep single-GPU fallback. |
 
+### Correctness ports and validation status
+
+- Scoring startup from #681 is ported as `b16037496`. The #667 guarded
+  session-digest fixture and post-commit publication change are `6fdac3a78`
+  and `dd4ca1f68`; the local Qwen4 verification ranges are retained.
+- #668 is ported as `c2006473d`. The isolated cherry-pick of #701 conflicted
+  because `RankState::projected` and `rows_aside()` come from #690. It was
+  skipped in the correctness batch and will be reapplied with that dependency.
+- #697 is adapted as `40a059560`: native host graphs disable the side chains
+  and PDL scopes in the local target, DFlash2 and MTP capture paths. The
+  conflicting upstream chain refactor belongs to the later #690 port.
+- The watchdog and Hy4-Flash staging lifetime fixes are ported at `bdef22640`
+  and `3a55761cc`. #692's zero-pending behavior, parser matrix, Windows
+  integer bound and serving documentation are ported. Its intermediate README
+  patch `473a08d79` is superseded by the final docs; the RTX 4090 README's
+  release and artifact descriptions were retained.
+- Isolated native Windows CUDA 13.4 build of `ninfer_tests` and `ninfer-serve`
+  is running (command handle `67242`), using the existing CI recipe with the
+  integration worktree path. No integration test result is claimed yet.
+  The first checks target context defaults, device wait, serving options and
+  guarded session digests with the local Heretic artifact.
+
 Authoritative plan: [ROADMAP.md](ROADMAP.md). This file is the resumable state: what is done,
 what is running, what failed and why, and the next actionable step. Update it after every
 milestone.
