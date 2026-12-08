@@ -399,6 +399,23 @@ falls from 1,542 to 1,461 MiB — 81 MiB, 5.3 %** — less than the "third more"
 other buffers dominate the workspace; the two runs also differ in graph capture (30 against 94 MiB), which is
 reported separately rather than folded in.
 
+**The read-ahead performance family (#681) ported as one unit** — and it turned out to be **five** commits, not the
+six the inventory listed, with a dependency order the first build exposed:
+
+1. `dd2ae4d3` reads a pass's weights into L2 ahead of their kernels (new `moe_expert_prefetch`).
+2. `b4a85cd5` runs a step's Q8 and BF16 projections in one call — supplies `ops::linear_columns_alone`.
+3. `6dce338a` launches one convolution for a step's sequences — supplies
+   `ops::causal_conv1d_silu_split_slots`.
+4. `d328dde0` stages NVFP4 expert rows whole cache lines at a time — **supplies `GgufMoeSide::read_ahead`**,
+   which the executor sets. This one is not in the roadmap's own list for the group and was found only because
+   the build failed on it.
+5. `ef65d13c` wires the read-ahead into `qwen4_exp`.
+
+Taken in that order the five apply without conflict (`bfb89f42a` plus its dependency commit) and the tree builds;
+**19 of 19** focused tests pass, covering the prefetch, expert misses, the Q8 and BF16 route families and the
+convolution. `54b9e02e` (no read-ahead lanes where no call reads ahead) still conflicts in two documents and is
+handled separately.
+
 **Shared-host-pages group (#674/#677/#678) and the Hy4-Flash staging fix (#676) inspected:**
 
 * **`7e2f4eed` (#676) — the mechanism already exists here for this family.** The fix holds a call's staged
