@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <random>
@@ -440,9 +441,12 @@ void check_records(const std::filesystem::path& root) {
               "a two-record slot file adopts both, the last returned");
         check(loads(store, shorter, 100, 6), "the checkpoint's record reads back");
     }
+    auto old_record = record;
+    old_record.at(7) = '2';
     for (const auto& [name, refused] :
          {std::pair<std::string, std::vector<std::uint8_t>>{
               "another profile", std::vector<std::uint8_t>(record)},
+          {"a version-2 record", std::move(old_record)},
           {"a truncated record", std::vector<std::uint8_t>(record.begin(), record.end() - 1)},
           {"not a record", std::vector<std::uint8_t>(64, 0x5a)}}) {
         Store store;
@@ -473,6 +477,16 @@ void check_cache_file(const std::filesystem::path& root) {
     {
         Store store;
         configure(store, 8, {}, false);
+        const auto old_file = root / "prefix-v2.cache";
+        std::filesystem::copy_file(file, old_file);
+        {
+            std::fstream old_header(old_file, std::ios::binary | std::ios::in | std::ios::out);
+            if (!old_header.seekp(7).put('2')) {
+                throw std::runtime_error("could not write old cache magic");
+            }
+        }
+        check(store.load_file(old_file, "build-1") == 0 && store.host_used() == 0,
+              "an old prefix-cache format is rejected even with the same build identity");
         check(store.load_file(file, "build-2") == 0, "another build's file is not read");
         check(store.load_file(file, "build-1") == 2, "the build's file is read");
         check(loads(store, a, 100, 1) && loads(store, b, 200, 2), "the file's images read back");
