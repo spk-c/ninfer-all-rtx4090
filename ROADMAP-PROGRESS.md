@@ -449,6 +449,20 @@ KV append, hyper-connections) is the only honest route, and that is a decomposit
 something to do at the end of a measurement round. **Deferred with that reason; the parts are named so the split
 can start from here.**
 
+**The split was attempted and the parts are not independent — recorded so nobody tries again blind.** Extracting
+just the attention changes from `4478a59` fails at the interface: the commit adds `qsa_indexer_pool`,
+`QsaTailAdvance`, `qsa_indexer_advance` and `AttentionGate`, and the existing `sparse_attention` entry point
+gains a parameter. Those are not leaf utilities — a new call moves several indexers' tails in one launch and the
+merge waits on a gate event, so the caller has to drive both, and the caller is the 1,306-line executor diff. The
+chain is attention ← gate ← tail advance ← executor, with the executor as its root.
+
+The attention geometry itself is already answered here, by measurement rather than by port: 3.1 showed that
+dropping the split costs **16 % of decode** and skipping an empty split's query load gains **0.09 %**, and the
+kernel family is **10.9 %** of kernel time. A different split of the same queries would have to move a large part
+of that 10.9 % to clear 2 % overall, and nothing in the upstream description promises it.
+
+**Disposition: `4478a59` is not ported here, and the reason is the chain rather than the size.**
+
 **Shared-host-pages group (#674/#677/#678) and the Hy4-Flash staging fix (#676) inspected:**
 
 * **`7e2f4eed` (#676) — the mechanism already exists here for this family.** The fix holds a call's staged
