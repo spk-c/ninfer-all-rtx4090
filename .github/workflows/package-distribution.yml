@@ -310,7 +310,7 @@ jobs:
   winget:
     needs: prepare
     if: needs.prepare.outputs.prepared == 'true' && vars.NINFER_PUBLISH_WINGET == 'true' && (github.event_name != 'workflow_dispatch' || inputs.registry == 'all' || inputs.registry == 'winget') && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
-    runs-on: ubuntu-24.04
+    runs-on: windows-2022
     permissions:
       contents: read
     environment: winget
@@ -330,11 +330,30 @@ jobs:
       - name: Submit WinGet version
         env:
           GH_TOKEN: ${{ secrets.WINGET_PUBLISH_TOKEN }}
+          WINGET_CREATE_GITHUB_TOKEN: ${{ secrets.WINGET_PUBLISH_TOKEN }}
           VERSION: ${{ needs.prepare.outputs.version }}
+          LEGACY: ${{ vars.NINFER_WINGET_LEGACY }}
+        shell: pwsh
         run: |
-          set -euo pipefail
-          test -n "$GH_TOKEN" || { echo "WINGET_PUBLISH_TOKEN missing"; exit 1; }
-          python packaging/submit_winget.py --version "$VERSION" --manifests distribution/winget
+          if (!$env:GH_TOKEN) { throw 'WINGET_PUBLISH_TOKEN missing' }
+          $status = python packaging/registry_status.py --version $env:VERSION --channel winget
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($status -in @('catalog-merged', 'submitted')) {
+            Write-Host "WinGet already $status"
+            exit 0
+          }
+          if ($status -ne 'missing') { throw "WinGet needs manual review: $status" }
+          if ($env:LEGACY -eq 'true') {
+            python packaging/submit_winget.py --version $env:VERSION --manifests distribution/winget
+            exit $LASTEXITCODE
+          }
+          $tool = Join-Path $env:RUNNER_TEMP 'wingetcreate.exe'
+          Invoke-WebRequest -Uri 'https://github.com/microsoft/winget-create/releases/download/v1.28.1.0/wingetcreate.exe' -OutFile $tool
+          if ((Get-FileHash -Algorithm SHA256 $tool).Hash -ne '63D980BA79E97042395BD6EB5992C2DB9E01E9E7A8A22958A95C288F27310413') {
+            throw 'WinGet Create checksum mismatch'
+          }
+          python packaging/publish_wingetcreate.py --version $env:VERSION --tool $tool
+          exit $LASTEXITCODE
   container-tags:
     needs: prepare
     if: needs.prepare.outputs.prepared == 'true' && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)
