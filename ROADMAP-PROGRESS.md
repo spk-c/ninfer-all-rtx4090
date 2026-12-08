@@ -433,6 +433,22 @@ past 2 % at 200K is not plausible enough to justify the measurement time. That i
 **Disposition: the read-ahead family stays in the integration tree and is not promoted.** It is exactly the
 outcome the roadmap warns about — an upstream performance family that does not add to this card's routes.
 
+**`4478a59` (drafted rounds and decode steps, #690) — not ported, and the size is the reason.** It is not a fix
+but a bundle: **53 files, 4,642 insertions, 739 deletions**, including `qwen4_exp/executor.cpp` (+1,306 lines),
+`hyper_connection.cu` (+574), new `draft_mentions`, new `mtp_round` and `argmax` kernels, and changes to
+`sparse_attention`, `qsa_indexer`, `ngram_table` and `dflash2`. It conflicts in `executor.cpp`,
+`qsa_indexer.cu` and `sparse_attention.cu` — the last two are hot paths this session measured and instrumented
+(the dispatch ledger, the partial-split tags, the selective staging default).
+
+Its content is attractive: one host wait per round by drafting from the licensed verification on the device,
+DFlash2's stored proposal head by default, and narrow calls splitting each sparse-attention query over several
+blocks — the geometry this report measured at 10.9 % of kernel time. But taking the commit whole would put 4,642
+lines of upstream hot-path code on top of properties established here, and a blind port is the opposite of the
+roadmap's "validate separately". Splitting it into its parts (device drafting, proposal head, attention split,
+KV append, hyper-connections) is the only honest route, and that is a decomposition task of its own rather than
+something to do at the end of a measurement round. **Deferred with that reason; the parts are named so the split
+can start from here.**
+
 **Shared-host-pages group (#674/#677/#678) and the Hy4-Flash staging fix (#676) inspected:**
 
 * **`7e2f4eed` (#676) — the mechanism already exists here for this family.** The fix holds a call's staged
