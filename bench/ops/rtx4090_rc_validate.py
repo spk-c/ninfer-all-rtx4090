@@ -33,8 +33,8 @@ def main():
     parser.add_argument("--host-cache-mib", type=int, default=13000)
     parser.add_argument("--soak-seconds", type=int, default=3600)
     args = parser.parse_args()
-    if args.soak_seconds < 1:
-        parser.error("--soak-seconds must be positive")
+    if args.soak_seconds < 0:
+        parser.error("--soak-seconds must be nonnegative (0 explicitly waives the timed soak)")
     for name in ("build_script", "build_dir", "model", "ngram", "out"):
         setattr(args, name, getattr(args, name).resolve())
     for path in (args.build_script, args.build_dir, args.model, args.ngram):
@@ -302,8 +302,11 @@ def main():
             if result["passed"] != 1 or result["skipped"]:
                 raise RuntimeError("Real DFlash2 contract did not execute")
         bench()
-        soak()
-        status("completed-local-validation", suite=suite,
+        if args.soak_seconds:
+            soak()
+        else:
+            status("soak-waived", requested_seconds=0)
+        status("completed-local-validation", suite=suite, soak_waived=args.soak_seconds == 0,
                note="External stock/Linux/CUDA12.9/TP qualification and release authorization are separate.")
     except Exception as error:
         status("failed", error=str(error))

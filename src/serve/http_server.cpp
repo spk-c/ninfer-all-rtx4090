@@ -1222,8 +1222,7 @@ void HttpServer::handle_shutdown(const httplib::Request& req, httplib::Response&
     // detached thread that fires the stop shortly after we return guarantees the 202 reaches the
     // caller; the stop itself (cancel requests, save the prefix cache) outlives it either way.
     res.status         = 202;
-    res.set_content(R"({"status":"stopping","message":"graceful stop requested; the server "
-                         "exits after cancelling requests and saving its prefix cache"})",
+    res.set_content(R"({"status":"stopping","message":"graceful stop requested; the server exits after cancelling requests and saving its prefix cache"})",
                     "application/json");
     std::function<void()> handler = shutdown_handler_;
     if (handler) {

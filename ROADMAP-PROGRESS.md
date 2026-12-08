@@ -1446,3 +1446,7 @@ pinned ring) is the next prototype, measured against the cost of registering 2.3
 4. Separate the 16,384-token position effect from the switch effect with more balanced pairs.
 5. Stop billing `MMQ_TUNE` and `SPARSE_STREAM_TUNE` as profile members in the runner and docs.
 6. Fix the ledger's MoE call totals to separate launches from workspace fits queries.
+
+## RC1 validation update — 2026-12-08
+
+The measured RC1 binary `c37932e67` passed 389 executed regression tests after an isolated throughput-probe retry; 59 registered tests skipped. Both real DFlash2 contracts and all three paired 16K/200K comparisons passed token equality. Paired prefill gains +3.83% / +3.09%. The maintainer waived the one-hour soak; 46 mixed cycles completed over 639.718 seconds including the full 204,800-position text case, restores, Vision and tool use. The server shut down via HTTP 202. A malformed shutdown JSON literal was found and corrected; targeted build/smoke required for the follow-up. See the RC1 release notes for exact evidence and remaining external gates. No release published.
