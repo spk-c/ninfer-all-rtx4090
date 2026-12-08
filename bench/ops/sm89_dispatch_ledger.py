@@ -55,7 +55,8 @@ def describe(route: str, tag: int, a: int, b: int, c: int, d: int) -> dict:
     elif route == "sparse_attention":
         kernel = {0x0000: "simt", 0x8000: "tuned_simt", 0x4000: "tensor_core",
                   0x2000: "split_simt"}.get(tag & 0xF000, hex(tag & 0xF000))
-        out.update(kernel=kernel, page_shift=(tag >> 8) & 0x0F, split=bool(tag & 0x10), tokens=a,
+        # Archived ledgers with the high-nibble kernel layout used bit 0 for partials.
+        out.update(kernel=kernel, page_shift=(tag >> 8) & 0x0F, split=bool(tag & 0x11), tokens=a,
                    group=b, page_tokens=c, heads=d)
     elif route == "hyper_connection":
         variant = {1: "plain", 2: "grouped_inject", 3: "fused_norm_inject"}.get(tag, str(tag))
