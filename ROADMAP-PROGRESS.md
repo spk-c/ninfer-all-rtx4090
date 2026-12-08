@@ -465,9 +465,16 @@ of that 10.9 % to clear 2 % overall, and nothing in the upstream description pro
 
 ### The qualified set is being gated as a whole
 
-Before it can be offered as mergeable, `integrate/qualified` runs the same gate as this branch — two jobs, 180 s,
-every registered test — in its own build tree. The run is in flight; its result is recorded here when it lands
-rather than assumed from the focused tests that already passed (5 + 3 + 19).
+Before it can be offered as mergeable, `integrate/qualified` ran the same gate as this branch — two jobs, 180 s,
+every registered test — in its own build tree. **The run was stopped after 75 minutes without reaching the end**,
+because two jobs make the seven slow tests alone cost 24 minutes and the full suite is a long serial tail; the gate
+was blocking the GPU for measurements the roadmap still needed.
+
+**What is verified about that branch, and what is not:** the focused tests pass — **5 + 3 + 19** — covering the
+speculative round, the context-cache defaults, serve options and metrics, the MoE expert paths and the Qwen4
+expert-miss machinery, and the branch **builds** in both configurations. **The full suite has not been run on it.**
+That is the honest state: the ports are individually tested and the whole is not. Anyone merging them would run
+that gate first, and the runner now reports the suite's real size, so the run would be conclusive.
 
 ### A/B measured on the qualified set (0.3's B against A)
 
