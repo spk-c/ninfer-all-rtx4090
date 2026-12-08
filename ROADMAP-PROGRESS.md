@@ -8,6 +8,30 @@ milestone.
 
 ## Handoff review (2026-12-08, starting at `592d4224e`)
 
+### File-backed verification prefetch (7.2)
+
+The candidate consumed the joined prefetch callback at the existing Engine readback
+wait, eliminating the second stream wait in commit. Direct Executor callers still
+waited before accessing callback state. The RAM path does not use this callback.
+The Windows CUDA 13.4 build passed `ninfer_qwen4_exp_ngram_draft_prefetch_test` and
+`ninfer_qwen4_exp_dflash2_contracts_real` with the local IQ4_NL table (24.64 s total).
+
+On the RTX 4090, the baseline was `c6744c016`. Both arms used the primary Heretic
+IQ4_XS V2, disk n-gram, device experts, INT8 KV, 4,096-token chunks, CUDA Graphs,
+fixed DFlash2 K7 and 128 generated tokens. Order was AB, BA, AB per context.
+All six pairs had identical token IDs and draft/accept counts. Positive values indicate
+lower candidate time, calculated as baseline seconds divided by candidate seconds minus one.
+
+| Prompt | Baseline decode ms | Candidate decode ms | Decode change per pair (median) | Request wall change per pair (median) |
+|---|---|---|---|---|
+| 16,384 | 308.50 / 322.78 / 384.18 | 310.50 / 310.31 / 312.16 | -0.64% / +4.02% / +23.07% (+4.02%) | -1.54% / -5.26% / +19.31% (-1.54%) |
+| 200,000 | 278.85 / 260.95 / 257.79 | 257.34 / 294.67 / 260.43 | +8.36% / -11.44% / -1.01% (-1.01%) | +3.46% / -0.08% / +3.21% (+3.21%) |
+
+The 16K third pair also had an 18.66% prefill change although the candidate changes
+only verification readback. The 200K median decode missed the 2% gate, and the 16K
+median request wall time regressed. The candidate was removed. Artifacts remain in
+`build-unlock/ab-spec-prefetch`; the built candidate binary is experimental.
+
 - After relinking the updated test bundle, `ninfer_device_profile_test` and
   `ninfer_device_route_fallback_test` both passed on Windows in 0.30 seconds total.
 - Phase 7.2 now has Qwen4 NVTX ranges around the speculative round, proposal, target
@@ -220,7 +244,7 @@ does not work around it either**: two profiles naming `gguf_matrix_tile/iq4_xs` 
 | 6.1 Separate allocated prompt capacity from submitted chunk size | P1 | **measured: 6.1 is a memory lever, and the allocation is not monotone** | `chunk_of` clamps `--prefill-chunk` into 64…4,096 once at construction, and the per-step work already follows the submitted tokens, so what is at stake is the allocation. Measured workspace over six chunk sizes: **424 / 817 / 1,603 / 1,691 / 1,866 / 1,542 MiB** at 128 / 256 / 512 / 1,024 / 2,048 / 4,096, so a short-prompt configuration holds about 1.2 GiB less than the widest — on a card this report saw at 94–96 % in the streamed cells. The ladder climbs and then drops at 4,096, and the drop coincides with captured graphs shrinking from 94 to 30 MiB, so the allocation is not a function of the chunk size alone. An earlier reading of 149 MiB "less at 4,096 than at 1,024" came from runs with a different graph capture and is superseded. Separating them means re-deriving buffers when a larger prompt arrives, which invalidates captured graphs mid-run — the risk the roadmap names, and not justified by anything measured yet || **measured: a memory lever, and the allocation is not monotone** | the roadmap asks for *allocated capacity* to be separated from the *submitted chunk size*: a prompt with 100 tokens left in its last chunk should not be handled at the full 4,096-token capacity. What this session measured under this number was the chunk-width ladder, which answers a different question and belongs to 6.2. The real item is open and unstarted. The ladder measurements are kept because they are useful to 6.2: 16,384-token pairs: chunk 1,024 base 7,249 tok/s with the profile **+2.01%** (2/3 pairs), chunk 2,048 base **8,007** with **+2.97%** (3/3) — so 2,048 prefills 10% faster than 1,024 in base mode. The 4,096 row is **unmeasured**: its base arm read 4,847 and then, across six gated attempts, 4,888 / 319 / 6,844 / 6,773 / 6,765 / 6,913 — the whole machine had entered the degraded regime, so further runs measure the machine rather than the engine |
 | 6.2 Select qualified kernels by work and budget | P1 | **architecture in place, evidence in place, two gaps named** | the four decision levels the roadmap asks for already exist: Op support and numerical eligibility (a schedule whose shared memory or type does not fit is skipped), an explicit override (`DeviceRouteForce`), a measured plan (`device_route_schedule` over the installed profile, which the calibrator writes), and the compiled default as the fallback. No per-launch allocation and no synchronous probing happen on that path, because the profile is read once. `test_route_coverage.cpp` already guards the route landscape by pinning the unrouted schedule set per Op, which is the "not knowing" failure the file exists to prevent. New this session: the dense tile bands are measurable (4.2 sweep) and the built-in choice was confirmed rather than assumed. **Gap closed this round:** `tests/ops/test_device_route_fallback.cpp` pins the fallback every Op sees — an unknown key answers empty, a width past the last band answers empty, an installed band answers inside its range, and removing the profile restores the compiled route (host-only, 0.10 s). **Second gap closed too:** `DeviceRouteBand` carries `measured_us` (0 when no profile measured the band), the calibrator fills it from the sweep, and the profile stores it as a third JSON element that the reader accepts alongside the two-element form. A sweep of `gguf_matrix_tile/iq4_xs` then writes `[[128,"",261.1],[129,"64",375.9],[4096,"",5781.5]]` — the compiled route through 128, tile 64 at 129 only, and the compiled route again through 4,096. See the handoff review for the calibration baseline |
 | 7.1 Price draft length by committed tokens | P1 | decided | fixed 2/4/6/7 measured across three workloads (wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%); K7 −3.0% against the default; the automatic rule was implemented, measured and removed after it lost 7.8% on a short reply |
-| 7.2 Verification critical path, backend choice | P1 | not started | |
+| 7.2 Verification critical path, backend choice | P1 | in progress | DFlash2 and MTP phase traces at 16K/200K; file-backed commit wait experiment rejected; target verification and startup policy remain open |
 | 8.1 Continuation restore and divergent edits | P1 | decided against | the image store is write-only in this workload: `state_transfers.d2h.count = 6`, `state_operations.restores = 0` over a whole cached-turn run. What pays is not storing — the store-gain policy (−81% of store time) and the store guard (−15% on a return) |
 | 8.2 Hide Engram row waits | P2 | **already provided, and idle in the target configuration** | the executor builds `NgramDraftPrefetch` and `hint_next`/`prefetch_deferred` **only when `residency != Ram`** (`executor.cpp` lines 3361 and 4196): with `--ngram-residency ram`, which the target profile uses (10,986 MiB held in RAM), there are no row reads to hide; with `disk` or `ram-hot` the prefetch exists and is what hides them. Nothing to add for the cells this report measures; a disk-residency cell would be the place to check the prefetch's effectiveness |
 | 9.3 Stress mixed Vision, residency and energy | P0 | partial | Vision qualified end to end (102 prompt tokens, correct colour); residency runs at 96% of the card and stalls at 204,000 tokens; energy needs a meter |
