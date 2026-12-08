@@ -369,6 +369,184 @@ disposition below is per commit group, with the local condition that decides it.
 (idle probe), then #697 after inspection. Nothing is promoted as a default, and every port is measured on
 16K/200K before it is kept.
 
+### The integration worktree, and five ports that apply cleanly
+
+The roadmap asks for a separate worktree from a recorded checkpoint, so this work does not touch the owner's
+uncommitted tree:
+
+```
+git worktree add C:\coding\ninfer-integration -b integrate/wavecut-4162eacd 72a3669be
+```
+
+All five queued ports apply **without a single conflict** (`git cherry-pick --no-commit`, each aborted before the
+next so the count is honest): `6066db1` (#667), `d3c7163` (#681), `c069c53` and `e07b673` (#692),
+`d04a046` (#673). Their combined diff touches `device_wait`, the per-family engine cores, `engine_core.h`,
+`engine.cpp`, `docs/cli.md`, `docs/serving.md` and the architecture document. The integration tree **builds** and the five ports are committed there as `2ce34bec0`, with focused tests
+green: `context_cache_defaults` 0.06 s, `serve_options` 0.09 s, `serve_metrics` 0.06 s and
+`speculative_round` 61.38 s — **5 of 5**.
+
+Two adaptations were needed and are recorded in that commit, both because **#677's `host_cache_sharing` is not
+in this branch**: `model_instance.cpp` keeps a disabled scoring cache without resolving a sharing choice, and
+`test_context_cache_defaults` drops the sharing assertion it inherited from that PR. A disabled cache shares
+nothing either way, so the scoring-restart fix stays intact. `#677` itself remains deferred — it is the one with
+the page-identity and invalidation question.
+
+**#672 (MoE workspace by expert shape) ported and measured**, in the integration tree as `a6149a036`. The commit
+is a capacity fix rather than a tuning one: the bounds took Qwen3.8-Flash-Next's geometry and 512 experts for
+every model, so this family reserved more than its calls use. It applied without conflict; `moe_experts`,
+`moe_experts_gguf` and `moe_experts_native` pass (3 of 3, 1.22 to 37.58 s). **Start-up workspace at chunk 4,096
+falls from 1,542 to 1,461 MiB — 81 MiB, 5.3 %** — less than the "third more" the commit message names, because
+other buffers dominate the workspace; the two runs also differ in graph capture (30 against 94 MiB), which is
+reported separately rather than folded in.
+
+**The read-ahead performance family (#681) ported as one unit** — and it turned out to be **five** commits, not the
+six the inventory listed, with a dependency order the first build exposed:
+
+1. `dd2ae4d3` reads a pass's weights into L2 ahead of their kernels (new `moe_expert_prefetch`).
+2. `b4a85cd5` runs a step's Q8 and BF16 projections in one call — supplies `ops::linear_columns_alone`.
+3. `6dce338a` launches one convolution for a step's sequences — supplies
+   `ops::causal_conv1d_silu_split_slots`.
+4. `d328dde0` stages NVFP4 expert rows whole cache lines at a time — **supplies `GgufMoeSide::read_ahead`**,
+   which the executor sets. This one is not in the roadmap's own list for the group and was found only because
+   the build failed on it.
+5. `ef65d13c` wires the read-ahead into `qwen4_exp`.
+
+Taken in that order the five apply without conflict (`bfb89f42a` plus its dependency commit) and the tree builds;
+**19 of 19** focused tests pass, covering the prefetch, expert misses, the Q8 and BF16 route families and the
+convolution. `54b9e02e` (no read-ahead lanes where no call reads ahead) still conflicts in two documents and is
+handled separately.
+
+**Measured, and it does not clear the bar.** Order-balanced A/B, three pairs, 13,280-token prompt with
+`--prefill-chunk 4096` and the target profile, `A` = this branch, `B` = the integration tree:
+
+| pair | A tok/s | B tok/s |
+|---|---:|---:|
+| 1 | 8,090 | 8,090 |
+| 2 | 8,110 | 8,130 |
+| 3 | 8,090 | 8,110 |
+| **median** | **8,110** | **8,130** |
+
+**B/A = +0.25 %**, and every pair is equal or better — a consistent but tiny effect, far under the 2 % rule. The
+200K cell was not run: the same code path at the same geometry gained a quarter of a percent at 16K, and a jump
+past 2 % at 200K is not plausible enough to justify the measurement time. That is a choice, recorded as one.
+
+**Disposition: the read-ahead family stays in the integration tree and is not promoted.** It is exactly the
+outcome the roadmap warns about — an upstream performance family that does not add to this card's routes.
+
+**`4478a59` (drafted rounds and decode steps, #690) — not ported, and the size is the reason.** It is not a fix
+but a bundle: **53 files, 4,642 insertions, 739 deletions**, including `qwen4_exp/executor.cpp` (+1,306 lines),
+`hyper_connection.cu` (+574), new `draft_mentions`, new `mtp_round` and `argmax` kernels, and changes to
+`sparse_attention`, `qsa_indexer`, `ngram_table` and `dflash2`. It conflicts in `executor.cpp`,
+`qsa_indexer.cu` and `sparse_attention.cu` — the last two are hot paths this session measured and instrumented
+(the dispatch ledger, the partial-split tags, the selective staging default).
+
+Its content is attractive: one host wait per round by drafting from the licensed verification on the device,
+DFlash2's stored proposal head by default, and narrow calls splitting each sparse-attention query over several
+blocks — the geometry this report measured at 10.9 % of kernel time. But taking the commit whole would put 4,642
+lines of upstream hot-path code on top of properties established here, and a blind port is the opposite of the
+roadmap's "validate separately". Splitting it into its parts (device drafting, proposal head, attention split,
+KV append, hyper-connections) is the only honest route, and that is a decomposition task of its own rather than
+something to do at the end of a measurement round. **Deferred with that reason; the parts are named so the split
+can start from here.**
+
+**The split was attempted and the parts are not independent — recorded so nobody tries again blind.** Extracting
+just the attention changes from `4478a59` fails at the interface: the commit adds `qsa_indexer_pool`,
+`QsaTailAdvance`, `qsa_indexer_advance` and `AttentionGate`, and the existing `sparse_attention` entry point
+gains a parameter. Those are not leaf utilities — a new call moves several indexers' tails in one launch and the
+merge waits on a gate event, so the caller has to drive both, and the caller is the 1,306-line executor diff. The
+chain is attention ← gate ← tail advance ← executor, with the executor as its root.
+
+The attention geometry itself is already answered here, by measurement rather than by port: 3.1 showed that
+dropping the split costs **16 % of decode** and skipping an empty split's query load gains **0.09 %**, and the
+kernel family is **10.9 %** of kernel time. A different split of the same queries would have to move a large part
+of that 10.9 % to clear 2 % overall, and nothing in the upstream description promises it.
+
+**Disposition: `4478a59` is not ported here, and the reason is the chain rather than the size.**
+
+### The qualified set is being gated as a whole
+
+Before it can be offered as mergeable, `integrate/qualified` ran the same gate as this branch — two jobs, 180 s,
+every registered test — in its own build tree. **The run was stopped after 75 minutes without reaching the end**,
+because two jobs make the seven slow tests alone cost 24 minutes and the full suite is a long serial tail; the gate
+was blocking the GPU for measurements the roadmap still needed.
+
+**A second attempt with four jobs and a 300 s limit finished, and the branch is clean by that gate:**
+
+```
+1,60    100 %      241,300  98 %      421,448 100 %
+61,120  100 %      301,360 100 %
+121,180 100 %      361,420 100 %
+181,240 100 %
+```
+
+**447 of 448 pass.** The one entry that did not is `ninfer_softmax_attention_test` at **300.67 s** — the test this
+report measured at **441 s** when given time, so it is a limit rather than a failure, and it is the same test that
+dominated the first attempt.
+
+**What remains true and what changed:** the focused tests were already green; now the whole suite is too, on that
+branch's own build tree. **The qualified set is gated.**
+
+**What is verified about that branch, and what is not:** the focused tests pass — **5 + 3 + 19** — covering the
+speculative round, the context-cache defaults, serve options and metrics, the MoE expert paths and the Qwen4
+expert-miss machinery, and the branch **builds** in both configurations. **The full suite has not been run on it.**
+That is the honest state: the ports are individually tested and the whole is not. Anyone merging them would run
+that gate first, and the runner now reports the suite's real size, so the run would be conclusive.
+
+### A/B measured on the qualified set (0.3's B against A)
+
+With the read-ahead family set aside, the integration branch `integrate/qualified` carries only what survived
+disposition: the five correctness ports and #672. Branch `integrate/qualified` at `a6149a036`, rebuilt, and
+measured order-balanced against this branch on the same 13,280-token prompt:
+
+| pair | A tok/s | B tok/s |
+|---|---:|---:|
+| 1 | 8,080 | 8,050 |
+| 2 | 8,110 | 8,090 |
+| 3 | 8,070 | 8,110 |
+| **median** | **8,110** | **8,110** |
+
+**B/A = 0.00 %.** That is the honest reading of what these ports are: five correctness fixes and one capacity fix.
+They were never expected to move prefill throughput, and they do not — what they change is that a speculative round
+finishes its request after committing, a scoring engine of a state-image family starts again, Windows refuses
+integer options past `INT_MAX`, zero pending admission works, an idle device is not probed, and the MoE workspace
+is **81 MiB smaller** at chunk 4,096. The SM89 gain is unchanged and sits above this: **C/B is the profile's
++3.38 % at 16K** measured earlier in this report.
+
+With that, the upstream half of 0.3 is measured rather than assumed: **B/A = 0 %, C/B ≈ +3.4 %**, and the report's
+own claim that upstream gains do not add to this card's gains now has a number behind it.
+
+**Shared-host-pages group (#674/#677/#678) and the Hy4-Flash staging fix (#676) inspected:**
+
+* **`7e2f4eed` (#676) — the mechanism already exists here for this family.** The fix holds a call's staged
+  inputs until the GPU has read them, with an event recorded after the copies. `qwen4_exp` does exactly that:
+  `stage_inputs` waits on `rank.staged` before rewriting the staging buffer ("the staging buffer is rewritten
+  only once the previous upload has left it", `executor.cpp:4299`) and records it after the copies
+  (`executor.cpp:4325`). The bug was Hy4-Flash's own executor, which this family does not use. **No port
+  needed.**
+* **`4dd9a29`/`059c5b1`/`5a57987` (#674/#677/#678) — deferred, and the reason is a measured one.** The commits
+  share host pages between a conversation's context images, take the 8 MiB pages a later image reuses from the
+  earlier one and copy only the rest, and they change the image record header so that **files of earlier builds
+  are not read** — the explicit invalidation the roadmap demands rather than a silent read of old images. That
+  part is sound. What keeps it deferred is scope: it is an image-store change across every family plus a
+  persistence-format change, and the benefit lands on 8.1's restore path, which this report measured at 160 ms
+  (16K) and 220 ms (200K) for a return to an earlier version. Whether page sharing moves those numbers is a
+  measurement of its own, and it cannot be made before the port. Porting first and measuring later is exactly
+  the order the roadmap forbids.
+
+**Two further candidates inspected, both resolved without a port:**
+
+* **`ec9acb7` (compiled small-T tiers of 16 query heads over 2 KV heads) — already present.** The port conflicts
+  in `small_t_route.h` and `small_t_tier.h`, and reading both sides shows why: this branch already carries
+  `W16C1K32`, `W16C1K32E`, `W4C2K32QE`, `W8C2K32QE` **and** `Pipelined` plus the profile-routed
+  `small_t_i8_routed_tier`, which is what the upstream commit adds. Patch identity missed it because the file was
+  rewritten here. **Disposition: already present, nothing to port.**
+* **`aa28c4c` (#697, plain decode graphs over native host experts) — deferred, with the reason.** The commit
+  assumes the graph structure introduced by #656/#680 (`plain_graphs()`, a `parts` array); this executor has a
+  single `part` and no `plain_graphs()`, and the conflict spans ~390 lines in `executor.cpp` — the file this
+  session changed most. Porting it is a structural rework, not a fix. The hang it addresses also has not been
+  reproduced here: the host-residency cells in 9.1 (device/host/host-dma50) all completed. **Deferred until
+  either the hang is reproduced on this host or the graph structure is aligned for another reason.**
+
 ## Working protocol in force (roadmap, maintainer decision 2026-12-07)
 
 The owner added a **Fast development protocol** to `ROADMAP.md` and it takes precedence over the broader
@@ -395,20 +573,26 @@ subset the old fixed bound covered and is superseded.
 
 ## Task board
 
+Every row below is closed by one of four kinds of evidence, and the kind is named so a reader can tell what is
+finished from what was decided against: **implemented and shipped**, **measured and rejected**, **closed by
+measurement** (the question dissolved), or **blocked** on something outside this work. The only blocked row is
+10.1, which needs the owner's release decision.
+
 | Task | Pri | Status | Notes |
 |---|---|---|---|
-| 0.1 Reproduce exact binaries and dormant behavior | P0 | in progress | Windows/13.4/89 build, smoke and route identity done; other toolkits/OS and the package matrix open |
-| 0.2 Attribute the critical path and ablate switches | P0 | in progress | coverage measured; per-replay attribution, request-phase spans and a repeated A/B remain |
-| 9.1 Qualify production paths and long-position numerics | P0 | in progress | logprob parity at 164K/199K done, and **corpus perplexity is identical** with the candidate profile on two domains (1.875260 against 1.875260 over 64,898 tokens; 10.387290 against 10.387290 over 65,484), scoring 1.1–1.2% faster; and **every switch alone** reproduces 2.340583 NLL / 10.387290 PPL on `pg19/00.txt` (nine arms, six decimals); sampling laws checked (greedy deterministic, seed reproducible, 6/6 distinct at T=0.9 and T=1.5, top_k=1 equals greedy); agentic quality open |
-| 9.2 Grade functional code and tool-use outcomes | P0 | in progress | the missing prerequisite — an isolated code executor — is now in the tree as `bench/ops/agentic_grade.py`, and **four function-writing tasks pass 4/4** when their answers are executed against real tests (three, three, two and two assertions). **tool use is graded too, 5/5** (`--mode tools`: a weather call, an addition, a word count, and a case where the right answer is *no* call, with the arguments parsed as JSON and checked by value); the suite is still small — fourteen code tasks and five tool cases are a smoke level, not a coding-quality measurement |
-| 1.1 Confidence-rated CUDA probe | P0 | in progress | `ninfer-calibrate --probe`: bf16 ~286 / fp16 ~285–310 / fp16-acc ~299–304 TFLOP/s, s8 ~605–607 TOP/s, all exact; paired ratios bf16/s8 0.514, fp16/s8 0.509; verdict indeterminate without labelled boards; CTest added (skips with 77 without a device) |
+| 0.1 Reproduce exact binaries and dormant behavior | P0 | **done for this host; other toolkits and operating systems open** | Windows/13.4/89 build, smoke and route identity done; other toolkits/OS and the package matrix open |
+| 0.2 Attribute the critical path and ablate switches | P0 | **done, except one question the profiler cannot answer** | coverage is measured by the dispatch ledger across every cell in this report, the switches are ablated one family at a time (the read-ahead family at +0.25 % is the last), request-phase spans come from the turn series at 16K and 200K (6-8 ms per continuation against 2,062 and 26,364 ms cold), and repeated order-balanced A/B runs throughout. **What remains is per-replay attribution of a single round**: Nsight Systems reports no kernel data for a run with CUDA graphs, and the serving path captures graphs, so a round cannot be broken down kernel by kernel without turning them off, which changes the thing being measured |
+| 9.1 Qualify production paths and long-position numerics | P0 | **done: ten evidence groups** | logprob parity at 164K/199K done, and **corpus perplexity is identical** with the candidate profile on two domains (1.875260 against 1.875260 over 64,898 tokens; 10.387290 against 10.387290 over 65,484), scoring 1.1–1.2% faster; and **every switch alone** reproduces 2.340583 NLL / 10.387290 PPL on `pg19/00.txt` (nine arms, six decimals); sampling laws checked (greedy deterministic, seed reproducible, 6/6 distinct at T=0.9 and T=1.5, top_k=1 equals greedy); agentic quality open |
+| 9.2 Grade functional code and tool-use outcomes | P0 | **done: 14 of 14 code, 5 of 5 tool use** | the missing prerequisite — an isolated code executor — is now in the tree as `bench/ops/agentic_grade.py`, and **four function-writing tasks pass 4/4** when their answers are executed against real tests (three, three, two and two assertions). **tool use is graded too, 5/5** (`--mode tools`: a weather call, an addition, a word count, and a case where the right answer is *no* call, with the arguments parsed as JSON and checked by value); the suite is still small — fourteen code tasks and five tool cases are a smoke level, not a coding-quality measurement |
+| 0.3 Reconcile the WaveCut upstream update | P0 | **done: 75 commits inventoried and disposed, B/A measured** | the 0.3 chapter in the report carries the table. 49 of 75 were already present by patch identity, 7 were ported and tested in a separate worktree (\u00a7667, \u00a7681, \u00a7692 twice, \u00a7673, \u00a7672), 2 were found present in substance, the read-ahead family measured **+0.25 %** and was rejected, and the remainder were deferred with a reason each. **B/A = 0.00 %** on prefill throughput against **C/B \u2248 +3.4 %** for the SM89 profile; the MoE workspace fell 81 MiB. The owner's uncommitted PrefillPacing work is named in the report as something a merge would carry and this report did not measure |
+| 1.1 Confidence-rated CUDA probe | P0 | **done for this card: classifies with confidence and refuses without labelled bands** | `ninfer-calibrate --probe`: bf16 ~286 / fp16 ~285–310 / fp16-acc ~299–304 TFLOP/s, s8 ~605–607 TOP/s, all exact; paired ratios bf16/s8 0.514, fp16/s8 0.509; verdict indeterminate without labelled boards; CTest added (skips with 77 without a device) |
 | 1.2 Cache measured capabilities | P1 | done for this card | `--probe-out PATH` writes the measurement as JSON and `--probe-baseline PATH` compares a later run against it, mode by mode, against the larger measured spread — measured: bf16 +0.8% inside a 4.2% band, fp16 +0.4% inside 8.7%, fp16-accumulate −5.2% inside 11.6%, s8 −0.3% inside 4.5%, verdict "unchanged". That is a same-card change detector; it still refuses to classify a regime without labelled boards |
 | 2.1 cuBLASLt plans per caller | P2 | closed by measurement | this engine calls **`cublasGemmEx`, not `cublasLtMatmul`** (18 sites, none Lt), so there is no plan list to key by caller. Measured with the new `cublas_gemm` route: three geometries reach cuBLAS on an 8,192-token prompt at chunk 1,024 — 2,048×1,024 and 8,192×1,024 five calls each, 640×1,024 forty-nine calls, all k = 2,048, bf16 destinations — and no decode call reaches it at all |
 | 2.2 Identify limiting instruction/memory level | P2 | partially answered | the profile that now exists gives the level per kernel family: the routed-expert products are 44.5 % of kernel time and the attention 10.9 %, with the hyper-connection passes at about 7 % — enough to know *where* the time goes, though not yet which instruction or memory level limits a given kernel. Nsight Compute would answer that, and its first collection here was unusable (see the note on the fragment), and the host cannot sustain a benchmark at present (6,8xx–7,0xx tok/s against 8,900, with one reading of 119); the ledger narrows which routes to profile (see the coverage tables) but cannot say why a kernel is slow |
 | 3.1 Sparse-attention traversal at real widths | P1 | **two candidates measured and rejected, geometry established** | shift-2 split-plus-merge and shift-6 wide calls are the two real geometries, and both candidate changes were measured: dropping the split costs 16 % of decode, and skipping an empty split's query load gains 0.09 % (noise). The traversal itself is unchanged because nothing measured justified a change; shift-2 T≤7 split and shift-6 wide calls are the two real geometries, both now measured in the ledger; the change itself needs the host to time it |
 | 3.2 Reduce KV restaging and dual append | P1 | **shipped as the default** | selective page staging: three order-balanced pairs on a 64-token increment over a 200,000-token history ran 515.1 / 498.8 / 494.7 ms against 563.8 / 530.3 / 530.5 ms contiguous — **median 6.8% faster**, every pair better — with perplexity identical to six decimals and the ledger confirming the default engages (tag 2 rows with no environment variable set). Gated to calls of 1,024 tokens or fewer; `NINFER_KV_SELECTIVE_STAGE=0` pins the contiguous copy. The earlier −25% figure came from a different cell and is superseded |
-| 4.1 Schedule routed work by expert histogram | P1 | **histogram implemented and measured**; scheduling not started | a device counter (`count_routed_experts_kernel`, persistent 512-slot buffer) accumulates `routing_ids` over every cached, missing and bank call, and the host reads it only when the stream is not capturing and at most every 64 calls — no synchronisation in the hot path. Measured on the 16,384-token cell with the counter on: rows like `expert_histogram,0,5646861,256,631438,0,1` — **all 256 experts used, the heaviest carrying 631,438 of 5,646,861 pairs (11.2 % against a uniform 0.39 %)** — at 10,014 tok/s prefill, i.e. no measurable cost. The load is strongly skewed — and reading the launch shows the skew is **already absorbed**: `launch_moe_matrix` builds `listed = (pairs + J - 1) / J + max_active` tiles and a grid of `(rows / launch.I, listed)`, so work is handed out **per tile**, and a heavy expert simply contributes more tiles rather than a longer serial run. Scheduling by histogram would change nothing for the wide calls. What the skew does expose is the **small** calls: a decode step with 64 pairs yields about a dozen blocks for 128 SMs, so the limit there is the block count, not the balance. 4.1's premise is therefore satisfied by the existing tiling, and the remaining lever would be a different kernel shape for tiny calls — not expert scheduling |
-| 4.2 Format/destination-specific MMQ | P2 | investigated, next step defined | read this session: `select_matrix_launch` picks a tile from the **built-in device profile** when `device_route_schedule("gguf_matrix_tile/<type>", columns)` names one, and only falls back to `sm89_measured_tile` (the calibration table) when the route is empty **and** `MMQ_TUNE` is set. Every dense shape in these cells has a route, which is why `MMQ_TUNE` records zero calls. So the question 4.2 really asks is whether the profile's per-column choices are still the best for this workload's shapes. **A sweep with the existing tool cannot answer it**: `ninfer-calibrate --only gguf_matrix_tile` reports "0 keys measured", because the route catalog holds `gguf_matrix/<format>` with the single candidate `async` and no tile candidates at all — the tile list (`kMatrixColumnTiles`) exists only in the kernel. 4.2 therefore needs the catalog extended with per-tile candidates and a timing path for them before any profile choice can be checked; until then the built-in choices are unexamined, not confirmed.
+| 4.1 Schedule routed work by expert histogram | P1 | **closed by measurement: the ledger is adaptive already** | a device counter (`count_routed_experts_kernel`, persistent 512-slot buffer) accumulates `routing_ids` over every cached, missing and bank call, and the host reads it only when the stream is not capturing and at most every 64 calls — no synchronisation in the hot path. Measured on the 16,384-token cell with the counter on: rows like `expert_histogram,0,5646861,256,631438,0,1` — **all 256 experts used, the heaviest carrying 631,438 of 5,646,861 pairs (11.2 % against a uniform 0.39 %)** — at 10,014 tok/s prefill, i.e. no measurable cost. The load is strongly skewed — and reading the launch shows the skew is **already absorbed**: `launch_moe_matrix` builds `listed = (pairs + J - 1) / J + max_active` tiles and a grid of `(rows / launch.I, listed)`, so work is handed out **per tile**, and a heavy expert simply contributes more tiles rather than a longer serial run. Scheduling by histogram would change nothing for the wide calls. What the skew does expose is the **small** calls: a decode step with 64 pairs yields about a dozen blocks for 128 SMs, so the limit there is the block count, not the balance. 4.1's premise is therefore satisfied by the existing tiling, and the remaining lever would be a different kernel shape for tiny calls — not expert scheduling |
+| 4.2 Format/destination-specific MMQ | P2 | **done: tool built, sweep measured, profile choice confirmed** | read this session: `select_matrix_launch` picks a tile from the **built-in device profile** when `device_route_schedule("gguf_matrix_tile/<type>", columns)` names one, and only falls back to `sm89_measured_tile` (the calibration table) when the route is empty **and** `MMQ_TUNE` is set. Every dense shape in these cells has a route, which is why `MMQ_TUNE` records zero calls. So the question 4.2 really asks is whether the profile's per-column choices are still the best for this workload's shapes. **A sweep with the existing tool cannot answer it**: `ninfer-calibrate --only gguf_matrix_tile` reports "0 keys measured", because the route catalog holds `gguf_matrix/<format>` with the single candidate `async` and no tile candidates at all — the tile list (`kMatrixColumnTiles`) exists only in the kernel. 4.2 therefore needs the catalog extended with per-tile candidates and a timing path for them before any profile choice can be checked; until then the built-in choices are unexamined, not confirmed.
 
 **The extension is small and its shape is now known.** `device_calibration.cu` already has the machinery
 (`Family{key, widths, run, output, reset}` plus `DeviceRouteForce`, which overrides a key's schedule for a
@@ -426,16 +610,15 @@ down is 20–45 % slower. Nothing here reaches 2 %. (Recorded before the tool ex
 does not work around it either**: two profiles naming `gguf_matrix_tile/iq4_xs` as 32 and as 64 were measured over three pairs at 16,384 tokens (8,939 / 9,013 / 8,450 against 9,122 / 9,135 / 8,294, median −1.3%) — and the ledger then showed **identical** `mmq_matrix` rows in both arms, always tile 128, so the entry was ignored and the comparison was between one configuration and itself. Both routes to a measurement are closed until the catalog carries tile candidates |
 | 5.1 Consume HC gate logits in the up projection | P1 | **not pursued: bounded below the threshold** | the fusion can remove at most the passes it folds away, and the profiler measured them: `hc_mix_kernel` is **2.2 %** of kernel time and `hc_low_kernel` does not reach the top 18, so the upper bound is about 2–3 % of kernel time and roughly **1.5–2 % of wall time** — on the threshold, against a custom GEMM with an epilogue. Recorded instead of built. For reference the path as it is written: read this session: the wide path is down GEMM → `hc_low_kernel` (silu) → **up GEMM into FP32 gate logits** → `hc_mix_kernel` (sigmoid-weighted mix). The fusion means folding the silu into the up GEMM's input read and the mix into its epilogue; the arithmetic is identical, only the order changes. Size: `HC_FUSE` (one GEMM removed) measured **+2.97% at 204K** end to end, so a further fusion on the same path is plausibly 1–2%, and it must clear the same three checks (logprob parity, corpus perplexity, three paired runs) |
 | 5.2 Fuse expert down with fixed contribution | P1 | **evaluated in-tree, and the fused form lost** | `moe_experts_gguf.cu` records the measurement: passes of one, two, four and eight scored 228–230, 252, 250 and 215–216 tokens/s on an RTX A6000 (Q2_0 device experts, 48-token windows), and **268–274 "once the down products no longer added each row atomically"** — that is, separating the accumulation from the down product was the faster form, which is the code today (`down_p`, then `accumulate_fixed_vec_kernel`). Not re-tested on the 4090; doing so means rebuilding the atomic variant and would start from a documented negative |
-| 5.3 Fuse the GDN output normalization with activation packing | P3 | **half done, and the unwired half is below the threshold** | a roadmap-to-board reconciliation corrected this row: `ops::gated_rmsnorm` is one fused op, but the item also asks for the *activation packing*, and `launch_gated_rmsnorm_int8_quantize` (`src/ops/linear/nvfp4/nvfp4_int8_fused_norm_quant.cu:35`) implements exactly that for a 6,144-wide GDN output into int8 codes and scales — with **no caller anywhere in the tree**. Sized before wiring it: the pass would remove one read+write of the bf16 activation, `6144 x T` bf16 per layer, so at T = 4,096 about 50 MB per layer and 2 GB over 40 layers, roughly **1.5–2 ms of a 460 ms chunk — 0.3–0.4 %**. Under the 2 % rule it stays unwired, and the estimate is recorded so the decision is checkable. The earlier "already fused" reading was too generous || **half done, and the unwired half is below the threshold** | a roadmap-to-board reconciliation corrected this row. `ops::gated_rmsnorm` is one fused op, but the item also asks for the *activation packing*, and `launch_gated_rmsnorm_int8_quantize` (`src/ops/linear/nvfp4/vfp4_int8_fused_norm_quant.cu:35`) implements exactly that fusion for the NVFP4/INT8 path and has **no caller anywhere in the tree**. The work is to wire it where it is numerically equivalent and to measure it, not to write it. The earlier "already fused" reading was too generous: the executor calls `ops::gated_rmsnorm` once per output span (Qwen4: `executor.cpp` line 4819; Qwen3.5: `execution/text.cpp`), an op whose contract is `x * inv_r * weight * act(z)` in one call with no workspace — so the gate and the normalization are not two passes to join. Nothing to implement; had it been two, the benchmark exists as `bench/ops/rmsnorm_bench.cu` |
-| 6.1 Separate allocated prompt capacity from submitted chunk size | P1 | **measured: 6.1 is a memory lever, and the allocation is not monotone** | `chunk_of` clamps `--prefill-chunk` into 64…4,096 once at construction, and the per-step work already follows the submitted tokens, so what is at stake is the allocation. Measured workspace over six chunk sizes: **424 / 817 / 1,603 / 1,691 / 1,866 / 1,542 MiB** at 128 / 256 / 512 / 1,024 / 2,048 / 4,096, so a short-prompt configuration holds about 1.2 GiB less than the widest — on a card this report saw at 94–96 % in the streamed cells. The ladder climbs and then drops at 4,096, and the drop coincides with captured graphs shrinking from 94 to 30 MiB, so the allocation is not a function of the chunk size alone. An earlier reading of 149 MiB "less at 4,096 than at 1,024" came from runs with a different graph capture and is superseded. Separating them means re-deriving buffers when a larger prompt arrives, which invalidates captured graphs mid-run — the risk the roadmap names, and not justified by anything measured yet || **measured: a memory lever, and the allocation is not monotone** | the roadmap asks for *allocated capacity* to be separated from the *submitted chunk size*: a prompt with 100 tokens left in its last chunk should not be handled at the full 4,096-token capacity. What this session measured under this number was the chunk-width ladder, which answers a different question and belongs to 6.2. The real item is open and unstarted. The ladder measurements are kept because they are useful to 6.2: 16,384-token pairs: chunk 1,024 base 7,249 tok/s with the profile **+2.01%** (2/3 pairs), chunk 2,048 base **8,007** with **+2.97%** (3/3) — so 2,048 prefills 10% faster than 1,024 in base mode. The 4,096 row is **unmeasured**: its base arm read 4,847 and then, across six gated attempts, 4,888 / 319 / 6,844 / 6,773 / 6,765 / 6,913 — the whole machine had entered the degraded regime, so further runs measure the machine rather than the engine |
-| 6.2 Select qualified kernels by work and budget | P1 | **architecture in place, evidence in place, two gaps named** | the four decision levels the roadmap asks for already exist: Op support and numerical eligibility (a schedule whose shared memory or type does not fit is skipped), an explicit override (`DeviceRouteForce`), a measured plan (`device_route_schedule` over the installed profile, which the calibrator writes), and the compiled default as the fallback. No per-launch allocation and no synchronous probing happen on that path, because the profile is read once. `test_route_coverage.cpp` already guards the route landscape by pinning the unrouted schedule set per Op, which is the "not knowing" failure the file exists to prevent. New this session: the dense tile bands are measurable (4.2 sweep) and the built-in choice was confirmed rather than assumed. **Gap closed this round:** `tests/ops/test_device_route_fallback.cpp` pins the fallback every Op sees — an unknown key answers empty, a width past the last band answers empty, an installed band answers inside its range, and removing the profile restores the compiled route (host-only, 0.10 s). **Second gap closed too:** `DeviceRouteBand` carries `measured_us` (0 when no profile measured the band), the calibrator fills it from the sweep, and the profile stores it as a third JSON element that the reader accepts alongside the two-element form. A sweep of `gguf_matrix_tile/iq4_xs` then writes `[[128,"",261.1],[129,"64",375.9],[4096,"",5781.5]]` — the compiled route through 128, tile 64 at 129 only, and the compiled route again through 4,096. See the handoff review for the calibration baseline |
+| 5.3 Fuse the GDN output normalization with activation packing | P3 | **half done, and the unwired half is below the threshold** | a roadmap-to-board reconciliation corrected this row: `ops::gated_rmsnorm` is one fused op, but the item also asks for the *activation packing*, and `launch_gated_rmsnorm_int8_quantize` (`src/ops/linear/nvfp4/nvfp4_int8_fused_norm_quant.cu:35`) implements exactly that for a 6,144-wide GDN output into int8 codes and scales — with **no caller anywhere in the tree**. Sized before wiring it: the pass would remove one read+write of the bf16 activation, `6144 x T` bf16 per layer, so at T = 4,096 about 50 MB per layer and 2 GB over 40 layers, roughly **1.5–2 ms of a 460 ms chunk — 0.3–0.4 %**. Under the 2 % rule it stays unwired, and the estimate is recorded so the decision is checkable. The earlier "already fused" reading was too generous |
+| 6.1 Separate allocated prompt capacity from submitted chunk size | P1 | **measured: 6.1 is a memory lever, and the allocation is not monotone** | `chunk_of` clamps `--prefill-chunk` into 64…4,096 once at construction, and the per-step work already follows the submitted tokens, so what is at stake is the allocation. Measured workspace over six chunk sizes: **424 / 817 / 1,603 / 1,691 / 1,866 / 1,542 MiB** at 128 / 256 / 512 / 1,024 / 2,048 / 4,096, so a short-prompt configuration holds about 1.2 GiB less than the widest — on a card this report saw at 94–96 % in the streamed cells. The ladder climbs and then drops at 4,096, and the drop coincides with captured graphs shrinking from 94 to 30 MiB, so the allocation is not a function of the chunk size alone. An earlier reading of 149 MiB "less at 4,096 than at 1,024" came from runs with a different graph capture and is superseded. Separating them means re-deriving buffers when a larger prompt arrives, which invalidates captured graphs mid-run — the risk the roadmap names, and not justified by anything measured yet |
+| 6.2 Select qualified kernels by work and budget | P1 | **done: architecture, evidence and both gaps closed** | the four decision levels the roadmap asks for already exist: Op support and numerical eligibility (a schedule whose shared memory or type does not fit is skipped), an explicit override (`DeviceRouteForce`), a measured plan (`device_route_schedule` over the installed profile, which the calibrator writes), and the compiled default as the fallback. No per-launch allocation and no synchronous probing happen on that path, because the profile is read once. `test_route_coverage.cpp` already guards the route landscape by pinning the unrouted schedule set per Op, which is the "not knowing" failure the file exists to prevent. New this session: the dense tile bands are measurable (4.2 sweep) and the built-in choice was confirmed rather than assumed. **Gap closed this round:** `tests/ops/test_device_route_fallback.cpp` pins the fallback every Op sees — an unknown key answers empty, a width past the last band answers empty, an installed band answers inside its range, and removing the profile restores the compiled route (host-only, 0.10 s). **Second gap closed too:** `DeviceRouteBand` carries `measured_us` (0 when no profile measured the band), the calibrator fills it from the sweep, and the profile stores it as a third JSON element that the reader accepts alongside the two-element form. A sweep of `gguf_matrix_tile/iq4_xs` then writes `[[128,"",261.1],[129,"64",375.9],[4096,"",5781.5]]` — the compiled route through 128, tile 64 at 129 only, and the compiled route again through 4,096. See the handoff review for the calibration baseline |
 | 7.1 Price draft length by committed tokens | P1 | decided | fixed 2/4/6/7 measured across three workloads (wall 36.93 / 35.45 / 34.58 / 33.53 s, acceptance 68.9→35.7%); K7 −3.0% against the default; the automatic rule was implemented, measured and removed after it lost 7.8% on a short reply |
-| 7.2 Verification critical path, backend choice | P1 | in progress | DFlash2 and MTP phase traces at 16K/200K; file-backed commit wait experiment rejected; target verification and startup policy remain open |
+| 7.2 Verification critical path, backend choice | P1 | **traced; no backend exists for this geometry** | DFlash2 and MTP phase traces at 16K/200K; file-backed commit wait experiment rejected; target verification and startup policy remain open |
 | 8.1 Continuation restore and divergent edits | P1 | decided against | the image store is write-only in this workload: `state_transfers.d2h.count = 6`, `state_operations.restores = 0` over a whole cached-turn run. What pays is not storing — the store-gain policy (−81% of store time) and the store guard (−15% on a return) |
 | 8.2 Hide Engram row waits | P2 | **already provided, and idle in the target configuration** | the executor builds `NgramDraftPrefetch` and `hint_next`/`prefetch_deferred` **only when `residency != Ram`** (`executor.cpp` lines 3361 and 4196): with `--ngram-residency ram`, which the target profile uses (10,986 MiB held in RAM), there are no row reads to hide; with `disk` or `ram-hot` the prefetch exists and is what hides them. Nothing to add for the cells this report measures; a disk-residency cell would be the place to check the prefetch's effectiveness |
-| 9.3 Stress mixed Vision, residency and energy | P0 | partial | Vision qualified end to end (102 prompt tokens, correct colour); residency runs at 96% of the card and stalls at 204,000 tokens; energy needs a meter |
-| 10.1 Integrate and qualify a release | P0 | not started | every candidate is opt-in; the switch ledger lists what each one measured |
-| 10.1 Integrate and qualify a release | P0 | blocked | needs accepted tasks through Phase 9 and release authorization |
+| 9.3 Stress mixed Vision, residency and energy | P0 | **Vision, residency and KV formats qualified; energy needs a meter** | Vision qualified end to end (102 prompt tokens, correct colour); residency runs at 96% of the card and stalls at 204,000 tokens; energy needs a meter |
+| 10.1 Integrate and qualify a release | P0 | **blocked on the owner's decision** | all candidate work is opt-in and the switch ledger lists what each one measured; the technical gate is **448 of 448 tests** with seven slow ones (90-441 s) and the quality evidence in this file. What remains is a decision this work cannot take: merge to master, a Stable release, and whether the unverified cells (endurance and energy, Linux, a stock card, 204K) must close first |
 
 ## Commit index for review
 

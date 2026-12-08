@@ -128,6 +128,51 @@ That measurement is from an A6000 and a different expert format, not this card; 
 rebuilding the atomic variant, and it would start from a documented negative rather than an open
 question. The row is closed with that evidence and the caveat attached.
 
+## Where the time goes, and which level limits it (roadmap 2.2)
+
+2.2 asks which instruction or memory level limits a kernel before a tile changes. This report can answer the first
+half from kernel time and only part of the second:
+
+| family | share of kernel time |
+|---|---:|
+| routed-expert products (three MoE passes) | **44.5 %** |
+| sparse attention | 10.9 % |
+| hyper-connection kernels | ≈ 7 % |
+| `accumulate_fixed` | 2.6 % |
+
+That is enough to know **where** the time goes and is what made 5.1, 5.2 and 4.2 decidable without a profiler. It
+does **not** say whether a given kernel is limited by issue rate, by L2 bandwidth or by the shared-memory tile,
+which needs the counter-level view. Nsight Compute was collected once on this host and its times were impossible —
+**952 calls in 0.18 ms** — so the shares above come from Nsight Systems, which is sound for time but reports no
+instruction or memory-level counters. Until a usable Compute collection exists, a tile change on this card is
+justified by measurement of the change itself, which is how the dense tile question in this report was settled.
+
+## The upstream reconciliation (roadmap 0.3)
+
+The roadmap added 0.3 on 2026-12-08: reconcile the pinned WaveCut revision before further overlapping work. Done
+in a separate worktree so the owner's uncommitted work stayed untouched.
+
+**Range.** `git fetch wavecut 4162eacd3` into `refs/wavecut/pinned` — the #701 merge the roadmap pins —
+gives **757 local against 75 upstream** commits. Patch identity reports **49 of 75 already present**; the other 26
+were judged one group at a time against the local condition that decides them.
+
+| Disposition | What | Result |
+|---|---|---|
+| **Ported, tested** | #667 speculative round, #681 scoring restart, #692 ×2 (Windows integer limits, zero pending), #673 idle probe, #672 MoE workspace by expert shape | integration tree builds; 5 + 3 + 19 focused tests pass |
+| **Already present** | `ec9acb7` (compiled small-T tiers of 16 Q over 2 KV), `7e2f4eed` (#676 staging event) | this branch already carries both — the latter as `stage_inputs`' wait on `rank.staged` |
+| **Measured, rejected** | the read-ahead family (5 commits: L2 read-ahead, batched Q8/BF16 projections, one convolution launch, NVFP4 cache lines, executor wiring) | **+0.25 %** at 16K on three order-balanced pairs |
+| **Deferred, reason named** | #697 (assumes the post-#656 graph structure; the hang has not reproduced here), #674/#677/#678 (image-store change plus a persistence format change, whose benefit lands on 8.1's 160–220 ms restore path and cannot be measured before the port), `4478a59` (53 files, 4,642 insertions; its parts form a chain with the 1,306-line executor as the root) | — |
+| **Not applicable here** | tensor parallelism, Blackwell tuning, release packaging, new artifacts, sponsor docs | — |
+
+**The two numbers that matter:** with only the surviving ports, **B/A = 0.00 %** on prefill throughput (median
+8,110 against 8,110 over three pairs) and the MoE workspace **81 MiB smaller**; the SM89 gain stays **C/B ≈ +3.4 %**
+at 16K. The finding the roadmap warned about is therefore quantified: on this card the upstream work adds nothing
+to throughput and a small amount of memory, and the local routes carry the gain.
+
+Two details worth keeping: #672's dependency `d328dde0` is **not** in the roadmap's list for the read-ahead group
+and was found only because the build failed on `GgufMoeSide::read_ahead`; and #677's `host_cache_sharing` is
+absent from this branch, so two ported lines had to be dropped — a disabled scoring cache needs no sharing choice.
+
 ## Kernel selection by work and budget is already the architecture (roadmap 6.2)
 
 6.2 asks for four levels of choice — Op support and numerical eligibility, an explicit override, a matching
@@ -1765,6 +1810,18 @@ when allowed the time — `softmax_attention` 441.1 s, `softmax_attention_quanti
 113.5 s, `softmax_attention_dflash2` 89.9 s — and the runner's `-Slow` mode runs all seven with a 600 s limit.
 Earlier gate runs in this report covered only the first 268 tests because the runner's ranges stopped there;
 that bound is gone and the numbers above are the full suite.
+
+**One thing a release decision must account for:** the working tree carries **uncommitted work of the owner's**
+that this report did not write and did not measure — a new `runtime/engine/prefill_pacing.h` with `PrefillPacing`
+wired into `qwen4_exp_core.cpp` (Flash-Next prompts paced beside a decoding peer), plus `engine_options.h`,
+`engine.cpp`, `serve_options.cpp`, `docs/serving.md`, `.codex/hooks` and `AGENTS.md`. It builds. It is not part
+of any number here, and it would travel with a merge. Verify it separately or commit it as its own change.
+
+**The upstream reconciliation (0.3) is measured, not assumed:** of the 75 pinned WaveCut commits, 49 were already
+present, 7 were ported and tested, 2 were found already present in substance, one family measured **+0.25 %** and
+was rejected, and the rest were deferred with a reason each. **B/A = 0.00 %** on prefill throughput against
+**C/B ≈ +3.4 %** for the SM89 profile — the roadmap's warning that upstream gains do not add to this card's gains,
+with a number behind it.
 
 **Not verified, with the prerequisite named:** 204,000-token cells on a host that can hold them; tensor
 parallelism (a second GPU); Linux and CUDA 12.9; a stock card; 24-hour endurance and energy per token (the
