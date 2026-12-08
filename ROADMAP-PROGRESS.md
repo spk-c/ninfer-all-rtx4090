@@ -463,6 +463,29 @@ of that 10.9 % to clear 2 % overall, and nothing in the upstream description pro
 
 **Disposition: `4478a59` is not ported here, and the reason is the chain rather than the size.**
 
+### A/B measured on the qualified set (0.3's B against A)
+
+With the read-ahead family set aside, the integration branch `integrate/qualified` carries only what survived
+disposition: the five correctness ports and #672. Branch `integrate/qualified` at `a6149a036`, rebuilt, and
+measured order-balanced against this branch on the same 13,280-token prompt:
+
+| pair | A tok/s | B tok/s |
+|---|---:|---:|
+| 1 | 8,080 | 8,050 |
+| 2 | 8,110 | 8,090 |
+| 3 | 8,070 | 8,110 |
+| **median** | **8,110** | **8,110** |
+
+**B/A = 0.00 %.** That is the honest reading of what these ports are: five correctness fixes and one capacity fix.
+They were never expected to move prefill throughput, and they do not — what they change is that a speculative round
+finishes its request after committing, a scoring engine of a state-image family starts again, Windows refuses
+integer options past `INT_MAX`, zero pending admission works, an idle device is not probed, and the MoE workspace
+is **81 MiB smaller** at chunk 4,096. The SM89 gain is unchanged and sits above this: **C/B is the profile's
++3.38 % at 16K** measured earlier in this report.
+
+With that, the upstream half of 0.3 is measured rather than assumed: **B/A = 0 %, C/B ≈ +3.4 %**, and the report's
+own claim that upstream gains do not add to this card's gains now has a number behind it.
+
 **Shared-host-pages group (#674/#677/#678) and the Hy4-Flash staging fix (#676) inspected:**
 
 * **`7e2f4eed` (#676) — the mechanism already exists here for this family.** The fix holds a call's staged
