@@ -128,6 +128,32 @@ That measurement is from an A6000 and a different expert format, not this card; 
 rebuilding the atomic variant, and it would start from a documented negative rather than an open
 question. The row is closed with that evidence and the caveat attached.
 
+## The upstream reconciliation (roadmap 0.3)
+
+The roadmap added 0.3 on 2026-12-08: reconcile the pinned WaveCut revision before further overlapping work. Done
+in a separate worktree so the owner's uncommitted work stayed untouched.
+
+**Range.** `git fetch wavecut 4162eacd3` into `refs/wavecut/pinned` — the #701 merge the roadmap pins —
+gives **757 local against 75 upstream** commits. Patch identity reports **49 of 75 already present**; the other 26
+were judged one group at a time against the local condition that decides them.
+
+| Disposition | What | Result |
+|---|---|---|
+| **Ported, tested** | #667 speculative round, #681 scoring restart, #692 ×2 (Windows integer limits, zero pending), #673 idle probe, #672 MoE workspace by expert shape | integration tree builds; 5 + 3 + 19 focused tests pass |
+| **Already present** | `ec9acb7` (compiled small-T tiers of 16 Q over 2 KV), `7e2f4eed` (#676 staging event) | this branch already carries both — the latter as `stage_inputs`' wait on `rank.staged` |
+| **Measured, rejected** | the read-ahead family (5 commits: L2 read-ahead, batched Q8/BF16 projections, one convolution launch, NVFP4 cache lines, executor wiring) | **+0.25 %** at 16K on three order-balanced pairs |
+| **Deferred, reason named** | #697 (assumes the post-#656 graph structure; the hang has not reproduced here), #674/#677/#678 (image-store change plus a persistence format change, whose benefit lands on 8.1's 160–220 ms restore path and cannot be measured before the port), `4478a59` (53 files, 4,642 insertions; its parts form a chain with the 1,306-line executor as the root) | — |
+| **Not applicable here** | tensor parallelism, Blackwell tuning, release packaging, new artifacts, sponsor docs | — |
+
+**The two numbers that matter:** with only the surviving ports, **B/A = 0.00 %** on prefill throughput (median
+8,110 against 8,110 over three pairs) and the MoE workspace **81 MiB smaller**; the SM89 gain stays **C/B ≈ +3.4 %**
+at 16K. The finding the roadmap warned about is therefore quantified: on this card the upstream work adds nothing
+to throughput and a small amount of memory, and the local routes carry the gain.
+
+Two details worth keeping: #672's dependency `d328dde0` is **not** in the roadmap's list for the read-ahead group
+and was found only because the build failed on `GgufMoeSide::read_ahead`; and #677's `host_cache_sharing` is
+absent from this branch, so two ported lines had to be dropped — a disabled scoring cache needs no sharing choice.
+
 ## Kernel selection by work and budget is already the architecture (roadmap 6.2)
 
 6.2 asks for four levels of choice — Op support and numerical eligibility, an explicit override, a matching
