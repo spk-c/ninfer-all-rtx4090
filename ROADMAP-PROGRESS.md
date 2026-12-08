@@ -470,6 +470,9 @@ every registered test — in its own build tree. **The run was stopped after 75 
 because two jobs make the seven slow tests alone cost 24 minutes and the full suite is a long serial tail; the gate
 was blocking the GPU for measurements the roadmap still needed.
 
+**A second attempt with four jobs and a 300 s limit** was started so the slow tests cannot dominate the outcome;
+it was still running after forty minutes when this line was written, so the statement below stands until it lands.
+
 **What is verified about that branch, and what is not:** the focused tests pass — **5 + 3 + 19** — covering the
 speculative round, the context-cache defaults, serve options and metrics, the MoE expert paths and the Qwen4
 expert-miss machinery, and the branch **builds** in both configurations. **The full suite has not been run on it.**
