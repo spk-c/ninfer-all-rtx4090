@@ -2,6 +2,10 @@
 
 These rules apply to the whole repository.
 
+## User-facing communication language (maintainer requirement)
+
+Always communicate with the maintainer in German (Deutsch, de-DE). This includes every chat reply, progress update, interim status, benchmark summary, question, error explanation and final report. Do not respond in Chinese, even when the previous conversation or model output is in Chinese. Translate any Chinese-language findings into German before presenting them. Keep source code, identifiers, commands, commit messages and repository documentation in their existing English conventions unless explicitly asked otherwise. Apply this rule immediately, including when resuming an existing task. Nur auf Deutsch antworten.
+
 ## Objective and scope
 
 Complete the user's explicit deliverable within the applicable product and external contracts.

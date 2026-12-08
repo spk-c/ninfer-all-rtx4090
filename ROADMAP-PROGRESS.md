@@ -1,5 +1,9 @@
 # ROADMAP progress — perf/sm89-tensor-unlock
 
+## Local RC handoff — 2026-12-08
+
+The candidate is now on `release/rtx4090-v0.1.20-rc1` in `C:/coding/ninfer-integration`. The two qualified integration commits and the current committed development history are merged. Original worktree modifications are preserved; unqualified PrefillPacing is not included. Selective KV staging is opt-in in RC1 until stock and platform coverage is available; historical default-on claims below describe the earlier development tree, not this candidate. The earlier 447/448 integration result and 448/448 development result are historical, not final RC evidence. The new validation driver records stage status, executed/skipped tests, paired production A/B, mixed one-hour soak, and provenance. See [RC1 status and qualification](docs/releases/rtx4090-v0.1.20-rc1.md). No Stable release or default promotion has taken place.
+
 ## Maintainer handoff — WaveCut upstream integration (2026-12-08)
 
 **Status: planned / not yet integrated or qualified.** The next P0 gate is ROADMAP.md Phase 0.3. Finish the current experiment at a safe checkpoint; preserve every existing result and the unpushed development history. Local HEAD observed during the roadmap edit: `3e1d5df0a84c2f5b5c10df992d8c922cd522aff7`; tracking status was 203 ahead / 1 behind with a dirty worktree. The pinned upstream revision `4162eacd36bb5cd6766b595a48504d2a112e1d5e` was not yet available in the local object database. Refresh these observations before implementation.

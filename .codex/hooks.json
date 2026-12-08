@@ -6,9 +6,10 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python \"$(git rev-parse --show-toplevel)/.codex/hooks/clang_format.py\"",
-            "timeout": 30,
-            "statusMessage": "Formatting C++/CUDA files"
+            "command": "python3 \"$(git rev-parse --show-toplevel)/.codex/hooks/clang_format.py\"",
+            "timeout": 120,
+            "statusMessage": "Formatting C++/CUDA files",
+            "commandWindows": "python -c \"import pathlib, runpy, subprocess; root=pathlib.Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip()); runpy.run_path(str(root / '.codex/hooks/clang_format.py'), run_name='__main__')\""
           }
         ]
       }

@@ -3156,14 +3156,14 @@ struct Executor::Impl {
         return limit;
     }
     static bool selective_stage() {
-        // Default on: the path is numerically identical (a scored corpus reads the same perplexity with
-        // and without it) and its calls are gated to 1,024 tokens or fewer. Measured on the shape it is
+        // Opt in pending qualification on stock cards and other platforms. A scored corpus reads the same perplexity with
+        // and without this path, and its calls are gated to 1,024 tokens or fewer. Measured on the shape it is
         // meant for, a 64-token increment on a 200,000-token history, three order-balanced pairs ran
         // 515.1, 498.8 and 494.7 ms against 563.8, 530.3 and 530.5 ms for the contiguous copy: a median
-        // 6.8% faster turn. NINFER_KV_SELECTIVE_STAGE=0 pins the contiguous path.
+        // 6.8% faster turn. NINFER_KV_SELECTIVE_STAGE=1 selects it; otherwise use the contiguous path.
         static const bool on = [] {
             const char* value = std::getenv("NINFER_KV_SELECTIVE_STAGE");
-            return !(value != nullptr && value[0] == '0' && value[1] == '\0');
+            return value != nullptr && value[0] == '1' && value[1] == '\0';
         }();
         return on;
     }
