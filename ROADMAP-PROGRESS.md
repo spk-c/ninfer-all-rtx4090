@@ -8,6 +8,24 @@ milestone.
 
 ## Handoff review (2026-12-08, starting at `592d4224e`)
 
+### Low-gain image admission (8.1)
+
+The opt-in store-gain rule now counts only shorter text images with the same
+LoopCD-Hidden mode and, when the new state can draft, a following drafter.
+Previously a token match alone could suppress an image that would have served
+requests the older image cannot resume. No cache format or default changed.
+Windows CUDA 13.4 rebuilt `ninfer_tests` and `ninfer-serve`. The focused image
+store and real Heretic IQ4_XS V2 DFlash2 contracts passed (25.78 s total). These
+exercise the surrounding cache and drafter contracts; the fixture does not cover
+both LoopCD-Hidden modes.
+
+A separate 200K cold/append/diverge/displace/return replay is running with
+`NINFER_KV_MIN_STORE_GAIN=0` versus `1024` (AB, BA, AB), with the store guard
+off. It records exact generated IDs, per-turn latency and final state-transfer
+counters in `build-unlock/ab-cache-store-gain`. The orchestrating command handle
+is `39699`. This is a cache-policy comparison, with the compatibility fix in
+both arms.
+
 ### File-backed verification prefetch (7.2)
 
 The candidate consumed the joined prefetch callback at the existing Engine readback

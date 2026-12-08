@@ -1662,10 +1662,19 @@ struct Qwen4ExpCore::Impl {
                 return;
             }
         }
+        auto& executor      = *instance.executor;
+        const auto position = at != nullptr ? at->position : executor.position(s);
+        if (position != tokens.size()) { return; } // the state holds other tokens
         if (media.empty() && min_store_gain() != 0) {
+            const bool loop_cd_off = at != nullptr ? at->loop_cd_off : executor.loop_cd_off(s);
+            const bool can_draft = at != nullptr ? at->drafter_follows : executor.can_draft(s);
             const auto covered =
                 store.best([&](const Store::Image& image) -> std::uint32_t {
-                    if (!image.media.empty() || image.tokens.size() > tokens.size()) { return 0; }
+                    if (!image.media.empty() || image.tokens.size() > tokens.size() ||
+                        image.header.loop_cd_off != loop_cd_off ||
+                        (can_draft && !image.header.drafter_follows)) {
+                        return 0;
+                    }
                     if (!std::equal(image.tokens.begin(), image.tokens.end(), tokens.begin())) {
                         return 0;
                     }
@@ -1675,9 +1684,6 @@ struct Qwen4ExpCore::Impl {
                 return;
             }
         }
-        auto& executor      = *instance.executor;
-        const auto position = at != nullptr ? at->position : executor.position(s);
-        if (position != tokens.size()) { return; } // the state holds other tokens
         // The store moves the image out of device memory; timing it is what makes the
         // telemetry's state d2h seconds a measurement instead of a zero.
         const auto store_started = Clock::now();
