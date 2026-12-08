@@ -299,8 +299,43 @@ integration branch, without resetting, rebasing or merging over a dirty worktree
   runs were caused by my own in-flight gate run still spawning test processes, not by the owner's code. With
   `ctest` and `ninfer_tests` stopped, the build completes.
 
-Next: fetch the pinned revision into a ref (read-only on this worktree), inventory it, and record a per-PR
-disposition before any port.
+**Pinned revision fetched.** `git fetch wavecut 4162eacd3` into `refs/wavecut/pinned`, which points at
+`4162eacd3 Merge pull request #701 (dev/tp-projection-plan)`. `git rev-list --left-right --count` gives
+**757 local against 75 upstream** — the same 75 the roadmap names, so the pinned range is the documented one and
+the local branch carries far more than the upstream delta.
+
+**The 75 commits contain 26 merge commits**, i.e. these PR branches:
+
+| PR | branch |
+|---|---|
+| #667 | `dev/spec-finish-digest` |
+| #668 | `dev/qwen4-gdn-rank-workspace` |
+| #669 | `dev/long-term-sponsors` |
+| #670 | `dev/tess-prime-heretic` |
+| #672 | `dev/a3b-moe-workspace` |
+| #673 | `dev/idle-device-probe` |
+| #674 | `dev/shared-context-images` |
+| #676 | `dev/hy4-flash-staging-race` |
+| #677 | `dev/host-cache-sharing-default` |
+| #678 | `dev/hy4-flash-share-pages` |
+| #681 | `dev/weight-read-ahead` |
+| #682 | `dev/release-size` |
+| #684 | `dev/a3b-nvfp4-abliterated-published` |
+| #685 | `dev/cublas-supported-cards` |
+| #686 | `dev/qwen4-gsq-rco-iq3xxs` |
+| #687 | `dev/ngram-bf16-table` |
+| #690 | `dev/drafted-round` |
+| #691 | `dev/qwen4-mtp-1207` |
+| #692 | `dev/zero-pending-requests` |
+| #694 | `dev/streamed-kv-spans` |
+| #695 | `dev/dflash2-batch-rounds` |
+| #697 | `dev/i680-native-host-experts` |
+| #699 | `dev/small-blackwell-decode` |
+| #701 | `dev/tp-projection-plan` |
+
+plus `#689`'s commits merged into `dev/zero-pending-requests` and a `chore: resolve conflicts with upstream
+master`. `#676`, `#669` and `#670` are not named in the roadmap's groupings and are part of the inventory it
+asks for. Next: per-PR disposition by inspecting each merge's diff against this branch, before any port.
 
 ## Working protocol in force (roadmap, maintainer decision 2026-12-07)
 
