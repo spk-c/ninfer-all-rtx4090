@@ -128,6 +128,25 @@ That measurement is from an A6000 and a different expert format, not this card; 
 rebuilding the atomic variant, and it would start from a documented negative rather than an open
 question. The row is closed with that evidence and the caveat attached.
 
+## Where the time goes, and which level limits it (roadmap 2.2)
+
+2.2 asks which instruction or memory level limits a kernel before a tile changes. This report can answer the first
+half from kernel time and only part of the second:
+
+| family | share of kernel time |
+|---|---:|
+| routed-expert products (three MoE passes) | **44.5 %** |
+| sparse attention | 10.9 % |
+| hyper-connection kernels | ≈ 7 % |
+| `accumulate_fixed` | 2.6 % |
+
+That is enough to know **where** the time goes and is what made 5.1, 5.2 and 4.2 decidable without a profiler. It
+does **not** say whether a given kernel is limited by issue rate, by L2 bandwidth or by the shared-memory tile,
+which needs the counter-level view. Nsight Compute was collected once on this host and its times were impossible —
+**952 calls in 0.18 ms** — so the shares above come from Nsight Systems, which is sound for time but reports no
+instruction or memory-level counters. Until a usable Compute collection exists, a tile change on this card is
+justified by measurement of the change itself, which is how the dense tile question in this report was settled.
+
 ## The upstream reconciliation (roadmap 0.3)
 
 The roadmap added 0.3 on 2026-12-08: reconcile the pinned WaveCut revision before further overlapping work. Done
