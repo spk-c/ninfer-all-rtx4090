@@ -391,6 +391,14 @@ in this branch**: `model_instance.cpp` keeps a disabled scoring cache without re
 nothing either way, so the scoring-restart fix stays intact. `#677` itself remains deferred — it is the one with
 the page-identity and invalidation question.
 
+**#672 (MoE workspace by expert shape) ported and measured**, in the integration tree as `a6149a036`. The commit
+is a capacity fix rather than a tuning one: the bounds took Qwen3.8-Flash-Next's geometry and 512 experts for
+every model, so this family reserved more than its calls use. It applied without conflict; `moe_experts`,
+`moe_experts_gguf` and `moe_experts_native` pass (3 of 3, 1.22 to 37.58 s). **Start-up workspace at chunk 4,096
+falls from 1,542 to 1,461 MiB — 81 MiB, 5.3 %** — less than the "third more" the commit message names, because
+other buffers dominate the workspace; the two runs also differ in graph capture (30 against 94 MiB), which is
+reported separately rather than folded in.
+
 **Two further candidates inspected, both resolved without a port:**
 
 * **`ec9acb7` (compiled small-T tiers of 16 query heads over 2 KV heads) — already present.** The port conflicts
