@@ -691,12 +691,12 @@ struct EngineOptions {
     // milliseconds: a multiple of 128 tokens, at least 512. Each token of the other streams then
     // waits about this long instead of a whole chunk, and the prompt prefills slower, since a
     // shorter step reads the weights for fewer tokens. 0 runs the planned chunk; at most 60000.
-    // Qwen3.5-family models only.
+    // Qwen3.5 and Flash-Next families. Flash-Next paces unbranched text prompts.
     std::uint32_t prefill_stall_budget_ms = 0;
     // Where prefill_stall_budget_ms is 0: cut such a step to about one decode round's measured
     // time instead (a multiple of 128 tokens, at least 256), so that a stream waits about two
-    // rounds for a token while a prompt prefills beside it. Unset: on past 8 requests. Qwen3.5-
-    // family models only.
+    // rounds for a token while a prompt prefills beside it. Unset: on past 8 requests in the
+    // Qwen3.5 family, off in the Flash-Next family.
     std::optional<bool> prefill_stall_round_budget;
     // Prefill with the fast INT8-KV prompt-attention kernel and round prefill_chunk down to whole
     // prompt-attention waves. Off keeps the default kernel and the requested chunk.

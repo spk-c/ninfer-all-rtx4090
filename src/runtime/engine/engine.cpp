@@ -85,6 +85,10 @@ EngineOptions with_family_context_cache(EngineOptions options) {
                                     "artifacts");
     }
     options.context_cache.mode = ContextCacheMode::Legacy;
+    if (!options.prefill_stall_round_budget &&
+        runtime::is_qwen4_exp_artifact(options.artifact_path)) {
+        options.prefill_stall_round_budget = false;
+    }
     return options;
 }
 
