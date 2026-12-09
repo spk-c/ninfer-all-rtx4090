@@ -38,6 +38,8 @@ jobs:
           set -euo pipefail
           gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --slurp > releases.json
           python3 tools/.github/scripts/sync-rtx4090-release-site.py releases.json site
+      - name: Regenerate indexable-page sitemaps
+        run: python3 tools/scripts/generate-website-sitemaps.py site
       - name: Update gh-pages and request deployment
         working-directory: site
         env:
@@ -49,7 +51,7 @@ jobs:
           else
             git config user.name 'github-actions[bot]'
             git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            git add index.html changelog.html
+            git add index.html changelog.html sitemap.xml sitemap.txt
             git commit -m 'docs(site): synchronize published RTX 4090 releases'
             git push origin HEAD:gh-pages
           fi

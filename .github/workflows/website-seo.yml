@@ -4,10 +4,14 @@ on:
   schedule:
     - cron: '23 6 * * *'
   push:
-    branches: [master]
+    branches: [master, gh-pages]
     paths:
       - '.github/workflows/website-seo.yml'
       - 'scripts/check-website-seo.py'
+      - 'scripts/generate-website-sitemaps.py'
+      - '*.html'
+      - 'sitemap.xml'
+      - 'sitemap.txt'
 permissions:
   contents: read
 jobs:
@@ -15,6 +19,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: master
       - uses: actions/checkout@v4
         with:
           ref: gh-pages
@@ -22,5 +28,7 @@ jobs:
           persist-credentials: false
       - name: Static SEO and local link checks
         run: python3 scripts/check-website-seo.py site
+      - name: Validate generated sitemaps
+        run: python3 scripts/generate-website-sitemaps.py site --check
       - name: JavaScript syntax
         run: node --check site/site.js

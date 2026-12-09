@@ -54,7 +54,7 @@ for path in sorted(ROOT.glob("*.html")):
     expected = BASE + ("" if path.name == "index.html" else path.name)
     check(parser.canonical == [expected], f"{path.name}: canonical mismatch")
     check(bool(parser.meta.get("description")), f"{path.name}: missing description")
-    check("noindex" not in parser.meta.get("robots",""), f"{path.name}: blocked")
+    check(("noindex" in parser.meta.get("robots","")) == (path.name in {"search.html", "monitor-demo.html"}), f"{path.name}: unexpected indexing directive")
     expected_image = "monitor-desktop.png" if path.name in ("monitor.html",) else "social-preview.png"
     check(parser.meta.get("og:image") == BASE+expected_image, f"{path.name}: missing social image")
     check(parser.meta.get("twitter:card") == "summary_large_image", f"{path.name}: incorrect social card")
@@ -81,8 +81,10 @@ for name,p in pages.items():
 check(not list(ROOT.glob("*-de.svg")), "Translated graphics remain")
 ns = {"s":"http://www.sitemaps.org/schemas/sitemap/0.9"}
 locs = [x.text for x in ET.parse(ROOT/"sitemap.xml").findall("s:url/s:loc", ns)]
-expected = {BASE + ("" if p=="index.html" else p) for p in pages if p!="404.html"}
+expected = {BASE + ("" if p=="index.html" else p) for p in pages if p!="404.html" and "noindex" not in pages[p].meta.get("robots","")}
 check(set(locs)==expected and len(locs)==len(expected), "sitemap mismatch")
+text_locs = (ROOT/"sitemap.txt").read_text(encoding="utf-8").splitlines()
+check(set(text_locs)==expected and len(text_locs)==len(expected), "text sitemap mismatch")
 check(bool(pages["index.html"].meta.get("google-site-verification")), "Google verification missing")
 png=(ROOT/"social-preview.png").read_bytes()
 check(png[:8]==b"\x89PNG\r\n\x1a\n" and int.from_bytes(png[16:20],"big")==1200 and int.from_bytes(png[20:24],"big")==630,"social image format/dimensions")
