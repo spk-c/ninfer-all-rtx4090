@@ -13,6 +13,70 @@ Next action: inventory the upstream delta from `6d815f9a9` to `4162eacd3` (75 co
 The detailed checklist, PR references and acceptance criteria are in Phase 0.3. All existing progress entries below remain historical evidence.
 
 
+## Phase 0.3 — WaveCut integration inventory
+
+The isolated worktree `C:/coding/ninfer-wavecut-20261208` is based on the
+recorded SM89 checkpoint `3e1d5df0a`. WaveCut was fetched into
+`refs/remotes/wavecut/roadmap-20261208` and resolves to `4162eacd3`.
+The actual merge base is `6d815f9a9`; the pinned range has 75 commits
+(49 patches, 24 first-parent PR merges and two nested merges). `git cherry`
+found no patch-equivalent non-merge commit against the checkpoint. This is
+a patch-ID comparison; functional overlap is evaluated during each port.
+A read-only merge preview marked conflicts in 11 files including the Qwen4
+executor/core, host image store, QSA/indexer, sparse attention and Linux/native
+workflow files. The integration uses selective ports to preserve local routes
+and review each affected contract. The following entries are planned
+dispositions and do not claim qualification.
+
+| PR | Merge | Contained commits | Disposition |
+|---|---|---|---|
+| #667 | `ee680d7d1` | `b22e3ac3d`, `6066db14e` | Port test and fix first; reconcile commit ordering with the local Qwen4 NVTX ranges. |
+| #668 | `066253207` | `cbc0ab7d9` | Port rank-local bounds; preserve single-rank sizing and verify with the projection-plan fix. |
+| #669 | `d0f8a2f84` | `d5697b688` | Defer upstream sponsor copy; no engine or package change. |
+| #670 | `3596b2dd3` | `6e69ef30e` | Defer model listing to the independent artifact review. |
+| #672 | `1cd9b1a55` | `28a4d2729` | Port after comparing the shape-specific workspace contract to local MoE routes. |
+| #673 | `3b5a616c5` | `d04a046f7` | Port the idle watchdog deadline and test; qualify resumed monitoring and idle power separately. |
+| #674 | `7f7481b20` | `4dd9a2934` | Port the immutable host-page mechanism with restore, divergence and lifetime checks. |
+| #676 | `86df42673` | `7e2f4eed1` | Port the Hy4-Flash staging lifetime fix with the affected placement checks. |
+| #677 | `31bcebdaa` | `059c5b168` | Port mechanism dependencies only; qualify before enabling shared pages by default. |
+| #678 | `3c96c3569` | `5a5798705` | Port Hy4-Flash sharing coverage together with staging-lifetime and release checks. |
+| #682 | `42b7ad62f` | `8b3b5a43f`, `add35fd65`, `d34c7c449`, `3a6744362`, `ec9acb7db`, `f839da6c4`, `1c232e1fc` | Separate the small-T CUDA routing patch from Linux cuBLAS pruning and packaging CI. Preserve SM89 and both native backends. |
+| #681 | `114783843` | `d3c71633a`, `dd2ae4d39`, `b4a85cd56`, `6dce338a5`, `d328dde05`, `ef65d13cb`, `bdb157ff3`, `7a6e233fe`, `54b9e02e4` | Port scoring startup fix first. Qualify L2/projection/convolution/NVFP4 changes as a separate group including its no-idle-lanes follow-up. |
+| #684 | `ca4b29d3c` | `5a0347a93` | Defer publication and artifact replacement to the independent artifact review. |
+| #685 | `2d6af67d1` | `bde9ed6e1`, `6cc49727c` | Defer Linux cuBLAS pruning and its docs to package qualification with both CUDA lines. |
+| #686 | `bb558817a` | `b9a93b157` | Defer artifact and performance notes to the independent artifact review. |
+| #687 | `eed221194` | `4c1ea69f3`, `17384cc9b` | Defer BF16 table conversion and its model docs to the separate n-gram comparison. |
+| #690 | `ccc2d1e9b` | `4478a59d7`, `0f16fb475` | Port as a dependency group after correctness; reconcile GPU handoff, sparse, GDN and HC selectors with the local opt-in routes. |
+| #691 | `43c81c86e` | `37c197180` | Defer artifact revision; an MTP-only comparison must hold the target and DFlash2 fixed. |
+| #692 | `55de07030` | `e07b673d5`, `aec6e3bdc`, `f7453ab8d`, `473a08d79`, `caa742128`, `00221d8b5`, `c069c53fd`, `6e54ede6d` | Port zero-pending behavior, INT_MAX checks and regression tests; preserve local serving options. The two nested merges only carry branch reconciliation. |
+| #694 | `57582f5c9` | `225876c5e`, `f96c9d883` | Port streamed-KV spans after host-image ownership and workspace are reconciled; test 200K on WDDM. |
+| #695 | `e8dda6054` | `03a54e6ac`, `a45e90409` | Defer adaptive batched DFlash2 until the single-request verification path is qualified. |
+| #697 | `ad50a7db0` | `aa28c4c27` | Port host-expert graph deadlock correction; verify host and device graph/eager paths. |
+| #699 | `b6d5ef5d8` | `71a8512e2` | Defer Blackwell-only tuning until Blackwell qualification; keep the local SM89 selection. |
+| #701 | `4162eacd3` | `b23772d47` | Port rank-local projection ownership with PR 668; keep single-GPU fallback. |
+
+### Correctness ports and validation status
+
+- Scoring startup from #681 is ported as `b16037496`. The #667 guarded
+  session-digest fixture and post-commit publication change are `6fdac3a78`
+  and `dd4ca1f68`; the local Qwen4 verification ranges are retained.
+- #668 is ported as `c2006473d`. The isolated cherry-pick of #701 conflicted
+  because `RankState::projected` and `rows_aside()` come from #690. It was
+  skipped in the correctness batch and will be reapplied with that dependency.
+- #697 is adapted as `40a059560`: native host graphs disable the side chains
+  and PDL scopes in the local target, DFlash2 and MTP capture paths. The
+  conflicting upstream chain refactor belongs to the later #690 port.
+- The watchdog and Hy4-Flash staging lifetime fixes are ported at `bdef22640`
+  and `3a55761cc`. #692's zero-pending behavior, parser matrix, Windows
+  integer bound and serving documentation are ported. Its intermediate README
+  patch `473a08d79` is superseded by the final docs; the RTX 4090 README's
+  release and artifact descriptions were retained.
+- Isolated native Windows CUDA 13.4 build of `ninfer_tests` and `ninfer-serve`
+  is running (command handle `67242`), using the existing CI recipe with the
+  integration worktree path. No integration test result is claimed yet.
+  The first checks target context defaults, device wait, serving options and
+  guarded session digests with the local Heretic artifact.
+
 Authoritative plan: [ROADMAP.md](ROADMAP.md). This file is the resumable state: what is done,
 what is running, what failed and why, and the next actionable step. Update it after every
 milestone.

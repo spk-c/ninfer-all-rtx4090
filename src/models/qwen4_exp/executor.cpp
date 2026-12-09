@@ -8,6 +8,7 @@
 #include "core/gdn_replay_records.h"
 #include "core/host_worker_pool.h"
 #include "core/host_memory.h"
+#include "core/image_blocks.h"
 #include "core/layout.h"
 #include "core/linear_attention_state.h"
 #include "core/paged_kv_view.h"
@@ -80,6 +81,11 @@
 
 namespace ninfer::models::qwen4_exp {
 namespace {
+
+bool streamed_history_span_enabled() {
+    const char* value = std::getenv("NINFER_QWEN4_STREAMED_HISTORY_SPAN");
+    return value != nullptr && std::string_view(value) == "1";
+}
 
 constexpr std::int32_t kAlign = 256;
 // Calls wider than this run their experts through the matrix kernel, from device memory.
@@ -1122,6 +1128,7 @@ struct Executor::Impl {
     std::vector<Segment> segments;
     std::vector<RankState> ranks;
     std::vector<SequenceState> sequences;
+    ImageFloors image_floors;
     // A layer's index in its rank's Gated DeltaNet pool, and in its rank's indexer records.
     std::vector<std::uint32_t> gdn_local, qsa_local;
     // MTP speculative decoding (options.draft_tokens > 0). The MTP layer's index in the per-layer
@@ -2554,11 +2561,9 @@ struct Executor::Impl {
                                                          &plan.gdn->a, &plan.gdn->b},
                                                         t),
                                   projection_workspace(plan.gdn->output, t)});
-                bytes =
-                    std::max(bytes, ops::gated_delta_net_workspace_capacity_bytes(
-                                        static_cast<std::int32_t>(config.linear_num_key_heads),
-                                        static_cast<std::int32_t>(config.linear_num_value_heads),
-                                        true, 1, t));
+                // The rank's own heads: a tensor-parallel rank runs only its share of them.
+                bytes = std::max(bytes, ops::gated_delta_net_workspace_capacity_bytes(
+                                            plan.gdn->key_heads, plan.gdn->value_heads, true, 1, t));
             }
             if (plan.qsa) {
                 std::array<const Projection*, 2> fp32_outputs{};
@@ -3232,6 +3237,7 @@ struct Executor::Impl {
     void allocate_sequences() {
         const std::uint64_t width = std::uint64_t(config.hc_count) * config.hidden_size;
         allocate_gdn_pools();
+        image_floors.assign(options.sequences);
         // One rank's state of layer i for sequence s.
         const auto layer_state = [&](const LayerPlan& plan, std::size_t i, std::uint32_t s) {
             RankBinding bind(device, plan.rank);
@@ -4116,6 +4122,7 @@ struct Executor::Impl {
         auto& sequence    = sequences.at(s);
         if (std::find(verified.begin(), verified.end(), &sequence) != verified.end()) { verified.clear(); }
         sequence.position = 0;
+        image_floors.lower(s, 0);
         sequence.context  = ngram.order != 0
                                 ? NgramContext::sequence_start(ngram, config.eos_token_id)
                                 : NgramContext{};
@@ -4681,12 +4688,18 @@ struct Executor::Impl {
                g.z.pieces.size() == 1;
     }
 
+    // Whether the graphs that wait on the device for the native host experts' supervisor take
+    // neither side chains nor dependent launches: with them the supervisor's expert
+    // copies never finished beside the waiting graph (Qwen4-35B-A3B, RTX 5070 Ti, Linux).
+    [[nodiscard]] bool plain_graphs() const noexcept { return hybrid != nullptr; }
+
     // Whether a layer's independent chains run beside each other on the side stream: without
     // tensor parallelism, on the tiers where they measured faster (Qwen4-35B-A3B with Q8
     // projections, a token at one column: 3.5% on an RTX 5090, 2.2% on an RTX A6000). Turing and
-    // Volta cards, where they were not measured, run them in stream order.
+    // Volta cards, where they were not measured, run them in stream order, and so do native host
+    // experts (plain_graphs).
     [[nodiscard]] bool side_chains() const {
-        if (tensor()) { return false; }
+        if (tensor() || plain_graphs()) { return false; }
         const ops::DeviceTier tier = ops::current_device_tier();
         return tier == ops::DeviceTier::Ampere || tier == ops::DeviceTier::Blackwell;
     }
@@ -6686,7 +6699,8 @@ struct Executor::Impl {
             DecodeGraphDefinition definition;
             const Part part{.sequence = &sequence, .column = 0, .count = t};
             definition.capture(ranks[segment.rank].stream, [&] {
-                const pdl::ArchScope dependents;
+                std::optional<pdl::ArchScope> dependents;
+                if (!plain_graphs()) { dependents.emplace(); }
                 run_segment(std::span(&part, 1), segment, t, std::uint32_t(t));
             });
             if (shape.graphs[i].ready()) {
@@ -7006,6 +7020,8 @@ struct Executor::Impl {
     // half and a quarter as many chunks whose planes, group planes and expert-call workspace fit
     // the memory free then, less kDeviceSpanReserve or a quarter of it (for the graphs and what
     // the Engine allocates later). None fits: no span, and every prompt call runs alone as it did.
+    // Streamed KV copies a layer's whole history to the device once per span, so there a narrower
+    // span gives way to a wider one without groups (add_history_span).
     void allocate_device_span() {
         const std::uint32_t planned = planned_span_tokens();
         if (planned == 0 || !device_groups()) { return; }
@@ -7033,6 +7049,9 @@ struct Executor::Impl {
         for (std::uint32_t chunks = span_chunks; chunks >= 2; chunks /= 2) {
             const std::uint32_t tokens = std::min(chunks * options.prefill_chunk, planned);
             if (tokens <= options.prefill_chunk) { return; }
+            if (streamed_history_span_enabled() && stream_slots != 0 && tokens < planned) {
+                return;
+            }
             const std::uint64_t call = gguf_experts() ? group_workspace(tokens) : 0;
             const auto planes = span_plane_bytes(tokens, tokens);
             if (trace) {
@@ -7050,6 +7069,32 @@ struct Executor::Impl {
             return;
         }
         if (trace) { std::fprintf(stderr, "qwen4-device-span selected=0 no-fit\n"); }
+    }
+
+    // Device experts with streamed KV and no span yet: the widest span of kSpanChunks, half and a
+    // quarter as many chunks whose planes leave `keep_free_bytes` free. Its chunks run their
+    // experts one by one, as they do without a span, so it needs no group planes or workspace. It
+    // saves copies of each layer's history (stage): one per span instead of one per chunk.
+    void add_history_span(std::uint64_t keep_free_bytes) {
+        if (!streamed_history_span_enabled()) { return; }
+        const std::uint32_t planned = planned_span_tokens();
+        if (planned == 0 || !device_groups() || stream_slots == 0 || span_tokens != 0) { return; }
+        RankBinding bind(device, 0);
+        CUDA_CHECK(ninfer::wait_for_device());
+        const auto room = automatic_cache_room(0, keep_free_bytes);
+        for (std::uint32_t chunks = span_chunks; chunks >= 2; chunks /= 2) {
+            const std::uint32_t tokens = std::min(chunks * options.prefill_chunk, planned);
+            if (tokens <= options.prefill_chunk) { return; }
+            if (span_plane_bytes(tokens, 0) > room) { continue; }
+            const std::uint64_t before = memory.ranks[0].workspace_bytes;
+            allocate_span_planes(tokens, 0);
+            memory.workspace_bytes += memory.ranks[0].workspace_bytes - before;
+            if (std::getenv("NINFER_QWEN4_DEVICE_SPAN_TRACE")) {
+                std::fprintf(stderr, "qwen4-device-span history=%u room=%llu\n", tokens,
+                             static_cast<unsigned long long>(room));
+            }
+            return;
+        }
     }
 
     // The bytes allocate_span_planes() takes for a span of `tokens` and groups of `group`.
@@ -7133,6 +7178,7 @@ struct Executor::Impl {
     [[nodiscard]] std::size_t group_end(std::span<const SpanChunk> chunks, std::size_t first) const {
         if (lone_chunk(chunks[first].count)) { return first + 1; }
         if (device_groups()) {
+            if (span_y.p == nullptr) { return first + 1; } // add_history_span
             // Over device banks the rows of a chunk wider than lone_tokens have the products and
             // fixed-point sums of the chunk alone in a call of any width, so a group takes any
             // run of such chunks the span holds.
@@ -8217,7 +8263,8 @@ struct Executor::Impl {
         if (shape.graphs.empty()) {
             DecodeGraphDefinition definition;
             definition.capture(rank.stream, [&] {
-                const pdl::ArchScope dependents;
+                std::optional<pdl::ArchScope> dependents;
+                if (!plain_graphs()) { dependents.emplace(); }
                 body();
             });
             shape.graphs.emplace_back().instantiate(definition);
@@ -9005,7 +9052,8 @@ struct Executor::Impl {
                 capturing_draft = true;
                 try {
                     definition.capture(rank.stream, [&] {
-                        const pdl::ArchScope dependents;
+                        std::optional<pdl::ArchScope> dependents;
+                        if (!plain_graphs()) { dependents.emplace(); }
                         body();
                     });
                 } catch (...) {
@@ -9368,6 +9416,7 @@ struct Executor::Impl {
         copy_state(sequence, const_cast<SequenceSnapshot&>(from), false);
         sequence.position = from.position;
         sequence.context  = from.context;
+        image_floors.lower(s, from.position);
         // A snapshot taken before the drafter followed the sequence leaves it behind.
         sequence.drafter_follows =
             ((mtp && !from.mtp.empty()) || (drafter && from.ring.bytes != 0)) &&
@@ -9387,24 +9436,61 @@ struct Executor::Impl {
         std::size_t rank  = 0;
     };
 
-    // A sequence image's regions at `position`, in the image's byte order: each layer's recurrent
-    // state (taken from `at` when given), its KV pages and pooled keys of the positions before
-    // `position`, then the MTP block's. Positions past `position` in its last page and pooled
-    // block come along; the sequence rewrites them before it reads them.
+    // The blocks an image at `position` starts with.
+    [[nodiscard]] std::uint32_t image_blocks(std::uint32_t position) const noexcept {
+        static_assert(kImageBlockTokens % kPagedKVPageSize == 0);
+        if (!options.image_blocks || kImageBlockTokens % config.indexer_compress_ratio != 0) {
+            return 0;
+        }
+        return whole_image_blocks(position);
+    }
+
+    // A sparse-attention state's KV pages and pooled keys of the positions [begin, end), `begin`
+    // the start of a block.
+    void attention_regions(const LayerState& state, std::size_t rank, std::uint32_t begin,
+                           std::uint32_t end, std::vector<ImageRegion>& out) const {
+        const std::uint64_t page = begin / kPagedKVPageSize;
+        const std::uint64_t used =
+            (std::uint64_t(end) + kPagedKVPageSize - 1) / kPagedKVPageSize - page;
+        for (const KvPlane& plane : state.kv) {
+            if (plane.p == nullptr) { continue; }
+            const std::uint64_t page_bytes = plane.bytes / pages;
+            out.push_back({static_cast<std::byte*>(plane.p) + page_bytes * page,
+                           std::size_t(page_bytes * used), rank});
+        }
+        const std::uint32_t ratio = config.indexer_compress_ratio;
+        const std::size_t key     = std::size_t(config.indexer_head_dim) * 4;
+        out.push_back({static_cast<std::byte*>(state.pooled.p) + key * (begin / ratio),
+                       key * (end / ratio - begin / ratio), rank});
+    }
+
+    // One block of every sparse-attention layer's and the MTP block's.
+    void block_regions(const SequenceState& sequence, std::uint32_t block,
+                       std::vector<ImageRegion>& out) const {
+        const std::uint32_t begin = block * kImageBlockTokens, end = begin + kImageBlockTokens;
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            each_part(sequence, i,
+                      [&](std::size_t r, const LayerPlan& plan, const LayerState& state) {
+                          if (plan.qsa) { attention_regions(state, r, begin, end, out); }
+                      });
+        }
+        if (mtp) { attention_regions(sequence.mtp, model.head_rank(), begin, end, out); }
+    }
+
+    // A sequence image's regions at `position`, in the image's byte order: its first `blocks`
+    // blocks, then each layer's recurrent state (taken from `at` when given) and the KV pages and
+    // pooled keys of its positions past them, then the MTP block's. Positions past `position` in
+    // its last page and pooled block come along; the sequence rewrites them before it reads them.
     [[nodiscard]] std::vector<ImageRegion> image_regions(const SequenceState& sequence,
                                                          const SequenceSnapshot* at,
-                                                         std::uint32_t position) const {
+                                                         std::uint32_t position,
+                                                         std::uint32_t blocks) const {
         std::vector<ImageRegion> out;
-        const std::uint64_t used =
-            (std::uint64_t(position) + kPagedKVPageSize - 1) / kPagedKVPageSize;
-        const std::uint64_t blocks = position / config.indexer_compress_ratio;
-        const auto attention       = [&](const LayerState& state, std::size_t rank) {
-            for (const KvPlane& plane : state.kv) {
-                if (plane.p == nullptr) { continue; }
-                out.push_back({plane.p, std::size_t(plane.bytes / pages * used), rank});
-            }
-            out.push_back(
-                {state.pooled.p, std::size_t(config.indexer_head_dim) * 4 * blocks, rank});
+        for (std::uint32_t block = 0; block < blocks; ++block) {
+            block_regions(sequence, block, out);
+        }
+        const auto attention = [&](const LayerState& state, std::size_t rank) {
+            attention_regions(state, rank, blocks * kImageBlockTokens, position, out);
         };
         std::size_t kept = 0;
         for (std::size_t i = 0; i < layers.size(); ++i) {
@@ -9463,28 +9549,42 @@ struct Executor::Impl {
     }
 
     [[nodiscard]] std::uint64_t image_bytes(std::uint32_t position) const {
+        return region_bytes(image_regions(sequences.front(), nullptr, position, 0));
+    }
+
+    [[nodiscard]] std::uint64_t image_stable_bytes(std::uint32_t position) const {
+        const std::uint32_t blocks = image_blocks(position);
+        if (blocks == 0) { return 0; }
+        std::vector<ImageRegion> block;
+        block_regions(sequences.front(), 0, block);
+        return region_bytes(block) * blocks;
+    }
+
+    [[nodiscard]] static std::uint64_t region_bytes(const std::vector<ImageRegion>& regions) {
         std::uint64_t bytes = 0;
-        for (const ImageRegion& region : image_regions(sequences.front(), nullptr, position)) {
-            bytes += region.bytes;
-        }
+        for (const ImageRegion& region : regions) { bytes += region.bytes; }
         return bytes;
     }
 
-    // Copies between a sequence image's regions and host pages (to the host when `save`) on the
-    // regions' streams, and waits for the copies. The image runs through the pages in order, each
-    // holding `page_bytes` of it.
+    // Copies between a sequence image's regions and host pages (to the host when `save`), from
+    // page `first_page` on, on the regions' streams, and waits for the copies. The image runs
+    // through the pages in order, each holding `page_bytes` of it.
     void copy_image(const std::vector<ImageRegion>& regions, std::span<std::byte* const> pages,
-                    std::size_t page_bytes, bool save) {
-        std::uint64_t total = 0;
-        for (const ImageRegion& region : regions) { total += region.bytes; }
+                    std::size_t page_bytes, bool save, std::size_t first_page = 0) {
+        const std::uint64_t total = region_bytes(regions);
         if (page_bytes == 0 || pages.size() < (total + page_bytes - 1) / page_bytes) {
             throw std::invalid_argument("qwen4_exp image: the pages do not hold the image");
         }
-        std::uint64_t at = 0;
+        const std::uint64_t begin = std::uint64_t(first_page) * page_bytes;
+        std::uint64_t at          = 0;
         for (const ImageRegion& region : regions) {
+            const auto held = static_cast<std::size_t>(
+                std::min<std::uint64_t>(region.bytes, begin > at ? begin - at : 0));
+            at += held;
+            if (held == region.bytes) { continue; }
             RankBinding bind(device, region.rank);
-            auto* device_bytes = static_cast<std::byte*>(region.device);
-            for (std::size_t left = region.bytes; left > 0;) {
+            auto* device_bytes = static_cast<std::byte*>(region.device) + held;
+            for (std::size_t left = region.bytes - held; left > 0;) {
                 const std::size_t in_page = std::min<std::size_t>(left, page_bytes - at % page_bytes);
                 std::byte* host           = pages[at / page_bytes] + at % page_bytes;
                 CUDA_CHECK(cudaMemcpyAsync(save ? static_cast<void*>(host) : device_bytes,
@@ -9502,14 +9602,16 @@ struct Executor::Impl {
     }
 
     SequenceImage save_image(std::uint32_t s, const SequenceSnapshot* at,
-                             std::span<std::byte* const> pages, std::size_t page_bytes) {
+                             std::span<std::byte* const> pages, std::size_t page_bytes,
+                             std::size_t first_page) {
         const SequenceState& sequence = sequences.at(s);
         if (at != nullptr && (at->layers.size() != state_count() || (mtp && at->mtp.size() != 2) ||
                               (drafter && at->ring.bytes == 0))) {
             throw std::invalid_argument("qwen4_exp image: the snapshot holds no state");
         }
         const std::uint32_t position = at != nullptr ? at->position : sequence.position;
-        copy_image(image_regions(sequence, at, position), pages, page_bytes, true);
+        copy_image(image_regions(sequence, at, position, image_blocks(position)), pages,
+                   page_bytes, true, first_page);
         return SequenceImage{.position = position,
                              .context  = at != nullptr ? at->context : sequence.context,
                              .drafter_follows = (mtp || drafter) &&
@@ -9524,9 +9626,11 @@ struct Executor::Impl {
         if (image.position > options.max_context) {
             throw std::invalid_argument("qwen4_exp image: the image does not fit the sequence");
         }
-        copy_image(image_regions(sequence, nullptr, image.position), pages, page_bytes, false);
+        copy_image(image_regions(sequence, nullptr, image.position, image_blocks(image.position)),
+                   pages, page_bytes, false);
         forget_streamed_kv(sequence);
         sequence.position    = image.position;
+        image_floors.loaded(s);
         sequence.context     = image.context;
         sequence.drafter_follows = (mtp || drafter) && image.drafter_follows;
         set_loop_cd(s, !image.loop_cd_off);
@@ -9655,6 +9759,10 @@ void Executor::forward(std::uint32_t sequence, std::span<const std::int32_t> tok
     impl_->forward(sequence, tokens, logit_rows, next, cut, state_at);
 }
 
+void Executor::add_history_span(std::uint64_t keep_free_bytes) {
+    impl_->add_history_span(keep_free_bytes);
+}
+
 bool Executor::packs_prompts() const noexcept { return impl_->span_tokens != 0; }
 
 void Executor::set_span_progress(
@@ -9711,9 +9819,18 @@ std::uint64_t Executor::image_bytes(std::uint32_t position) const {
     return impl_->image_bytes(position);
 }
 
+std::uint64_t Executor::image_stable_bytes(std::uint32_t position) const {
+    return impl_->image_stable_bytes(position);
+}
+
+std::uint32_t Executor::take_image_floor(std::uint32_t sequence) {
+    return impl_->image_floors.take(sequence);
+}
+
 SequenceImage Executor::save_image(std::uint32_t sequence, const SequenceSnapshot* at,
-                                   std::span<std::byte* const> pages, std::size_t page_bytes) {
-    return impl_->save_image(sequence, at, pages, page_bytes);
+                                   std::span<std::byte* const> pages, std::size_t page_bytes,
+                                   std::size_t first_page) {
+    return impl_->save_image(sequence, at, pages, page_bytes, first_page);
 }
 
 void Executor::load_image(std::uint32_t sequence, const SequenceImage& image,

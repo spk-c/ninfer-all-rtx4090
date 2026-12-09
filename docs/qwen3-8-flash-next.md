@@ -803,7 +803,9 @@ there as it passes, so the experts cross the bus once for both sides
 on any sequence, also when they arrive together, since a prompt that has not started prefilling
 looks for images again at its first step. An image is the paged KV and pooled keys
 of its positions, its recurrent state, and the MTP block's, about 114 MB plus 26 KiB a position in
-BF16 KV. The images live in 8 MiB pages of pinned memory that stay pinned for later images: the
+BF16 KV; `--host-cache-sharing` keeps the pages of a conversation's earlier tokens once for its
+images ([Shared pages](serving.md#shared-pages)).
+The images live in 8 MiB pages of pinned memory that stay pinned for later images: the
 pages of two images of a whole context (within a quarter of the budget) are pinned at startup.
 Once the Engine has had nothing to run for 50 ms, it pins more pages in 64 MiB chunks until the
 whole budget is pinned (on Windows and WSL2, while shared GPU memory keeps 1 GiB for later pins;
@@ -1146,6 +1148,11 @@ not.
   for eight 1,024-token chunks on the IQ1_M Coder): at startup, once the caches and the drafter are
   in, the span is the widest of eight, four and two chunks whose planes and workspace fit the
   memory then free less 1 GiB or a quarter of it, and with none, every prompt step is one chunk.
+  The experimental `NINFER_QWEN4_STREAMED_HISTORY_SPAN=1` path copies each layer's streamed KV
+  history once per span ([streamed KV](#streamed-sparse-attention-kv)). If the full grouped span
+  does not fit, startup selects the widest supported span whose planes fit the remaining device
+  budget after the normal growth reserve. Each chunk runs its experts separately. The experiment
+  uses the OS device budget where available and is off by default.
 - A prompt chunk whose rows produce no logits (each chunk before the prompt's last, and a scoring
   call's chunks before its first scored position) runs the last layer, a sparse attention layer,
   only up to its key/value and indexer-key appends. In a span, the last layer's expert calls run
