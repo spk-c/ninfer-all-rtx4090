@@ -107,8 +107,7 @@ int main() {
         const EngineOptions normalized           = normalize_engine_options(options);
         failures += check(!normalized.context_cache.enabled,
                           "a scoring Engine kept its context cache");
-        failures += check(normalized.context_cache.host_cache_sharing.has_value() &&
-                              !*normalized.context_cache.host_cache_sharing,
+        failures += check(!normalized.context_cache.host_cache_sharing,
                           "a scoring Engine left host cache sharing unresolved");
     }
 
