@@ -30,5 +30,27 @@ jobs:
         run: python3 scripts/check-website-seo.py site
       - name: Validate generated sitemaps
         run: python3 scripts/generate-website-sitemaps.py site --check
+      - name: Public sitemap HTTP checks
+        timeout-minutes: 3
+        run: |
+          set -euo pipefail
+          base=https://spk-c.github.io/ninfer-all-rtx4090/
+          for name in sitemap.xml sitemap.txt; do
+            for attempt in 1 2 3 4 5; do
+              if mime=$(curl --fail --silent --show-error --location --max-time 15 --output "$RUNNER_TEMP/$name" --write-out '%{content_type}' "$base$name") && cmp -s "site/$name" "$RUNNER_TEMP/$name"; then
+                break
+              fi
+              if [ "$attempt" = 5 ]; then
+                echo "Public $name differs from the published branch or could not be fetched"
+                exit 1
+              fi
+              sleep 10
+            done
+            case "$name:$mime" in
+              sitemap.xml:application/xml*|sitemap.xml:text/xml*|sitemap.txt:text/plain*) ;;
+              *) echo "Unexpected Content-Type for $name: $mime"; exit 1 ;;
+            esac
+            echo "PASS: $base$name ($mime)"
+          done
       - name: JavaScript syntax
         run: node --check site/site.js
