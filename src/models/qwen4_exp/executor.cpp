@@ -3576,8 +3576,19 @@ struct Executor::Impl {
     // The text model's expert layers: its stored layers.
     [[nodiscard]] std::size_t text_experts() const noexcept { return config.num_hidden_layers; }
 
-    // The layers whose experts the expert cache and the expert stream serve, by expert layer: the
-    // stored text layers (each one's first visit's plan), then the MTP block's.
+    // Whether the MTP block's experts are one of the expert layers: always but for native experts
+    // beside GGUF text experts (Unsloth's UD-Q8_K_XL: BF16 beside Q8_0), which the model keeps on
+    // the device under every placement (bind_mtp) and the block runs there.
+    [[nodiscard]] bool mtp_expert_layer() const {
+        if (!mtp) { return false; }
+        if (!mtp->layer.moe.native) { return true; }
+        return std::any_of(layers.begin(), layers.end(),
+                           [](const LayerPlan& plan) { return plan.moe.native.has_value(); });
+    }
+
+    // The layers whose experts the expert cache, the expert stream, the staged misses and the
+    // hybrid experts serve, by expert layer: the stored text layers (each one's first visit's
+    // plan), then the MTP block's (mtp_expert_layer).
     [[nodiscard]] std::vector<std::pair<const LayerPlan*, const MoeWeights*>>
     expert_layers() const {
         std::vector<std::pair<const LayerPlan*, const MoeWeights*>> out;
@@ -3585,7 +3596,7 @@ struct Executor::Impl {
             const std::size_t visit = config.loop ? config.loop->first_visit_of(i) : i;
             out.emplace_back(&layers.at(visit), &model.weights().layers[i].moe);
         }
-        if (mtp) { out.emplace_back(&mtp->layer, &model.mtp_weights()->layer.moe); }
+        if (mtp_expert_layer()) { out.emplace_back(&mtp->layer, &model.mtp_weights()->layer.moe); }
         return out;
     }
 
@@ -8682,16 +8693,16 @@ struct Executor::Impl {
         if (drafting) {
             run_moe(plan, rank, n, layers.size());
             ops::hyper_connection_write(stack, Tensor(rank.y, DType::FP32, {h, n}), inject, s);
-        } else if (!plan.dense) {
+        } else if (!plan.dense && mtp_expert_layer()) {
             route(plan, rank, n, layers.size());
         }
         record_mtp_routes(n);
     }
 
     // The MTP layer's routes for the expert cache, gathered over the passes between two target
-    // passes (beyond a chunk of them the rest go uncounted).
+    // passes (beyond a chunk of them the rest go uncounted), when the cache serves the block.
     void record_mtp_routes(std::int32_t n) {
-        if (!cache || warming || capturing_draft ||
+        if (!cache || !mtp_expert_layer() || warming || capturing_draft ||
             mtp_routes + std::uint32_t(n) > options.prefill_chunk) {
             return;
         }
