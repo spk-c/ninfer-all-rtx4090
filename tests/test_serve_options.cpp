@@ -158,7 +158,8 @@ int launch_configuration_tests() {
             } else if (entry.path().filename() == "rtx4090-qwen4-iq4xs-device.ini" ||
                        entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid.ini" ||
                        entry.path().filename() == "rtx4090-qwen4-iq4xs-device-overlay.ini" ||
-                       entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid-overlay.ini") {
+                       entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid-overlay.ini" ||
+                       entry.path().filename() == "rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini") {
                 // These measured profiles deliberately leave the artifact to the caller.
                 bool missing_model_rejected = false;
                 try {
@@ -173,7 +174,8 @@ int launch_configuration_tests() {
                 const auto options = parse({"ninfer-serve", "explicit-model.ninfer", "--config", config});
                 const auto filename = entry.path().filename().string();
                 const bool hybrid = filename.find("-hybrid") != std::string::npos;
-                const bool overlay = filename.ends_with("-overlay.ini");
+                const bool q8_v020 = filename == "rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini";
+                const bool overlay = filename.ends_with("-overlay.ini") || q8_v020;
                 failures += check(options.artifact_path == "explicit-model.ninfer" &&
                                       options.max_context == 204800 &&
                                       options.kv_cache == ninfer::KvCacheStorage::Int8Group64 &&
@@ -184,6 +186,22 @@ int launch_configuration_tests() {
                                       options.expert_residency == (hybrid ? ninfer::ExpertResidency::Host :
                                                                           ninfer::ExpertResidency::Device),
                                   "the Qwen4 profile lost its explicit model or measured settings");
+                if (q8_v020) {
+                    failures += check(options.ngram_table.path.generic_string() ==
+                                          "models/Qwen4-35B-A3B-ngram-table-Q8_0-ninfer-v3.ninfer" &&
+                                          options.ngram_table.residency == ninfer::NgramResidency::Ram &&
+                                          options.prefill_chunk == 4096 &&
+                                          options.kv_resident_positions == 32768U &&
+                                          options.context_cache.host_cache_budget_bytes == (13000ULL << 20) &&
+                                          options.speculative.draft_min_p == 0.6F &&
+                                          options.speculative.lookup_ngram == 8 &&
+                                          options.speculative.lookup_draft_tokens == 7 &&
+                                          options.enable_vision && options.vision_max_merged_tokens == 512 &&
+                                          options.default_reasoning_effort == RequestedReasoningEffort::XHigh &&
+                                          options.default_max_tokens == 16384 &&
+                                          options.cuda_graph_mode == ninfer::CudaGraphMode::On,
+                                      "the v0.1.20 Q8 profile lost its measured settings");
+                }
             } else {
                 const auto options = parse({"ninfer-serve", "--config", config});
                 failures += check(!options.artifact_path.empty(),
