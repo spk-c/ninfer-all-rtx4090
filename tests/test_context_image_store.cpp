@@ -378,13 +378,13 @@ void check_multi_victim_order() {
     store.configure(options, "multi-victim", bytes, {});
     store.pin_reserve();
     for (std::uint32_t i = 1; i <= 4; ++i) {
-        (void)store.put({TokenId(i)}, {}, PrefixReusePath::PrivateEndpoint, i,
-                        [i](auto, auto) { return Header{.position = i}; });
+        (void)store.put({TokenId(i)}, {}, PrefixReusePath::PrivateEndpoint, i, own(),
+                        [i](auto, auto, std::size_t) { return Header{.position = i}; });
     }
     const std::vector<TokenId> second{2};
     store.touch(*store.index(second, {}));
-    (void)store.put({5}, {}, PrefixReusePath::PrivateEndpoint, 5,
-                    [](auto, auto) { return Header{.position = 5}; });
+    (void)store.put({5}, {}, PrefixReusePath::PrivateEndpoint, 5, own(),
+                    [](auto, auto, std::size_t) { return Header{.position = 5}; });
     check(store.images().size() == 2 && store.host_used() == 4 * kPage &&
               store.index(second, {}).has_value() && store.images().back().header.position == 5,
           "multi-victim reclaim keeps the most recently touched image");
