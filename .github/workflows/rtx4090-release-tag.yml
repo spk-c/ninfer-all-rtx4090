@@ -25,4 +25,11 @@ jobs:
           [[ "$TAG" =~ ^rtx4090-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           revision=$(git rev-parse "refs/tags/$TAG^{commit}")
           git merge-base --is-ancestor "$revision" origin/master
-          gh workflow run rtx4090-release-matrix.yml --ref master -f tag="$TAG" -f publish=true -f warm_cache_test=false
+          # Annotated build-only tags qualify the complete matrix without
+          # creating a prerelease. A later manual dispatch may publish it.
+          publish=true
+          subject=$(git for-each-ref --format='%(contents:subject)' "refs/tags/$TAG")
+          if [[ "$(git cat-file -t "refs/tags/$TAG")" == tag && "$subject" == "BUILD-ONLY" ]]; then
+            publish=false
+          fi
+          gh workflow run rtx4090-release-matrix.yml --ref master -f tag="$TAG" -f publish="$publish" -f warm_cache_test=false
