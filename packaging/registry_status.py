@@ -61,10 +61,23 @@ def chocolatey_exact(version):
         raise ValueError("Unexpected Chocolatey package identity")
     if (fields.get("IsApproved") or "").lower() == "true":
         return "public"
-    state = (fields.get("PackageStatus") or "").lower()
-    if state in ("rejected", "failed", "withdrawn", "disabled"):
-        return "review-" + state
-    if state == "submitted":
+    state = (fields.get("PackageStatus") or "").strip().lower()
+    submission = (fields.get("PackageSubmittedStatus") or "").strip().lower()
+    terminal = {"rejected", "failed", "withdrawn", "disabled", "closed"}
+    for value in (state, submission):
+        if value in terminal:
+            return "review-" + value
+    # Waiting requires maintainer action even when a scan was exempted.
+    if submission == "waiting" or state == "waiting":
+        return "review-waiting"
+    for field in ("PackageTestResultStatus", "PackageValidationResultStatus",
+                  "PackageScanStatus"):
+        if (fields.get(field) or "").strip().lower() in {"failing", "failed"}:
+            return "review-failed"
+    if submission in {"pending", "ready", "responded", "updated"} and state in {
+            "submitted", "exempted", "pending", "ready", "responded", "updated"}:
+        return "submitted"
+    if state == "submitted" and not submission:
         return "submitted"
     return "review-unknown"
 
@@ -218,7 +231,7 @@ def main():
             f.write(f"## Distribution status — v{args.version}\n\n| Channel | Exact-version status |\n| --- | --- |\n")
             for channel, result in results.items():
                 f.write(f"| {channel} | {result} |\n")
-            f.write("\nCommunity moderation and catalog propagation are external. deferred-initial-review means the requested Chocolatey version has not been submitted; the first submission still awaits approval. Public status is not GPU qualification.\n")
+            f.write("\nCommunity moderation and catalog propagation are external. review-waiting means Chocolatey requires maintainer action; submitted is awaiting review, not public. deferred-initial-review means the requested Chocolatey version has not been submitted; the first submission still awaits approval. Public status is not GPU qualification.\n")
     if any(not accepted_status(c, results[c]) for c in args.require):
         sys.exit(1)
 

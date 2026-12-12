@@ -304,11 +304,16 @@ jobs:
         run: |
           set -euo pipefail
           status=$(python packaging/registry_status.py --version "$VERSION" --channel chocolatey --wait 120)
-          [[ "$status" == public || "$status" == submitted ]]
-      - name: Reject closed or failed moderation state
-        if: startsWith(steps.existing.outputs.status, 'review-')
-        shell: pwsh
-        run: throw 'Existing Chocolatey submission needs manual moderation review'
+          case "$status" in
+            public) echo "Chocolatey v$VERSION approved" ;;
+            submitted) echo "::notice::Chocolatey v$VERSION submitted; approval pending." ;;
+            review-waiting)
+              echo "::error::Chocolatey v$VERSION requires maintainer action: https://community.chocolatey.org/packages/ninfer-rtx4090/$VERSION"
+              exit 1 ;;
+            *)
+              echo "::error::Chocolatey v$VERSION verification failed: $status"
+              exit 1 ;;
+          esac
   winget:
     needs: prepare
     if: needs.prepare.outputs.prepared == 'true' && vars.NINFER_PUBLISH_WINGET == 'true' && (github.event_name != 'workflow_dispatch' || inputs.registry == 'all' || inputs.registry == 'winget') && (github.event_name == 'release' || github.event_name == 'schedule' || inputs.publish)

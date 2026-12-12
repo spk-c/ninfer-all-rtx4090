@@ -44,6 +44,33 @@ class RegistryTests(unittest.TestCase):
         with patch.object(registry, "request", return_value=xml.replace(b"Submitted",b"Rejected")):
             self.assertEqual(registry.status("chocolatey", "1.2.3"), "review-rejected")
 
+    def test_chocolatey_moderation_substates(self):
+        for state, submission, test, expected in (
+            ("Exempted", "Waiting", "Passing", "review-waiting"),
+            ("Submitted", "Waiting", "Passing", "review-waiting"),
+            ("Exempted", "Ready", "Passing", "submitted"),
+            ("Submitted", "Pending", "Unknown", "submitted"),
+            ("Submitted", "Responded", "Passing", "submitted"),
+            ("Submitted", "Updated", "Passing", "submitted"),
+            ("Rejected", "Ready", "Passing", "review-rejected"),
+            ("Submitted", "Ready", "Failing", "review-failed"),
+            ("Exempted", "Unexpected", "Passing", "review-unknown"),
+            ("Exempted", "", "Passing", "review-unknown"),
+        ):
+            with self.subTest(state=state, submission=submission, test=test):
+                xml = (f"<entry><Version>1.2.3</Version><IsApproved>false</IsApproved>"
+                       f"<PackageStatus>{state}</PackageStatus>"
+                       f"<PackageSubmittedStatus>{submission}</PackageSubmittedStatus>"
+                       f"<PackageTestResultStatus>{test}</PackageTestResultStatus></entry>").encode()
+                with patch.object(registry, "request", return_value=xml):
+                    result = registry.status("chocolatey", "1.2.3")
+                    self.assertEqual(result, expected)
+                    self.assertEqual(registry.accepted_status("chocolatey", result),
+                                     expected == "submitted")
+                with patch.object(registry, "request",
+                                  return_value=xml.replace(b"IsApproved>false", b"IsApproved>true")):
+                    self.assertEqual(registry.status("chocolatey", "1.2.3"), "public")
+
     def test_chocolatey_initial_review_defers_only_missing_new_version(self):
         initial = b"<entry><Version>0.1.10</Version><IsApproved>false</IsApproved><PackageStatus>Submitted</PackageStatus></entry>"
         empty = b'<feed xmlns="http://www.w3.org/2005/Atom"/>'
