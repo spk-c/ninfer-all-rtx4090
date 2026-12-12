@@ -72,6 +72,19 @@ int launch_configuration_tests() {
                           layered.admin_token == "stop-secret" &&
                           layered.device_profile == "off",
                       "a configuration file's options and artifact did not reach the server");
+    {
+        // A launch configuration file may explicitly set --max-pending-requests 0; it must
+        // survive config loading as an explicit zero (distinct from the omitted default), not be
+        // dropped or replaced by the default.
+        const auto zero_config = write("zero.ini",
+                                       "model = from-file.ninfer\n"
+                                       "max-concurrency = 4\n"
+                                       "max-pending-requests = 0\n");
+        const auto zero = parse({"ninfer-serve", "--config", zero_config});
+        failures += check(zero.max_pending_requests == 0 && zero.max_pending_requests_given &&
+                              zero.max_concurrency == 4,
+                          "a config file's explicit --max-pending-requests 0 did not survive");
+    }
     failures += check(layered.speculative.backend == ninfer::SpeculativeBackend::None &&
                           layered.speculative.draft_tokens == 0 &&
                           layered.speculative.mtp_policy == ninfer::MtpDraftPolicy::Fixed,
@@ -145,7 +158,8 @@ int launch_configuration_tests() {
             } else if (entry.path().filename() == "rtx4090-qwen4-iq4xs-device.ini" ||
                        entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid.ini" ||
                        entry.path().filename() == "rtx4090-qwen4-iq4xs-device-overlay.ini" ||
-                       entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid-overlay.ini") {
+                       entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid-overlay.ini" ||
+                       entry.path().filename() == "rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini") {
                 // These measured profiles deliberately leave the artifact to the caller.
                 bool missing_model_rejected = false;
                 try {
@@ -160,7 +174,8 @@ int launch_configuration_tests() {
                 const auto options = parse({"ninfer-serve", "explicit-model.ninfer", "--config", config});
                 const auto filename = entry.path().filename().string();
                 const bool hybrid = filename.find("-hybrid") != std::string::npos;
-                const bool overlay = filename.ends_with("-overlay.ini");
+                const bool q8_v020 = filename == "rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini";
+                const bool overlay = filename.ends_with("-overlay.ini") || q8_v020;
                 failures += check(options.artifact_path == "explicit-model.ninfer" &&
                                       options.max_context == 204800 &&
                                       options.kv_cache == ninfer::KvCacheStorage::Int8Group64 &&
@@ -171,6 +186,22 @@ int launch_configuration_tests() {
                                       options.expert_residency == (hybrid ? ninfer::ExpertResidency::Host :
                                                                           ninfer::ExpertResidency::Device),
                                   "the Qwen4 profile lost its explicit model or measured settings");
+                if (q8_v020) {
+                    failures += check(options.ngram_table.path.generic_string() ==
+                                          "models/Qwen4-35B-A3B-ngram-table-Q8_0-ninfer-v3.ninfer" &&
+                                          options.ngram_table.residency == ninfer::NgramResidency::Ram &&
+                                          options.prefill_chunk == 4096 &&
+                                          options.kv_resident_positions == 32768U &&
+                                          options.context_cache.host_cache_budget_bytes == (13000ULL << 20) &&
+                                          options.speculative.draft_min_p == 0.6F &&
+                                          options.speculative.lookup_ngram == 8 &&
+                                          options.speculative.lookup_draft_tokens == 7 &&
+                                          options.enable_vision && options.vision_max_merged_tokens == 512 &&
+                                          options.default_reasoning_effort == RequestedReasoningEffort::XHigh &&
+                                          options.default_max_tokens == 16384 &&
+                                          options.cuda_graph_mode == ninfer::CudaGraphMode::On,
+                                      "the v0.1.20 Q8 profile lost its measured settings");
+                }
             } else {
                 const auto options = parse({"ninfer-serve", "--config", config});
                 failures += check(!options.artifact_path.empty(),
@@ -430,6 +461,32 @@ int main() {
             try { (void)parse({"ninfer-serve", "model.ninfer", "--max-concurrency", value}); }
             catch (const std::invalid_argument&) { rejected = true; }
             failures += check(rejected, "server accepted an invalid --max-concurrency");
+        }
+    }
+    // --max-pending-requests regression matrix: explicit zero disables extra admissions beyond
+    // --max-concurrency, omitted keeps the default, and invalid values are rejected, never
+    // silently replaced by zero or the default.
+    {
+        const auto plain = parse({"ninfer-serve", "model.ninfer"});
+        failures += check(plain.max_pending_requests == 16 && plain.max_pending_requests_given ==
+                              false,
+                          "omitted --max-pending-requests did not keep the default");
+        const auto zero = parse(
+            {"ninfer-serve", "model.ninfer", "--max-concurrency", "4", "--max-pending-requests",
+             "0"});
+        failures += check(zero.max_pending_requests == 0 && zero.max_pending_requests_given &&
+                              zero.max_concurrency == 4,
+                          "explicit --max-pending-requests 0 did not survive parsing");
+        const auto positive = parse({"ninfer-serve", "model.ninfer", "--max-concurrency", "4",
+                                     "--max-pending-requests", "8"});
+        failures += check(positive.max_pending_requests == 8 && positive.max_pending_requests_given,
+                          "a positive --max-pending-requests did not survive parsing");
+        for (const auto* value : {"-1", "not-a-number", "1.5", "4294967296", ""}) {
+            bool rejected = false;
+            try {
+                (void)parse({"ninfer-serve", "model.ninfer", "--max-pending-requests", value});
+            } catch (const std::invalid_argument&) { rejected = true; }
+            failures += check(rejected, "server accepted an invalid --max-pending-requests value");
         }
     }
     failures += check(parse({"ninfer-serve", "model.ninfer"}).speculative.automatic &&
@@ -1087,6 +1144,19 @@ int main() {
             {"ninfer-serve", "model.ninfer", "--host-cache-mib", "64", "--host-kv-mib", "64"});
     } catch (const std::invalid_argument&) { budget_with_host_kv_rejected = true; }
     failures += check(budget_with_host_kv_rejected, "host cache budget accepted --host-kv-mib");
+    failures += check(
+        !host_cache_budget.context_cache.host_cache_sharing &&
+            parse({"ninfer-serve", "model.ninfer", "--host-cache-sharing"})
+                .context_cache.host_cache_sharing &&
+            !parse({"ninfer-serve", "model.ninfer", "--host-cache-sharing",
+                    "--no-host-cache-sharing"})
+                 .context_cache.host_cache_sharing,
+        "--host-cache-sharing did not reach serving options");
+    bool disabled_sharing_rejected = false;
+    try {
+        (void)parse({"ninfer-serve", "model.ninfer", "--no-prefix-reuse", "--host-cache-sharing"});
+    } catch (const std::invalid_argument&) { disabled_sharing_rejected = true; }
+    failures += check(disabled_sharing_rejected, "--no-prefix-reuse accepted --host-cache-sharing");
     const ServeOptions automatic_host_cache =
         parse({"ninfer-serve", "model.ninfer", "--host-cache-mib", "auto",
                "--host-cache-reserve-mib", "4096", "--host-cache-max-mib", "16384",
@@ -1726,6 +1796,7 @@ int main() {
                                         "--gumbel-sampling",
                                         "--host",
                                         "--host-cache-mib",
+                                        "--host-cache-sharing",
                                         "--host-kv-mib",
                                         "--host-state-slots",
                                         "--kv-capacity",

@@ -7,6 +7,7 @@
 #include "core/device_wait.h"
 #include "core/host_pages.h"
 #include "core/file_read_error.h"
+#include "core/mapped_host_copy.h"
 #include "core/nvtx.h"
 #include "core/pinned_memory.h"
 #include "core/startup.h"
@@ -38,6 +39,7 @@
 #include "runtime/engine/host_memory.h"
 #include "runtime/engine/pinned_block.h"
 #include "runtime/engine/model_instance.h"
+#include "runtime/engine/prefill_pacing.h"
 #include "text/structured_output.h"
 
 #include <cuda_bf16.h>
@@ -193,9 +195,8 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
     const auto text = models::qwen4_exp::parse_text_config(reader.directory(), options.loop_depth);
     // Qwen3.8-Flash-Next, Qwen4-35B-A3B or dense Qwen4, in messages.
     const std::string family = models::qwen4_exp::family_name(text);
-    if (options.prefill_stall_budget_ms != 0) {
-        throw std::invalid_argument(family + " sizes its own prefill steps; "
-                                    "--prefill-stall-budget-ms applies to Qwen3.5-family models");
+    if (options.prefill_stall_budget_ms > kMaximumPrefillStallBudgetMs) {
+        throw std::invalid_argument("prefill_stall_budget_ms must be in [0,60000]");
     }
     if (options.lm_head_q4 || options.lm_head_q6 || options.embedding_q4 || options.embedding_q6) {
         // The Qwen3.5-family loader applies these trades; this family loads its head and token
@@ -470,6 +471,7 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
     executor.hybrid_experts = options.hybrid_experts;
     executor.vision_max_merged_tokens = options.vision_max_merged_tokens;
     executor.kv_cache                 = options.kv_cache;
+    executor.image_blocks             = options.context_cache.host_cache_sharing;
     // Host and disk experts trade device KV for expert slots by default; device experts stream it
     // only where every position's KV would crowd the device (on an RTX 3090, A3B's 262,144
     // positions with the MTP block, which keeping them resident does not fit).
@@ -521,6 +523,7 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
         // With --expert-cache-mib auto, what startup left free beyond a margin becomes expert
         // slots; an explicit size is the cache's size.
         if (!options.expert_cache_bytes) { instance->executor->grow_expert_cache(kGrowthMargin); }
+        instance->executor->add_history_span(kGrowthMargin);
         warm.complete();
     }
     instance->free_after_weights = free_after_weights;
@@ -949,6 +952,7 @@ struct Qwen4ExpCore::Impl {
     // chunk's worth of prompt while others decode.
     double decode_run = 0;
     std::uint32_t decode_rounds_per_prefill = 1;
+    PrefillPacing prefill_pacing;
 
     // Head-device sampling planes, a row per slot; with structured output the grammars' token
     // bitmasks too. The host side is staged in pinned memory: configs, positions, sampled tokens.
@@ -985,14 +989,15 @@ struct Qwen4ExpCore::Impl {
     // The pages stay pinned once the store has needed them: pinning is slow where the experts and
     // the page cache fill the host's memory (1.1 s for the image of a 32K-token prompt on an RTX
     // 4090 host, while the next prompt waited; pageable memory faulted in as slowly, and huge
-    // pages took minutes), so later images reuse the pages of those the store let go. Startup
-    // pins a reserve; while the worker has nothing to run, the store pins more a chunk at a time,
-    // up to its budget (pin_ahead), so later requests seldom pin their own. Pinning starts once
-    // the worker has been idle for the grace period, so a client that sends its next request at
-    // once does not wait. On Windows and WSL2 the budget keeps only what shared GPU memory has
-    // room for (pin_reserve), and the pins leave some of it for the process's later ones.
+    // pages took minutes), so later images reuse the pages of those the store let go. On native
+    // Linux, startup pins a reserve and the idle worker pins more a chunk at a time, up to the
+    // budget. The worker waits a grace period before pinning so an immediate request can run.
+    // On Windows and WSL2, only images pin pages and the store keeps room in shared GPU memory
+    // for the process's later pins.
     using Store = ContextImageStore<models::qwen4_exp::SequenceImage, FlashNextImageHeader>;
     Store store;
+    // Each sequence's host pages that its state still holds (--host-cache-sharing).
+    std::vector<Store::Lineage> lineages;
     // The host images' budget bytes that could not be pinned at startup (pin_reserve).
     std::uint64_t host_refused = 0;
     // Session slots (session_slots.h).
@@ -1028,7 +1033,10 @@ struct Qwen4ExpCore::Impl {
           decode_rounds_per_prefill(
               options.decode_rounds_per_prefill != 0
                   ? options.decode_rounds_per_prefill
-                  : std::max<std::uint32_t>(1, i.executor->options().prefill_chunk / 64)) {
+                  : std::max<std::uint32_t>(1, i.executor->options().prefill_chunk / 64)),
+          prefill_pacing(options.prefill_stall_budget_ms,
+                         options.prefill_stall_round_budget.value_or(false),
+                         generic_context_machine_cost_model()) {
         if (drafts > 0 && options.speculative.mtp_policy == MtpDraftPolicy::Adaptive) {
             mtp_controller.emplace();
             mtp_controller->reset(drafts, 1);
@@ -1109,6 +1117,9 @@ struct Qwen4ExpCore::Impl {
         }
         sample_workspace                 = std::make_unique<WorkspaceArena>(workspace);
         const ContextCacheOptions& cache = options.context_cache;
+        // WDDM charges pinned host memory to each adapter. Leave unused image pages unpinned
+        // there so startup, warm-up and the first request can use that memory.
+        const bool pin_images_ahead = !serialized_copy_queue();
         if (reuse_prefixes) {
             // An automatic budget is sized here, once the experts are pinned.
             const ContextCacheOptions sized = resolve_auto_host_cache_now(
@@ -1124,13 +1135,18 @@ struct Qwen4ExpCore::Impl {
             // the memory, the store pins its pages as it needs them.
             const std::uint64_t image_reserve =
                 Store::page_rounded(i.executor->image_bytes(max_context));
-            const std::uint64_t reserve = 2 * std::min(image_reserve, budget / 8);
+            const std::uint64_t reserve = pin_images_ahead ? 2 * std::min(image_reserve, budget / 8) : 0;
             const std::string profile = profile_name(options);
             auto* executor            = i.executor.get();
             store.configure(
-                context_image_store_options(cache, budget, reserve, profile, device), profile,
+                context_image_store_options(cache, budget, reserve, profile, device,
+                                            [executor](std::uint32_t position) {
+                                                return executor->image_stable_bytes(position);
+                                            }),
+                profile,
                 [executor](std::uint32_t position) { return executor->image_bytes(position); },
                 {});
+            lineages.resize(slots.size());
             host_refused = store.pin_reserve();
             cache_file     = cache.hybrid.persistent_file;
             cache_identity = cache.hybrid.persistent_identity;
@@ -1140,10 +1156,10 @@ struct Qwen4ExpCore::Impl {
         }
         i.executor->set_span_progress(
             [this](std::uint32_t done, std::uint32_t layers) { count_span(done, layers); });
-        worker = std::thread([this] {
+        worker = std::thread([this, pin_images_ahead] {
             const DeviceWaitWatch watched(device, "Qwen4-family worker");
             device.bind_to_current_thread();
-            loop();
+            loop(pin_images_ahead);
         });
     }
 
@@ -1311,14 +1327,14 @@ struct Qwen4ExpCore::Impl {
         queue_cv.notify_all();
     }
 
-    void loop() {
+    void loop(bool pin_images_ahead) {
         for (;;) {
             {
                 std::unique_lock lock(queue_mutex);
                 const auto ready = [&] {
                     return stopping || !pending.empty() || any_active() || session.tasks.pending();
                 };
-                if (!ready() && store.pins_ahead() &&
+                if (!ready() && pin_images_ahead && store.pins_ahead() &&
                     !queue_cv.wait_for(lock, kPinAheadGrace, ready)) {
                     lock.unlock();
                     store.pin_ahead();
@@ -1599,7 +1615,8 @@ struct Qwen4ExpCore::Impl {
                    std::to_string(std::bit_cast<std::uint32_t>(run->cd_omega)) +
                    (run->cd_reference_first ? "f" : "p");
         }
-        return "qwen4_exp-image2-" + id + loop + "-kv" +
+        return std::string("qwen4_exp-image3-") +
+               (options.context_cache.host_cache_sharing ? "blocks-" : "") + id + loop + "-kv" +
                std::to_string(static_cast<int>(options.kv_cache)) +
                (options.speculative.backend == SpeculativeBackend::DFlash2 ? "-dflash2" : "") +
                (instance.model->dspine() != nullptr
@@ -1669,6 +1686,7 @@ struct Qwen4ExpCore::Impl {
         auto& executor      = *instance.executor;
         const auto position = at != nullptr ? at->position : executor.position(s);
         if (position != tokens.size()) { return; } // the state holds other tokens
+        store.trim(lineages[s], executor.take_image_floor(s));
         if (media.empty() && min_store_gain() != 0) {
             const bool loop_cd_off = at != nullptr ? at->loop_cd_off : executor.loop_cd_off(s);
             const bool can_draft = at != nullptr ? at->drafter_follows : executor.can_draft(s);
@@ -1692,9 +1710,9 @@ struct Qwen4ExpCore::Impl {
         // telemetry's state d2h seconds a measurement instead of a zero.
         const auto store_started = Clock::now();
         const auto bytes = store.put(
-            tokens, media, path, position,
-            [&](std::span<std::byte* const> pages, std::size_t page_bytes) {
-                return executor.save_image(s, at, pages, page_bytes);
+            tokens, media, path, position, lineages[s],
+            [&](std::span<std::byte* const> pages, std::size_t page_bytes, std::size_t first) {
+                return executor.save_image(s, at, pages, page_bytes, first);
             });
         const double store_seconds =
             std::chrono::duration<double>(Clock::now() - store_started).count();
@@ -1729,7 +1747,7 @@ struct Qwen4ExpCore::Impl {
         // Mirror of the store's timing: the load moves the image back into device memory.
         const auto load_started = Clock::now();
         const auto bytes = store.load(
-            tokens, media,
+            tokens, media, lineages[s],
             [&](const models::qwen4_exp::SequenceImage& header, std::span<std::byte* const> pages,
                 std::size_t page_bytes) { executor.load_image(s, header, pages, page_bytes); });
         const double load_seconds =
@@ -2017,13 +2035,39 @@ struct Qwen4ExpCore::Impl {
     struct PromptStep {
         std::uint32_t tokens = 0;
         std::uint32_t cut    = 0;
+        std::uint32_t deferred = 0;
     };
+
+    [[nodiscard]] bool has_decode_peer(const Request& request) const {
+        return std::any_of(slots.begin(), slots.end(), [&](const Slot& other) {
+            return other.request && other.request.get() != &request && other.request->decoding;
+        });
+    }
+
+    [[nodiscard]] bool paces_prompt(const Request& request) const {
+        return prefill_pacing.enabled() && plain_prompt(request) && has_decode_peer(request);
+    }
+
+    [[nodiscard]] PromptStep prompt_step(const Request& request, bool cuts) const {
+        PromptStep step = planned_prompt_step(request, cuts);
+        if (paces_prompt(request)) {
+            const auto cap = prefill_pacing.step_cap(request.prefilled, step.tokens);
+            if (cap != 0) {
+                step.deferred = step.tokens - cap;
+                step.tokens   = cap;
+                // A frontier at the new endpoint is saved by end_prefill, like any other
+                // frontier that ends a step.
+                if (step.cut >= request.prefilled + cap) { step.cut = 0; }
+            }
+        }
+        return step;
+    }
 
     // The request's next prefill step: a span where the executor has them, else a chunk. A span
     // is one step, which with the experts off the GPU lasts seconds, and the requests that are
     // decoding wait for all of it: while any decodes, a step is two chunks at most. With `cuts`
     // a span may pass a shared frontier (a step that runs alone).
-    [[nodiscard]] PromptStep prompt_step(const Request& r, bool cuts) const {
+    [[nodiscard]] PromptStep planned_prompt_step(const Request& r, bool cuts) const {
         const auto& executor             = *instance.executor;
         const auto prompt_n              = static_cast<std::uint32_t>(r.prompt_tokens.size());
         if (r.branches && r.prefilled == prompt_n) {
@@ -2054,11 +2098,7 @@ struct Qwen4ExpCore::Impl {
         }
         const std::uint32_t chunk_tokens = executor.options().prefill_chunk;
         std::uint32_t step               = executor.prompt_step();
-        const bool peers_decoding =
-            std::any_of(slots.begin(), slots.end(), [&](const Slot& other) {
-                return other.request && other.request.get() != &r && other.request->decoding;
-            });
-        if (peers_decoding) { step = std::min(step, kPeerSpanChunks * chunk_tokens); }
+        if (has_decode_peer(r)) { step = std::min(step, kPeerSpanChunks * chunk_tokens); }
         if (frontier != 0 && frontier < until) {
             // A span goes on past the frontier with the chunks the steps from there would run
             // (to `after`, or whole chunks), so that the experts cross the bus once for both
@@ -2513,11 +2553,22 @@ struct Qwen4ExpCore::Impl {
         }
         const std::uint32_t state_at =
             prefill_state_at(r, step.cut != 0 ? step.cut : r.prefilled);
+        const bool paced = paces_prompt(r);
+        const auto started = paced ? Clock::now() : Clock::time_point{};
         // Only the prompt's last step leaves logits (end_prefill samples them).
         {
             const SpanSharesScope shares(span_shares, {{&r, r.prefilled, n}});
             executor.forward(r.slot, prompt.subspan(r.prefilled, n),
                              r.prefilled + n < prompt_n ? 0 : 1, next, cut, state_at);
+        }
+        if (paced) {
+            device.synchronize();
+            prefill_pacing.step_done(r.prefilled, n, elapsed_ns(started, Clock::now()));
+            if (step.deferred != 0) {
+                const std::lock_guard lock(stats_mutex);
+                ++stats.paced_prefill_steps;
+                stats.paced_prefill_deferred_tokens += step.deferred;
+            }
         }
         end_prefill(request, n, 0, 1, step.cut);
     }
@@ -2537,8 +2588,9 @@ struct Qwen4ExpCore::Impl {
         auto& executor = *instance.executor;
         const std::optional<PromptStep> lead_step = begin_prefill(lead, true);
         if (!lead_step) { return 0; }
-        // A step that passes a frontier runs alone, its state there kept in the slot's snapshot.
-        if (lead_step->cut != 0) {
+        // A step that passes a frontier keeps its snapshot. A paced step runs alone so peers'
+        // prefill work cannot consume the decode stall budget.
+        if (lead_step->cut != 0 || paces_prompt(*lead)) {
             feed_prompt(lead, *lead_step);
             return lead_step->tokens;
         }
@@ -3275,11 +3327,15 @@ struct Qwen4ExpCore::Impl {
         }
         if (!batch.empty()) { plain_step(batch); }
         if (!speculative.empty()) { speculative_round(speculative); }
+        const auto finished = Clock::now();
+        if (prefill_pacing.round_budget()) {
+            prefill_pacing.round_done(elapsed_ns(start, finished));
+        }
         {
             std::lock_guard lock(stats_mutex);
             stats.decode_rounds += 1;
             stats.decode_row_rounds += batch.size() + alone.size() + speculative.size();
-            stats.decode_seconds_total += seconds(start, Clock::now());
+            stats.decode_seconds_total += seconds(start, finished);
         }
         std::uint64_t fed = 0;
         for (const auto& [request, position] : fed_from) {

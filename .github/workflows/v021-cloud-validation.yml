@@ -1,0 +1,28 @@
+name: v0.1.21 cloud validation
+on:
+  push:
+    branches: ['integrate/v021-cloud-matrix-20261211']
+permissions:
+  contents: read
+concurrency:
+  group: v021-cloud-validation-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  linux:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090'
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ['12.9.2', '13.4.3']
+    uses: ./.github/workflows/ci-cuda-sm89.yml
+    with:
+      cuda: ${{ matrix.cuda }}
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}
+  windows-compat:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090'
+    uses: ./.github/workflows/sm89-experimental-windows.yml
+    with:
+      cuda: '12.9.2'
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}

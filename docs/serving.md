@@ -2738,13 +2738,13 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--kv-headroom-mib N` | device memory in MiB that `--kv-capacity auto` leaves free after sizing the KV pool; requires `auto`. `--vram-headroom-mib` is accepted as an alias | `1024` |
 | `--kv-host-mib N\|auto` | Qwen3.5 family on one device under Linux: continue the KV pool into N MiB of pinned host memory that the GPU reads in place, exact but slower for the part of a context there ([KV host tier](cli.md#kv-host-tier)); `auto` sizes it for every request to reach `--max-context` | `0` (off) |
 | `--max-concurrency N\|auto` | maximum admitted requests, `1..64`; `auto` admits as many as fit once the weights are loaded, each with its recurrent state and one `--max-context` KV window (with an explicit `--kv-capacity`, as many as its pages hold whole windows), and logs the count with each request's state and KV. With `--spec mtp` up to 64: a round of more than 8 requests decodes without drafts (a Qwen3.5-core model runs MTP over each request's new token, so it keeps pace) and drafting resumes once 8 or fewer remain; with a block drafter (`dflash`, `dflash2`, `dspark`, `dspine`), at most 8 (`auto` stops there); Gemma 4, Flint, DeepSeek-V4.1, Hy4-Flash, Inkling 2 and Qwen3.8-Flash-Next refuse `auto` | `1` |
-| `--max-pending-requests N` | additional requests allowed to wait for admission | `max(16, --max-concurrency)` |
+| `--max-pending-requests N` | additional requests allowed to wait for admission; `0` refuses a request past `--max-concurrency` at once ([no waiting requests](#no-waiting-requests)) | `max(16, --max-concurrency)` |
 | `--pending-timeout-ms N` | maximum preparation-plus-admission wait | `600000` |
 | `--recover-invariant-failures` | a broken internal invariant in the Engine worker fails the active and materializing requests and leaves the waiting ones queued, as recovery from out of memory does, instead of failing the Engine; eight consecutive recoveries without a completed unit still fail it | off |
 | `--prefill-chunk N` | text-prefill chunk; with an `int8` or `rk*` KV cache a Qwen3.5-core model runs the nearby multiple of 128 that best fills the GPU's prompt-attention waves, up to 256 tokens more (see [device profiles](device-profiles.md)) | `1024`; `4096` for native MoE experts in host memory or files; `2048` for Qwen3.8-Flash-Next with `--tensor-parallel` when every device has room ([prompt pieces](maintainer/pipeline-stages.md#tensor-parallelism-of-qwen38-flash-next)); `2048` for DeepSeek-V4.1, which takes at most `4096` and a narrower chunk where the card lacks room ([its prompt chunks](deepseek-v41.md#prompt-spans)) |
 | `--prefill-tail exact\|full\|N` | DeepSeek-V4.1: the prompt rows that blocks 21 to 39, which keep no compressed cache, run: `exact` runs those the kept state and the last token's logits depend on, from the prompt chunk at or below them, so the output is `full`'s; `full` runs every row; `N` (at least 128) runs the last `N` rows before each kept state, a lossy mode: the output changes ([the prefill tail](deepseek-v41.md#the-prefill-tail)) | `exact` |
 | `--decode-rounds-per-prefill N` | Decode rounds that run before each prefill chunk while other requests generate, so a long prompt does not leave them one token per chunk; proportionally fewer, at least one, before a shorter prefill unit, so a short prompt gets in after one round; `1` alternates strictly, a larger value keeps streams responsive and makes the prompt finish later. Qwen3.8-Flash-Next counts a speculative round as the tokens its requests fed on average | `0` (`--prefill-chunk` / 64) |
-| `--prefill-stall-budget-ms N\|round` | While other requests generate, cut each prefill step to the largest multiple of 128 tokens, at least 512, that the prefill cost model predicts to take at most N ms; the model's costs are scaled by the ratio of observed to predicted step times. Every token of the other streams then waits about N ms instead of a whole chunk, and the new prompt prefills slower; a lone prompt keeps the whole chunk. `round` takes the decode rounds' measured time as the budget and cuts down to 256 tokens, so a stream waits for one decode round and one step of at least 256 prompt tokens ([measured](#execution-behavior)). Qwen3.5-family models only | `round` past `--max-concurrency 8`, else `0` (off) |
+| `--prefill-stall-budget-ms N\|round` | While other requests generate, cut each prefill step to the largest multiple of 128 tokens, at least 512, that the prefill cost model predicts to take at most N ms. Observed step times scale the model. `round` uses measured decode round time and allows steps down to 256 tokens. A lone prompt keeps its planned step. The Flash-Next family applies the option to unbranched text prompts and keeps the configured prefill allocation ceiling. See [execution behavior](#execution-behavior). | Qwen3.5 family: `round` past `--max-concurrency 8`, else `0` (off). Flash-Next family: `0` (off). |
 | `--fast-prefill-kernel` | prefill an `int8` or `rk*` KV cache with the fast prompt-attention kernel (FP16 PV accumulation per 64-key tile), an `fp8` cache with its in-register dequant kernel, and, on Blackwell, an `nvfp4` cache past 2048 visible keys with its fast kernel (QK on block-scaled FP4 Tensor Cores); a small perplexity cost (see [perplexity](perplexity.md)). Without the flag the [device profile](device-profiles.md)'s `attn_prompt_fast` decides for the `int8`/`rk*` and `nvfp4` caches, and the built-in profiles turn the kernel on where it measured faster; the `fp8` cache never takes the fast kernel from the profile, because that key was measured on the INT8-family kernel only and the fast kernel changes the output, so a default `--kv-dtype fp8` run keeps the standard kernel and the flag (or `NINFER_PROMPT_FAST=1` for diagnosis) is the only route to it | the device profile for the `int8`/`rk*` and `nvfp4` caches; the standard kernel for `fp8` |
 | `--log-stats-interval-ms N` | aggregate throughput report interval; `0` disables it | `5000` |
 | `--log-colours on\|off` | `on` colours the console log's levels and gives every statistic of the operational lines a stable colour; `off` keeps the log plain; a redirected stderr is always plain | levels coloured on a console |
@@ -2872,6 +2872,7 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--host-cache-reserve-mib N` | with `--host-cache-mib auto`: host memory left free for what grows after startup (request buffers, the response store, graph instantiation) | `3072` |
 | `--host-cache-max-mib N` | with `--host-cache-mib auto`: the largest budget it may choose, for a host whose memory other processes share | none |
 | `--host-cache-percent N` | with `--host-cache-mib auto`: the largest budget as a percentage (1..100) of the machine's memory (physical, or the lower cgroup limit) | none |
+| `--host-cache-sharing` | every family but Qwen3.5's core: later host images of a conversation share the pages of the prefix an earlier one saved ([Shared pages](#shared-pages)); a Qwen3.5-core model refuses it, since its cache shares KV blocks already | off |
 | `--max-private-continuations N` | private continuation descriptor capacity | `2 * max-concurrency` |
 | `--max-shared-prefixes N` | Engine-wide shared stable-prefix descriptor capacity | `max(max-concurrency, 7)` |
 | `--max-long-anchors-per-continuation N` | private long-anchor limit per continuation; with `--auto-long-anchors`, `--host-cache-mib` raises it within the state inventory it funds and never lowers it | `2`, `4` with `--auto-long-anchors` |
@@ -3335,6 +3336,43 @@ image where the last message ends and its snapshot where the prompt ends. Beyond
 - **Session slots.** `POST /slots/{id}` saves and restores a sequence's session through the same
   images ([Slots](#slots)).
 
+#### Shared pages
+
+Without `--host-cache-sharing` every image is a whole copy, so a conversation whose sequence other
+requests take between its turns keeps its first tokens' KV once a turn. With it an image starts
+with the append-only KV of its whole 1,024-token blocks, block after block, and a later image of
+the same conversation takes the 8 MiB pages that such blocks fill from the earlier image and copies
+only what follows: the new blocks, the part of the last page, and the state that every token
+changes (recurrent state, sliding-window rings, the drafter's). A page goes back to the pool with
+the last image that holds it.
+
+Two images share a page only where one sequence wrote it, or loaded it from the other image:
+conversations that only start with the same tokens keep their own copies, and after an edited or
+regenerated turn the images share the pages before it. The prefix cache file holds a shared page
+once and shares it again when it is read back; the disk tier's and the slots' files hold whole
+images. Images written with and without the option do not load into each other. A resumed prompt
+continues from the same bytes either way.
+
+Two chats that took turns on one sequence, with a 12 GiB budget on an RTX 3090 (DeepSeek-V4.1
+without its Engram table): the images' host memory after five turns of each chat, and the prefix
+cache file after 18 requests, the later ones also on a branch of one chat.
+
+| Model | Tokens a chat | Images, off | Images, on | File, off | File, on |
+|---|---:|---:|---:|---:|---:|
+| Qwen4-35B-A3B UD-IQ1_S, `int8` KV | 17.7K | 5.16 GiB | 2.54 GiB | 12.36 GB | 4.48 GB |
+| Flint UD-Q4_K_XL, host experts | 10.8K | 3.87 GiB | 1.62 GiB | 11.23 GB | 3.33 GB |
+| Gemma 4 26B-A4B | 17.4K | 8.17 GiB | 6.12 GiB | 12.46 GB | 11.43 GB |
+| Inkling 2 Mini UD-IQ4_XS | 11.5K | 9.42 GiB | 6.73 GiB | 12.37 GB | 12.59 GB |
+| DeepSeek-V4.1-Flash Coder IQ2_XXS, host experts | 10.8K | 0.25 GiB | 0.24 GiB | 0.49 GB | 0.37 GB |
+
+By the 18th request Gemma 4 and Inkling 2 had dropped images for the budget without the option and
+none with it. They gain less because their sliding-window rings are not shared, and DeepSeek-V4.1
+because its images are a few pages long. Answers and cached tokens were the same with and without
+the option in every request, also after a restart through the file. The 18 requests took 19.4 s
+without it and 15.7 s with it on Qwen4-35B-A3B, 12.2 and 11.9 s on Gemma 4, 18.1 and 17.8 s on
+Inkling 2, 100.0 and 100.1 s on DeepSeek-V4.1 (one run each), and 13.1 and 12.7 to 12.8 s on Flint
+(two runs).
+
 A prompt resumed from an image read back from the disk tier, the prefix cache file or a slot file
 gets the same greedy tokens and log probabilities as one resumed from the image the live server
 kept (Inkling 2, four questions after a restart, each way).
@@ -3396,7 +3434,17 @@ CPU/media preparation and completed model results whose response has not yet bee
 capacity returns HTTP 429 with code `server_overloaded`. Token-count requests (Anthropic
 `count_tokens`, Responses `input_tokens`) run the same preparation without generating; a separate
 capacity of the same size bounds how many run at once, and beyond it they are rejected as
-overloaded, as generation requests are. The absolute
+overloaded, as generation requests are. The absolute `--pending-timeout-ms` deadline starts before
+preparation, covers media acquisition and Engine FIFO waiting, and returns HTTP 503 with code
+`request_queue_timeout` if admission does not occur in time. Setting `--max-pending-requests 0`
+collapses both capacities to exactly `--max-concurrency`: it admits that many and immediately
+rejects the next eligible request with 429 / `server_overloaded`, so a saturated engine never
+accepts a request that would wait in its queue. An omitted flag is unchanged (the
+`max(16, --max-concurrency)` default) and a positive value is unchanged. There is no admission ETA
+or unbounded overflow queue. Because there is no preemption, a queued request waits out the
+generations ahead of it, so the deadline has to be scaled to the longest response the deployment
+allows rather than to a connection timeout: at C1 on an RTX 3090 a single 6,500-token response
+occupies the engine for about 106 seconds. The 600,000 ms default admits a
 `--pending-timeout-ms` deadline starts before preparation, covers media acquisition and Engine FIFO
 waiting, and returns HTTP 503 with code `request_queue_timeout` if admission does not occur in time.
 There is no admission ETA or unbounded overflow queue. Because there is no preemption, a queued
@@ -3485,6 +3533,22 @@ the remaining output (4096 tokens, or `--prefill-chunk` when larger) and extends
 decode-round boundary, so a client that asks for far more output than it generates does not hold
 the prefix cache out of the pool. When the pool cannot extend the window, idle retained cache
 owners are released least recently used first; if that is not enough, a request is parked.
+
+### No waiting requests
+
+`--max-pending-requests 0` makes the capacity for generation requests, and the separate one for token
+counts, `--max-concurrency`. While that many requests hold capacity, the next one gets
+`server_overloaded` at once (HTTP 429, or 529 on Anthropic endpoints), so a router in front of
+several servers can send it to another one.
+
+- An accepted request can still wait in the Engine, up to `--pending-timeout-ms`: behind another
+  request's prefill, or until the KV pool has room for it beside the running ones.
+- A request holds its capacity during CPU and media preparation and until its response is sent. A
+  client that opens its next connection as soon as it reads `[DONE]` can, rarely, be refused.
+- Some requests take capacity for up to `--max-concurrency` Engine requests at a time: decisions with
+  media or with `reasoning_margin`, and a rerank or decision that does not run as one branched read,
+  as on a Qwen3.5-core model split into pipeline stages. Beside other traffic they can be refused
+  after part of their work has run. Send them to a server that has a waiting queue.
 
 ### Parking
 
