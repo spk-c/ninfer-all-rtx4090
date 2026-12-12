@@ -87,7 +87,7 @@ for windows_script in "$root"/*.bat "$root"/*.ps1; do
     # Native Windows builds, launch profiles and portable package validation.
     benchmark-rtx4090.ps1|build-rtx4090.ps1|compare-rtx4090-sfu.ps1|\
     Start-RTX4090-Huihui-Optimized.ps1|optimize-rtx4090.ps1|\
-    publish-rtx4090-windows-release.ps1|test-rtx4090-release-smoke.ps1) continue ;;
+    publish-rtx4090-windows-release.ps1|test-rtx4090-release-smoke.ps1|windows-release-identity.ps1) continue ;;
     # Windows benchmark/profiling harnesses for exact native SM89 artifacts.
     ab-sm89-factorial.ps1|ab-sm89-flat-graphs.ps1|ab-sm89-long-context.ps1|\
     bench-sm89-bonsai25.ps1|compare-upstream-rtx4090.ps1|\
