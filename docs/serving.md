@@ -2239,7 +2239,7 @@ An `input_text`, `input_image`, or tool-result part may carry
 boundaries; they affect reuse opportunities, not prompt identity or output semantics. String
 message status/phase metadata is accepted but has no Qwen prompt representation.
 
-`input_file`, `input_audio`, image `file_id`, 
+`input_file`, `input_audio`, image `file_id`,
 partial tool Items, and other Item/content types are not supported. HTTP media URLs
 stored in a response chain are fetched again when that chain is continued; use data URIs when the
 historical media bytes must be immutable.
@@ -3668,3 +3668,7 @@ use [structured output](#structured-output).
 
 Prompt-token usage includes chat-template and expanded media tokens. Generated-token usage comes
 from accepted output token IDs, including a stop token whose decoded text may be withheld.
+
+### Vision embedding cache
+
+For Qwen4 and Flash-Next, opt in with `--vision --vision-embedding-cache` to reuse projected media embeddings in RAM across prompts. It is off by default and requires Vision. Prepared-media cache limits still apply.

@@ -2077,6 +2077,15 @@ int main() {
                    "--vision-max-merged", "12288"});
         failures += check(overlay.vision_residency == ninfer::VisionResidency::Overlay,
                           "--vision-residency overlay did not select overlay residency");
+        const auto embeddings = parse(
+            {"ninfer-serve", "model.ninfer", "--vision", "--vision-embedding-cache"});
+        failures += check(embeddings.vision_embedding_cache && !overlay.vision_embedding_cache,
+                          "Vision embedding caching must be explicit");
+        bool cache_without_vision = false;
+        try {
+            (void)parse({"ninfer-serve", "model.ninfer", "--vision-embedding-cache"});
+        } catch (const std::exception&) { cache_without_vision = true; }
+        failures += check(cache_without_vision, "Vision embedding cache needs Vision");
         failures += check(overlay.vision_max_merged_tokens == 12288U,
                           "--vision-max-merged did not set the merged-token budget");
         const ServeOptions resident = parse({"ninfer-serve", "model.ninfer", "--vision"});
