@@ -1199,8 +1199,29 @@ struct Qwen4ExpCore::Impl {
             // A budget the platform refused is not a budget: the pages of an aligned checkpoint
             // may then not be pinnable at store time (take_pages), and the policy would suppress
             // the sequence's own reuse without keeping an image (2026-12-12: 4,096 MiB requested,
-            // 2.45 GiB kept, zero reuse over eighteen turns). Keep the release policy instead.
-            if (aligned_policy && host_refused != 0) { checkpoint_limit = 0; }
+            // 2.45 GiB kept, zero reuse over eighteen turns). Switching the policy off is the
+            // wrong answer to that: it silently returns the release schedule, whose answers are
+            // not equal to full recomputation (2026-12-14: 14,290 tokens, greedy, 70 tokens
+            // against the reference's 66). Recompute the grid against the budget that was
+            // granted, so the checkpoints the policy keeps still fit and stay storable.
+            if (aligned_policy && host_refused != 0 && store.host_budget() == 0) {
+                checkpoint_limit = 0;
+            } else if (aligned_policy && host_refused != 0) {
+                const auto granted = MessageCheckpoint::last_fitting_step(
+                    max_context, i.executor->options().prefill_chunk, [&](std::uint32_t position) {
+                        return Store::page_rounded(i.executor->image_bytes(position)) <=
+                               store.host_budget();
+                    });
+                if (granted != checkpoint_limit) {
+                    publish_diagnostic(
+                        options.diagnostic_observer, DiagnosticLevel::Warning,
+                        "context cache: %llu bytes of the host image budget could not be pinned; "
+                        "the aligned checkpoint grid shrinks from %u to %u tokens instead of "
+                        "switching the policy off",
+                        static_cast<unsigned long long>(host_refused), checkpoint_limit, granted);
+                    checkpoint_limit = granted;
+                }
+            }
             cache_file     = cache.hybrid.persistent_file;
             cache_identity = cache.hybrid.persistent_identity;
             cache_save     = cache.hybrid.persistent_save;
@@ -1607,19 +1628,34 @@ struct Qwen4ExpCore::Impl {
     }
 
     // Where the prompt departs furthest into what any sequence or stored image read (departure).
+    // Only sources that could actually serve this request count. A checkpoint whose image the
+    // request may not restore still splits its prefill, and a split that is not on the prefill
+    // grid changes the answer: measured 2026-12-14, a stored generated endpoint that the drafting
+    // request could not take moved the departure to 14,080 of 14,290 and turned a 70-token greedy
+    // answer into a 68-token one, so the same prompt answered differently after an unrelated long
+    // request. The test below is find_stored's and reuse's, so an unusable source cannot move it.
     [[nodiscard]] std::uint32_t furthest_departure(const Request& r) const {
-        std::uint32_t most = 0;
+        const bool drafting = drafts_for(r);
+        std::uint32_t most  = 0;
         for (const Slot& held : slots) {
-            if (HybridCheckpointPolicy::same_domain(hybrid_checkpoint, r.hybrid_domain,
-                                                    held.hybrid_domain)) {
-                most = std::max(most, departure(held.fed, held.media, r));
+            const auto s = static_cast<std::uint32_t>(&held - slots.data());
+            if (instance.executor->loop_cd_off(s) != r.loop_cd_off ||
+                (drafting && !instance.executor->can_draft(s)) ||
+                !HybridCheckpointPolicy::same_domain(hybrid_checkpoint, r.hybrid_domain,
+                                                     held.hybrid_domain)) {
+                continue;
             }
+            most = std::max(most, departure(held.fed, held.media, r));
         }
         for (const auto& image : store.images()) {
-            if (HybridCheckpointPolicy::same_domain(hybrid_checkpoint, r.hybrid_domain,
-                                                    image.header.hybrid_domain)) {
-                most = std::max(most, departure(image.tokens, image.media, r));
+            if (!HybridCheckpointPolicy::same_domain(hybrid_checkpoint, r.hybrid_domain,
+                                                     image.header.hybrid_domain) ||
+                (drafting && !image.header.drafter_follows) ||
+                (r.checkpoint_chunk && automatic_checkpoint && !image.header.canonical) ||
+                image.header.loop_cd_off != r.loop_cd_off) {
+                continue;
             }
+            most = std::max(most, departure(image.tokens, image.media, r));
         }
         return most;
     }
@@ -1639,6 +1675,16 @@ struct Qwen4ExpCore::Impl {
         if (r.checkpoint_chunk) {
             at = MessageCheckpoint::on_steps(std::min(at, checkpoint_limit), r.shared_at, r.media,
                                              r.checkpoint_chunk, from);
+        } else if (!std::binary_search(r.shared_at.begin(), r.shared_at.end(), at) &&
+                   at != r.anchor_at) {
+            // Without the aligned grid this checkpoint would be a split the request does not
+            // otherwise take, and a split changes the answer: measured 2026-12-14, the same
+            // 14,290-token greedy prompt answered in 70 tokens on an empty store and in 68 tokens
+            // once an unrelated long request had left an image behind whose departure snapped to
+            // 14,080 and split the release schedule's 0-to-14,273 step. A checkpoint on a split
+            // the request takes anyway is free; every other one trades correctness for a future
+            // cache entry, so it is not placed.
+            return;
         }
         if (at <= from || at < kMinStoredTokens || at >= r.anchor_at) { return; }
         for (const std::uint32_t other : r.shared_at) {
@@ -1979,7 +2025,11 @@ struct Qwen4ExpCore::Impl {
         // longest prefix the store keeps; what the sequence held goes to the store first.
         const auto previous_restore = slot.restored_checkpoint;
         std::uint32_t reused = 0;
-        r.departs = reuse_prefixes && r.reusable && !r.branches ? furthest_departure(r) : 0;
+        // The departure is computed after the reuse decision below. Retiring the slot's own state
+        // can evict the very image the departure would be derived from, and a checkpoint whose
+        // state no longer exists still splits this request's prefill: measured 2026-12-14, the
+        // same 14,290-token greedy prompt answered in 70 tokens on an empty store and in 68 after
+        // an unrelated 88,015-token request, in the release policy and in hybrid alike.
         if (reuse_prefixes && r.reusable) {
             // A drafting request resumes only from a state its MTP block followed: a read's
             // prompt passes skip the block (stop_drafting).
@@ -2032,6 +2082,9 @@ struct Qwen4ExpCore::Impl {
             // The snapshot's prefix is about to be overwritten.
             forget(slot);
         }
+        // Now that this request's own retirement has run, the store holds what will still be there
+        // when the departure checkpoint is taken; only those sources may place it.
+        r.departs = reuse_prefixes && r.reusable && !r.branches ? furthest_departure(r) : 0;
         executor.set_loop_cd(s, !r.loop_cd_off);
         slot.request     = request;
         slot.hybrid_domain = r.hybrid_domain;

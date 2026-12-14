@@ -171,6 +171,30 @@ int launch_configuration_tests() {
                                       options.expert_residency == (hybrid ? ninfer::ExpertResidency::Host :
                                                                           ninfer::ExpertResidency::Device),
                                   "the Qwen4 profile lost its explicit model or measured settings");
+            } else if (entry.path().filename() ==
+                       "rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini") {
+                // The same measured family at v0.1.20 with the MTP and Q8 profile. It says in its
+                // own header that it runs from the repository root with the model as a positional
+                // argument, so it belongs to this branch and not to the shipped-config fallback.
+                bool missing_model_rejected = false;
+                try {
+                    (void)parse({"ninfer-serve", "--config", config});
+                } catch (const std::invalid_argument& error) {
+                    missing_model_rejected =
+                        std::string_view(error.what()).find("artifact path is required") !=
+                        std::string_view::npos;
+                }
+                failures += check(missing_model_rejected,
+                                  "the v0.1.20 Qwen4 profile must require an explicit model");
+                const auto options = parse({"ninfer-serve", "explicit-model.ninfer", "--config", config});
+                failures += check(options.artifact_path == "explicit-model.ninfer" &&
+                                      options.max_context == 204800 &&
+                                      options.kv_cache == ninfer::KvCacheStorage::Int8Group64 &&
+                                      options.speculative.backend == ninfer::SpeculativeBackend::DFlash2 &&
+                                      options.speculative.draft_tokens == 6 &&
+                                      options.vision_residency == ninfer::VisionResidency::Overlay &&
+                                      options.expert_residency == ninfer::ExpertResidency::Device,
+                                  "the v0.1.20 Qwen4 profile lost its explicit model or measured settings");
             } else {
                 const auto options = parse({"ninfer-serve", "--config", config});
                 failures += check(!options.artifact_path.empty(),
