@@ -215,13 +215,21 @@ SessionSlotRecord save_slot_record(Impl& impl, std::uint32_t slot, std::string_v
     if (executor.position(slot) != held.fed.size()) {
         throw std::invalid_argument("the slot's state holds other tokens than its session");
     }
+    // A family with distinct arithmetic domains must not export a same-key
+    // snapshot from the other domain. All ordinary validation precedes this.
+    if constexpr (requires { impl.prepare_slot_record(slot); }) { impl.prepare_slot_record(slot); }
     // The session's images in the store: its checkpoint (the anchor) and its end.
     impl.retire(slot);
     const std::vector<ContextMediaMark> media = session_slots::media_of(held);
-    (void)impl.store.put(held.fed, media, PrefixReusePath::PrivateEndpoint, executor.position(slot),
-                         [&](std::span<std::byte* const> pages, std::size_t page_bytes) {
-                             return executor.save_image(slot, nullptr, pages, page_bytes);
-                         });
+    (void)impl.store.put(
+        held.fed, media, PrefixReusePath::PrivateEndpoint, executor.position(slot),
+        [&](std::span<std::byte* const> pages, std::size_t page_bytes) {
+            if constexpr (requires { impl.save_slot_image(slot, pages, page_bytes); }) {
+                return impl.save_slot_image(slot, pages, page_bytes);
+            } else {
+                return executor.save_image(slot, nullptr, pages, page_bytes);
+            }
+        });
     SessionSlotRecord out;
     const auto& anchor = held.anchor;
     if (!anchor.empty() && anchor.size() < held.fed.size() &&

@@ -117,24 +117,39 @@ bool request_error(const std::exception_ptr& error) {
 // with the same units; the context cache stores them beside the tokens (16 bytes each on disk).
 using MediaMark = ContextMediaMark;
 
+// A release-policy append may land on a chunk boundary after an off-grid resume.
+// Only images made by the canonical pass can seed another canonical pass.
+struct PromptImage : models::qwen4_exp::SequenceImage {
+    PromptImage() = default;
+
+    // Generic session saves capture endpoints without a canonical prefill guarantee.
+    PromptImage(models::qwen4_exp::SequenceImage image, bool aligned = false, bool domain = false)
+        : SequenceImage(std::move(image)), canonical(aligned), hybrid_domain(domain) {}
+
+    bool canonical = false;
+    bool hybrid_domain = false;
+};
+
 // An image's n-gram context, whether the drafter followed its state and whether it ran without the
 // loop adapter's LoopCD-Hidden cross a record beside its position.
 struct FlashNextImageHeader {
-    static void write(const models::qwen4_exp::SequenceImage& header,
-                      std::vector<std::byte>& extra) {
+    static void write(const PromptImage& header, std::vector<std::byte>& extra) {
         const std::uint32_t follows =
-            (header.drafter_follows ? 1U : 0U) | (header.loop_cd_off ? 2U : 0U);
+            (header.drafter_follows ? 1U : 0U) | (header.loop_cd_off ? 2U : 0U) |
+            (header.canonical ? 4U : 0U) | (header.hybrid_domain ? 8U : 0U);
         const auto& previous        = header.context.previous;
         extra.resize(4 + 4 * previous.size());
         std::memcpy(extra.data(), &follows, 4);
         std::memcpy(extra.data() + 4, previous.data(), 4 * previous.size());
     }
 
-    static bool read(std::span<const std::byte> extra, models::qwen4_exp::SequenceImage& header) {
+    static bool read(std::span<const std::byte> extra, PromptImage& header) {
         if (extra.size() < 4 || extra.size() % 4 != 0) { return false; }
         std::uint32_t follows = 0;
         std::memcpy(&follows, extra.data(), 4);
-        if (follows > 3) { return false; }
+        if (follows > 15) { return false; }
+        header.hybrid_domain   = (follows & 8U) != 0;
+        header.canonical       = (follows & 4U) != 0;
         header.drafter_follows = (follows & 1U) != 0;
         header.loop_cd_off     = (follows & 2U) != 0;
         header.context.previous.resize((extra.size() - 4) / 4);
@@ -805,6 +820,19 @@ struct Qwen4ExpCore::Request {
     std::vector<std::uint32_t> shared_at;
     // The checkpoint of the prompt's last messages among them (MessageCheckpoint), 0 for none.
     std::uint32_t checkpoint_at = 0;
+
+    // A structural frontier inside a chunk is materialized on a temporary continuation.
+    // The main prefill always resumes at the chunk start, with its original reduction shapes.
+    struct Frontier {
+        std::uint32_t base, position;
+        PrefixReusePath path;
+    };
+
+    std::vector<Frontier> frontiers;
+    bool canonical_chat = false;
+    bool hybrid_domain  = false;
+    // Nonzero when resuming requires a complete chunk boundary.
+    std::uint32_t checkpoint_chunk = 0;
     // Where the prompt departs from what a sequence or the store held when it was admitted (0:
     // nowhere past what it reuses), and the state kept there among shared_at (place_departure; 0:
     // none).
@@ -887,6 +915,10 @@ struct Qwen4ExpCore::Impl {
         std::uint32_t hold_tokens = 0;
         std::uint64_t last_used = 0;
         bool disposable         = false; // its last request's
+        std::uint32_t restored_checkpoint = 0;
+        bool canonical_anchor             = false;
+        bool hybrid_domain                = false;
+        bool avoid_eviction               = false; // through retirement of one shorter cold prompt
     };
 
     // One row of a sampling call: the request's parameters at its position.
@@ -991,8 +1023,15 @@ struct Qwen4ExpCore::Impl {
     // the worker has been idle for the grace period, so a client that sends its next request at
     // once does not wait. On Windows and WSL2 the budget keeps only what shared GPU memory has
     // room for (pin_reserve), and the pins leave some of it for the process's later ones.
-    using Store = ContextImageStore<models::qwen4_exp::SequenceImage, FlashNextImageHeader>;
+    using Store = ContextImageStore<PromptImage, FlashNextImageHeader>;
     Store store;
+    // Largest complete prefill chunk whose image fits the initial host budget. Zero
+    // leaves the normal checkpoint and prefix selection policy in place.
+    std::uint32_t checkpoint_limit = 0;
+    bool protect_checkpoint        = false;
+    bool automatic_checkpoint      = false;
+    bool canonical_frontiers       = false;
+    bool hybrid_checkpoint         = false;
     // The host images' budget bytes that could not be pinned at startup (pin_reserve).
     std::uint64_t host_refused = 0;
     // Session slots (session_slots.h).
@@ -1125,6 +1164,31 @@ struct Qwen4ExpCore::Impl {
             const std::uint64_t image_reserve =
                 Store::page_rounded(i.executor->image_bytes(max_context));
             const std::uint64_t reserve = 2 * std::min(image_reserve, budget / 8);
+            const char* aligned         = std::getenv("NINFER_QWEN4_ALIGNED_CHECKPOINTS");
+            hybrid_checkpoint           = aligned && std::strcmp(aligned, "hybrid") == 0;
+            canonical_frontiers =
+                hybrid_checkpoint || (aligned && std::strcmp(aligned, "exact") == 0);
+            automatic_checkpoint =
+                canonical_frontiers || (aligned && std::strcmp(aligned, "auto") == 0);
+            if (automatic_checkpoint &&
+                (max_context != 204800 || i.executor->options().prefill_chunk != 4096 ||
+                 options.kv_cache != KvCacheStorage::Int8Group64 || slots.size() != 1 ||
+                 options.expert_residency != ExpertResidency::Host)) {
+                automatic_checkpoint = canonical_frontiers = hybrid_checkpoint = false;
+            }
+            protect_checkpoint =
+                automatic_checkpoint || (aligned && std::strcmp(aligned, "protect") == 0);
+            const bool aligned_policy =
+                aligned && (protect_checkpoint || std::strcmp(aligned, "1") == 0) &&
+                slots.size() == 1 && options.expert_residency == ExpertResidency::Host;
+            // Sized before the store configures, because the aligned grid is part of the image
+            // profile's identity.
+            if (aligned_policy) {
+                checkpoint_limit = MessageCheckpoint::last_fitting_step(
+                    max_context, i.executor->options().prefill_chunk, [&](std::uint32_t position) {
+                        return Store::page_rounded(i.executor->image_bytes(position)) <= budget;
+                    });
+            }
             const std::string profile = profile_name(options);
             auto* executor            = i.executor.get();
             store.configure(
@@ -1132,6 +1196,11 @@ struct Qwen4ExpCore::Impl {
                 [executor](std::uint32_t position) { return executor->image_bytes(position); },
                 {});
             host_refused = store.pin_reserve();
+            // A budget the platform refused is not a budget: the pages of an aligned checkpoint
+            // may then not be pinnable at store time (take_pages), and the policy would suppress
+            // the sequence's own reuse without keeping an image (2026-12-12: 4,096 MiB requested,
+            // 2.45 GiB kept, zero reuse over eighteen turns). Keep the release policy instead.
+            if (aligned_policy && host_refused != 0) { checkpoint_limit = 0; }
             cache_file     = cache.hybrid.persistent_file;
             cache_identity = cache.hybrid.persistent_identity;
             cache_save     = cache.hybrid.persistent_save;
@@ -1420,6 +1489,10 @@ struct Qwen4ExpCore::Impl {
     // The slot's sequence holds nothing the context cache can resume from.
     static void forget(Slot& slot) {
         slot.hold_tokens = 0;
+        slot.restored_checkpoint = 0;
+        slot.canonical_anchor    = false;
+        slot.hybrid_domain       = false;
+        slot.avoid_eviction      = false;
         slot.fed.clear();
         slot.anchor.clear();
         slot.media.clear();
@@ -1429,7 +1502,9 @@ struct Qwen4ExpCore::Impl {
     // Drops every stored image of a prefix of the request's prompt.
     void drop_stored_prefixes(const Request& r) {
         store.drop_if([&](const Store::Image& image) {
-            return image.tokens.size() <= r.prompt_tokens.size() &&
+            return HybridCheckpointPolicy::same_domain(hybrid_checkpoint, r.hybrid_domain,
+                                                       image.header.hybrid_domain) &&
+                   image.tokens.size() <= r.prompt_tokens.size() &&
                    std::equal(image.tokens.begin(), image.tokens.end(), r.prompt_tokens.begin());
         });
         std::lock_guard lock(stats_mutex);
@@ -1490,6 +1565,9 @@ struct Qwen4ExpCore::Impl {
                                       const std::vector<MediaMark>& held_media,
                                       const Request& prompt, bool whole = false) {
         const auto& tokens = prompt.prompt_tokens;
+        // An off-grid live endpoint would shift every subsequent chunk even if
+        // all newly captured checkpoints were aligned.
+        if (prompt.checkpoint_chunk && held.size() % prompt.checkpoint_chunk != 0) { return 0; }
         if (held.empty() || tokens.empty() || held.size() > tokens.size() - (whole ? 0 : 1) ||
             !std::equal(held.begin(), held.end(), tokens.begin())) {
             return 0;
@@ -1532,10 +1610,16 @@ struct Qwen4ExpCore::Impl {
     [[nodiscard]] std::uint32_t furthest_departure(const Request& r) const {
         std::uint32_t most = 0;
         for (const Slot& held : slots) {
-            most = std::max(most, departure(held.fed, held.media, r));
+            if (HybridCheckpointPolicy::same_domain(hybrid_checkpoint, r.hybrid_domain,
+                                                    held.hybrid_domain)) {
+                most = std::max(most, departure(held.fed, held.media, r));
+            }
         }
         for (const auto& image : store.images()) {
-            most = std::max(most, departure(image.tokens, image.media, r));
+            if (HybridCheckpointPolicy::same_domain(hybrid_checkpoint, r.hybrid_domain,
+                                                    image.header.hybrid_domain)) {
+                most = std::max(most, departure(image.tokens, image.media, r));
+            }
         }
         return most;
     }
@@ -1543,7 +1627,7 @@ struct Qwen4ExpCore::Impl {
     // The state before r.departs (on MessageCheckpoint's grain), kept for the next request of the
     // conversation, which likely keeps the prefix up to there and departs after it, where no
     // checkpoint would serve it: placed where the prompt resumes before that departure.
-    static void place_departure(Request& r, std::uint32_t from) {
+    void place_departure(Request& r, std::uint32_t from) const {
         if (r.departure_at != 0) {
             r.shared_at.erase(std::find(r.shared_at.begin(), r.shared_at.end(), r.departure_at));
             r.departure_at = 0;
@@ -1551,6 +1635,10 @@ struct Qwen4ExpCore::Impl {
         std::uint32_t at = r.departs / MessageCheckpoint::kGrain * MessageCheckpoint::kGrain;
         for (const MediaMark& mark : r.media) {
             if (at > mark.begin && at < mark.begin + mark.count) { at = mark.begin; }
+        }
+        if (r.checkpoint_chunk) {
+            at = MessageCheckpoint::on_steps(std::min(at, checkpoint_limit), r.shared_at, r.media,
+                                             r.checkpoint_chunk, from);
         }
         if (at <= from || at < kMinStoredTokens || at >= r.anchor_at) { return; }
         for (const std::uint32_t other : r.shared_at) {
@@ -1572,7 +1660,9 @@ struct Qwen4ExpCore::Impl {
 
     [[nodiscard]] std::uint32_t reuse(const Slot& slot, const Request& prompt) const {
         const auto s = static_cast<std::uint32_t>(&slot - slots.data());
-        if (!reuse_prefixes || instance.executor->loop_cd_off(s) != prompt.loop_cd_off) {
+        if (!reuse_prefixes || instance.executor->loop_cd_off(s) != prompt.loop_cd_off ||
+            !HybridCheckpointPolicy::same_domain(hybrid_checkpoint, prompt.hybrid_domain,
+                                                 slot.hybrid_domain)) {
             return 0;
         }
         return std::max(prefix_reuse(slot.fed, slot.media, prompt),
@@ -1599,8 +1689,16 @@ struct Qwen4ExpCore::Impl {
                    std::to_string(std::bit_cast<std::uint32_t>(run->cd_omega)) +
                    (run->cd_reference_first ? "f" : "p");
         }
-        return "qwen4_exp-image2-" + id + loop + "-kv" +
-               std::to_string(static_cast<int>(options.kv_cache)) +
+        const std::string alignment =
+            checkpoint_limit
+                ? "-aligned" + std::to_string(instance.executor->options().prefill_chunk)
+                : "";
+        return "qwen4_exp-image2-" + id + loop + alignment +
+               (hybrid_checkpoint      ? "-hybrid1"
+                : canonical_frontiers  ? "-exact2"
+                : automatic_checkpoint ? "-auto2"
+                                       : "") +
+               "-kv" + std::to_string(static_cast<int>(options.kv_cache)) +
                (options.speculative.backend == SpeculativeBackend::DFlash2 ? "-dflash2" : "") +
                (instance.model->dspine() != nullptr
                     ? "-dspine" + instance.model->dspine()->artifact_hex() + "-ring" +
@@ -1621,7 +1719,16 @@ struct Qwen4ExpCore::Impl {
     [[nodiscard]] std::pair<std::size_t, std::uint32_t>
     find_stored(const Request& prompt, bool drafting, bool whole) const {
         return store.best([&](const Store::Image& image) -> std::uint32_t {
+            if (!HybridCheckpointPolicy::same_domain(hybrid_checkpoint, prompt.hybrid_domain,
+                                                     image.header.hybrid_domain)) {
+                return 0;
+            }
             if (drafting && !image.header.drafter_follows) { return 0; }
+            // A generated endpoint may land on the grid by chance. Decode and
+            // prefill do not share reduction shapes, so only prompt images qualify.
+            if (prompt.checkpoint_chunk && automatic_checkpoint && !image.header.canonical) {
+                return 0;
+            }
             if (image.header.loop_cd_off != prompt.loop_cd_off) { return 0; }
             return prefix_reuse(image.tokens, image.media, prompt, whole);
         });
@@ -1657,7 +1764,8 @@ struct Qwen4ExpCore::Impl {
 
     void store_image(std::uint32_t s, const std::vector<TokenId>& tokens,
                      const std::vector<MediaMark>& media,
-                     const models::qwen4_exp::SequenceSnapshot* at, PrefixReusePath path) {
+                     const models::qwen4_exp::SequenceSnapshot* at, PrefixReusePath path,
+                     bool canonical = false) {
         if (tokens.size() < kMinStoredTokens || !store.enabled()) { return; }
         {
             std::lock_guard lock(stats_mutex);
@@ -1669,21 +1777,26 @@ struct Qwen4ExpCore::Impl {
         auto& executor      = *instance.executor;
         const auto position = at != nullptr ? at->position : executor.position(s);
         if (position != tokens.size()) { return; } // the state holds other tokens
+        if (slots[s].avoid_eviction && Store::page_rounded(executor.image_bytes(position)) >
+                                           store.host_budget() - store.host_used()) {
+            return;
+        }
         if (media.empty() && min_store_gain() != 0) {
             const bool loop_cd_off = at != nullptr ? at->loop_cd_off : executor.loop_cd_off(s);
             const bool can_draft = at != nullptr ? at->drafter_follows : executor.can_draft(s);
-            const auto covered =
-                store.best([&](const Store::Image& image) -> std::uint32_t {
-                    if (!image.media.empty() || image.tokens.size() > tokens.size() ||
-                        image.header.loop_cd_off != loop_cd_off ||
-                        (can_draft && !image.header.drafter_follows)) {
-                        return 0;
-                    }
-                    if (!std::equal(image.tokens.begin(), image.tokens.end(), tokens.begin())) {
-                        return 0;
-                    }
-                    return static_cast<std::uint32_t>(image.tokens.size());
-                });
+            const auto covered     = store.best([&](const Store::Image& image) -> std::uint32_t {
+                if (!HybridCheckpointPolicy::same_domain(hybrid_checkpoint, slots[s].hybrid_domain,
+                                                         image.header.hybrid_domain) ||
+                    !image.media.empty() || image.tokens.size() > tokens.size() ||
+                    image.header.loop_cd_off != loop_cd_off ||
+                    (can_draft && !image.header.drafter_follows)) {
+                    return 0;
+                }
+                if (!std::equal(image.tokens.begin(), image.tokens.end(), tokens.begin())) {
+                    return 0;
+                }
+                return static_cast<std::uint32_t>(image.tokens.size());
+            });
             if (covered.second != 0 && tokens.size() - covered.second < min_store_gain()) {
                 return;
             }
@@ -1691,11 +1804,12 @@ struct Qwen4ExpCore::Impl {
         // The store moves the image out of device memory; timing it is what makes the
         // telemetry's state d2h seconds a measurement instead of a zero.
         const auto store_started = Clock::now();
-        const auto bytes = store.put(
-            tokens, media, path, position,
-            [&](std::span<std::byte* const> pages, std::size_t page_bytes) {
-                return executor.save_image(s, at, pages, page_bytes);
-            });
+        const auto bytes =
+            store.put(tokens, media, path, position,
+                      [&](std::span<std::byte* const> pages, std::size_t page_bytes) {
+                          return PromptImage{executor.save_image(s, at, pages, page_bytes),
+                                             canonical, slots[s].hybrid_domain};
+                      });
         const double store_seconds =
             std::chrono::duration<double>(Clock::now() - store_started).count();
         if (!bytes) { return; }
@@ -1713,8 +1827,8 @@ struct Qwen4ExpCore::Impl {
         const bool anchored = !slot.anchor.empty() && slot.anchor.size() <= slot.fed.size() &&
                               std::equal(slot.anchor.begin(), slot.anchor.end(), slot.fed.begin());
         if (anchored) {
-            store_image(s, slot.anchor, slot.anchor_media, &slot.snapshot,
-                        slot.anchor_path);
+            store_image(s, slot.anchor, slot.anchor_media, &slot.snapshot, slot.anchor_path,
+                        slot.canonical_anchor);
         }
         if (slot.fed != slot.anchor && !slot.disposable) {
             store_image(s, slot.fed, slot.media, nullptr, PrefixReusePath::PrivateEndpoint);
@@ -1724,13 +1838,22 @@ struct Qwen4ExpCore::Impl {
     // Loads the stored image of `tokens` and `media` into sequence `s`, reading it from the disk
     // tier when it is only there; false when the store no longer holds it.
     bool restore_stored(std::uint32_t s, const std::vector<TokenId>& tokens,
-                        const std::vector<MediaMark>& media) {
+                        const std::vector<MediaMark>& media,
+                        std::optional<bool> expected_domain = std::nullopt) {
+        // The store keys are still tokens/media. A conflicting image may occupy
+        // a key; never interpret that image as belonging to the other domain.
+        if (hybrid_checkpoint && expected_domain) {
+            const auto at = store.index(tokens, media);
+            if (!at || store.images()[*at].header.hybrid_domain != *expected_domain) {
+                return false;
+            }
+        }
         auto& executor   = *instance.executor;
         // Mirror of the store's timing: the load moves the image back into device memory.
         const auto load_started = Clock::now();
-        const auto bytes = store.load(
+        const auto bytes        = store.load(
             tokens, media,
-            [&](const models::qwen4_exp::SequenceImage& header, std::span<std::byte* const> pages,
+            [&](const PromptImage& header, std::span<std::byte* const> pages,
                 std::size_t page_bytes) { executor.load_image(s, header, pages, page_bytes); });
         const double load_seconds =
             std::chrono::duration<double>(Clock::now() - load_started).count();
@@ -1747,13 +1870,35 @@ struct Qwen4ExpCore::Impl {
     // false when the store no longer holds it.
     bool resume_stored(std::uint32_t s, const std::vector<TokenId>& tokens,
                        const std::vector<MediaMark>& media) {
-        if (!restore_stored(s, tokens, media)) { return false; }
+        const auto at = store.index(tokens, media);
+        if (!at) { return false; }
+        const bool domain = store.images()[*at].header.hybrid_domain;
+        if (!restore_stored(s, tokens, media, domain)) { return false; }
         Slot& slot = slots[s];
         forget(slot);
+        slot.hybrid_domain = domain;
         slot.fed   = tokens;
         slot.media = media;
         slot.disposable = false;
         return true;
+    }
+
+    // Explicit session saves may replace a same-key image from the other
+    // policy. Ordinary caching never overwrites such an image just to gain reuse.
+    void prepare_slot_record(std::uint32_t s) {
+        if (!hybrid_checkpoint) { return; }
+        const auto& slot = slots[s];
+        store.drop_if([&](const Store::Image& image) {
+            return image.header.hybrid_domain != slot.hybrid_domain &&
+                   ((image.tokens == slot.fed && image.media == slot.media) ||
+                    (image.tokens == slot.anchor && image.media == slot.anchor_media));
+        });
+    }
+
+    PromptImage save_slot_image(std::uint32_t s, std::span<std::byte* const> pages,
+                                std::size_t page_bytes) {
+        return PromptImage{instance.executor->save_image(s, nullptr, pages, page_bytes), false,
+                           slots[s].hybrid_domain};
     }
 
     // Sequence `s` holds nothing.
@@ -1832,6 +1977,7 @@ struct Qwen4ExpCore::Impl {
         // Resume from the sequence's live state when the prompt continues it, else from the
         // snapshot at the end of its last prompt when the prompt continues that, else from the
         // longest prefix the store keeps; what the sequence held goes to the store first.
+        const auto previous_restore = slot.restored_checkpoint;
         std::uint32_t reused = 0;
         r.departs = reuse_prefixes && r.reusable && !r.branches ? furthest_departure(r) : 0;
         if (reuse_prefixes && r.reusable) {
@@ -1840,13 +1986,16 @@ struct Qwen4ExpCore::Impl {
             const bool drafting          = drafts_for(r);
             const bool whole             = r.branches != nullptr;
             // The sequence's states ran with LoopCD-Hidden on or off, as the prompt runs.
-            const bool same_cd = executor.loop_cd_off(s) == r.loop_cd_off;
-            const std::uint32_t live =
-                (drafting && !executor.can_draft(s)) || !same_cd
-                    ? 0
-                    : prefix_reuse(slot.fed, slot.media, r, whole);
+            const bool same_cd       = executor.loop_cd_off(s) == r.loop_cd_off &&
+                                       HybridCheckpointPolicy::same_domain(
+                                           hybrid_checkpoint, r.hybrid_domain, slot.hybrid_domain);
+            const std::uint32_t live = (r.checkpoint_chunk && automatic_checkpoint) ||
+                                               (drafting && !executor.can_draft(s)) || !same_cd
+                                           ? 0
+                                           : prefix_reuse(slot.fed, slot.media, r, whole);
             const std::uint32_t anchored =
-                (drafting && !slot.snapshot.drafter_follows) || !same_cd
+                (r.checkpoint_chunk && automatic_checkpoint && !slot.canonical_anchor) ||
+                        (drafting && !slot.snapshot.drafter_follows) || !same_cd
                     ? 0
                     : prefix_reuse(slot.anchor, slot.anchor_media, r, whole);
             const auto [image, from_store] = find_stored(r, drafting, whole);
@@ -1855,7 +2004,7 @@ struct Qwen4ExpCore::Impl {
                 const std::vector<MediaMark> media = store.images()[image].media;
                 const PrefixReusePath path         = store.images()[image].path;
                 retire(s);
-                if (restore_stored(s, tokens, media)) {
+                if (restore_stored(s, tokens, media, r.hybrid_domain)) {
                     forget(slot);
                     slot.fed     = tokens;
                     slot.media   = media;
@@ -1885,9 +2034,20 @@ struct Qwen4ExpCore::Impl {
         }
         executor.set_loop_cd(s, !r.loop_cd_off);
         slot.request     = request;
+        slot.hybrid_domain = r.hybrid_domain;
         slot.hold_tokens = 0;
         slot.last_used   = ++use_clock;
         slot.disposable  = r.disposable;
+        // A short interruption can evict the entire restored prefix before the
+        // next turn resumes it. Allow writes into free space for this turn only.
+        slot.avoid_eviction =
+            (r.checkpoint_chunk || (automatic_checkpoint && r.media.empty() &&
+                                    r.anchor_at == prompt_n && r.shared_at.size() <= 1)) &&
+            !reused && prompt_n < previous_restore;
+        slot.restored_checkpoint = protect_checkpoint && r.checkpoint_chunk && !r.canonical_chat &&
+                                           r.reuse_path == PrefixReusePath::PrivateLongAnchor
+                                       ? reused
+                                       : 0;
         r.reused = r.prefilled = reused;
         place_departure(r, reused);
         skip_drafter(r);
@@ -2059,6 +2219,8 @@ struct Qwen4ExpCore::Impl {
                 return other.request && other.request.get() != &r && other.request->decoding;
             });
         if (peers_decoding) { step = std::min(step, kPeerSpanChunks * chunk_tokens); }
+        // A replay base must be visited, even if a span could otherwise pass through it.
+        if (!r.frontiers.empty()) { cuts = false; }
         if (frontier != 0 && frontier < until) {
             // A span goes on past the frontier with the chunks the steps from there would run
             // (to `after`, or whole chunks), so that the experts cross the bus once for both
@@ -2367,8 +2529,9 @@ struct Qwen4ExpCore::Impl {
                 const std::vector<TokenId> tokens  = store.images()[image].tokens;
                 const std::vector<MediaMark> media = store.images()[image].media;
                 const PrefixReusePath path         = store.images()[image].path;
-                if (restore_stored(r.slot, tokens, media)) {
+                if (restore_stored(r.slot, tokens, media, r.hybrid_domain)) {
                     forget(slot);
+                    slot.hybrid_domain = r.hybrid_domain;
                     slot.fed     = tokens;
                     slot.media   = media;
                     r.reuse_path = path;
@@ -2384,8 +2547,7 @@ struct Qwen4ExpCore::Impl {
             branch_step(request);
             return std::nullopt;
         }
-        if (!r.media.empty() && r.prefilled < prompt_n &&
-            (r.prefilled == r.reused || r.prefilled == r.media_ready)) {
+        const auto encode_media = [&] {
             // The tower encodes the media past the prefix the prompt resumes from, a round at a
             // time as far as the executor's merged-token limit holds them. Their embeddings stay
             // until another round or prompt's media replace them; prompts with media prefill one
@@ -2407,6 +2569,35 @@ struct Qwen4ExpCore::Impl {
                 r.streamed_bytes += round.streamed_bytes;
             }
             r.media_ready = round.ready;
+        };
+        if (!r.media.empty() && r.prefilled < prompt_n &&
+            (r.prefilled == r.reused || r.prefilled == r.media_ready)) {
+            encode_media();
+        }
+        // The hold is idle until decode. Preserve actual marker images (including the
+        // drafter ring), then rewind before the canonical pass overwrites the scratch
+        // tail. restore clears the media bindings, so rebind before continuing.
+        for (const auto& frontier : r.frontiers) {
+            if (frontier.base != r.prefilled) { continue; }
+            const auto end = frontier.position;
+            // Keep the replay base but avoid a scratch pass when the image cannot be stored.
+            if (end < kMinStoredTokens ||
+                Store::page_rounded(executor.image_bytes(end)) > store.host_budget()) {
+                continue;
+            }
+            std::vector<TokenId> tokens(r.prompt_tokens.begin(), r.prompt_tokens.begin() + end);
+            std::vector<MediaMark> media;
+            for (const auto& mark : r.media) {
+                if (mark.begin >= end) { break; }
+                media.push_back(mark);
+            }
+            if (store.index(tokens, media)) { continue; }
+            executor.snapshot(r.slot, slot.hold);
+            const auto span = std::span<const TokenId>(tokens).subspan(r.prefilled);
+            executor.forward(r.slot, span, 0, {}, {}, end);
+            store_image(r.slot, tokens, media, nullptr, frontier.path);
+            executor.restore(r.slot, slot.hold);
+            if (!r.media.empty()) { encode_media(); }
         }
         const PromptStep step = prompt_step(r, cuts);
         if (opens_branches(r, step.tokens)) {
@@ -2447,7 +2638,8 @@ struct Qwen4ExpCore::Impl {
                 store_image(r.slot, prefix, media, &slot.snapshot,
                             cut == r.checkpoint_at || cut == r.departure_at
                                 ? PrefixReusePath::PrivateLongAnchor
-                                : PrefixReusePath::SharedStablePrefix);
+                                : PrefixReusePath::SharedStablePrefix,
+                            automatic_checkpoint && r.checkpoint_chunk);
             }
         }
         if (reuse_prefixes && r.reusable &&
@@ -2455,11 +2647,13 @@ struct Qwen4ExpCore::Impl {
             store_image(r.slot, slot.fed, slot.media, nullptr,
                         r.prefilled == r.checkpoint_at || r.prefilled == r.departure_at
                             ? PrefixReusePath::PrivateLongAnchor
-                            : PrefixReusePath::SharedStablePrefix);
+                            : PrefixReusePath::SharedStablePrefix,
+                        automatic_checkpoint && r.checkpoint_chunk);
         }
         if (reuse_prefixes && r.reusable && r.prefilled == r.anchor_at) {
             executor.snapshot(r.slot, slot.snapshot);
             slot.anchor_path = anchor_path(r);
+            slot.canonical_anchor = automatic_checkpoint && r.checkpoint_chunk;
             slot.anchor       = slot.fed;
             slot.anchor_media = slot.media;
         }
@@ -2653,6 +2847,7 @@ struct Qwen4ExpCore::Impl {
                 if (slot.anchor != slot.fed) {
                     executor.snapshot(r.slot, slot.snapshot);
                     slot.anchor_path = PrefixReusePath::PrivateResponseReplay;
+                    slot.canonical_anchor = false;
                     slot.anchor       = slot.fed;
                     slot.anchor_media = slot.media;
                 }
@@ -2759,6 +2954,7 @@ struct Qwen4ExpCore::Impl {
         slot.anchor       = slot.fed;
         slot.anchor_media = slot.media;
         slot.anchor_path  = PrefixReusePath::PrivateResponseReplay;
+        slot.canonical_anchor = false;
         if (reuse_prefixes && r.reusable &&
             std::binary_search(r.shared_at.begin(), r.shared_at.end(), prompt_n)) {
             store_image(r.slot, slot.anchor, slot.anchor_media, &slot.snapshot,
@@ -4161,9 +4357,59 @@ Qwen4ExpCore::make_request(GroupMember& member, std::optional<std::uint32_t>& bu
             kept.insert(std::upper_bound(kept.begin(), kept.end(), request->anchor_at),
                         request->anchor_at);
         }
-        if (const std::uint32_t at =
-                MessageCheckpoint::at(data.tap_hints.hints, closed_at, kept, request->media);
-            request->reusable && !options.execution.branches && at >= Impl::kMinStoredTokens &&
+        auto at = MessageCheckpoint::at(data.tap_hints.hints, closed_at, kept, request->media);
+        // Diagnostic, off unless asked for: what a request declares, so "the aligned policy never
+        // applies to chat" can be read instead of inferred.
+        if (std::getenv("NINFER_QWEN4_DEBUG_FRONTIERS") != nullptr) {
+            std::fprintf(stderr,
+                         "frontiers | prompt %u anchor %u closed %u kept %zu media %zu hints %zu "
+                         "reusable %d limit %u\n",
+                         prompt_n, request->anchor_at, closed_at, kept.size(),
+                         request->media.size(), data.tap_hints.hints.size(),
+                         request->reusable ? 1 : 0, impl_->checkpoint_limit);
+            for (const std::uint32_t frontier : kept) {
+                std::fprintf(stderr, "  kept %u\n", frontier);
+            }
+        }
+        const auto chunk    = impl_->instance.executor->options().prefill_chunk;
+        const bool can_align = impl_->checkpoint_limit && request->reusable &&
+                               !options.execution.branches && impl_->reuse_prefixes;
+        const bool plain = request->media.empty() && request->anchor_at == prompt_n && kept.empty();
+        request->hybrid_domain =
+            impl_->hybrid_checkpoint &&
+            HybridCheckpointPolicy::canonical(prompt_n, can_align, !request->media.empty(), plain,
+                                              impl_->checkpoint_limit);
+        const bool eligible  = can_align && (!impl_->hybrid_checkpoint || request->hybrid_domain);
+        const bool automatic = impl_->automatic_checkpoint;
+        if (eligible && plain && (!automatic || prompt_n > impl_->checkpoint_limit)) {
+            // Keep the release policy's live prompt snapshot for appends, but
+            // take it before the partial chunk. Replaying only that tail avoids
+            // the off-grid decode endpoint and the much older host checkpoint.
+            if (automatic) {
+                request->anchor_at = MessageCheckpoint::replay_base(prompt_n - 1, chunk, {});
+            }
+            request->checkpoint_chunk = chunk;
+            at = MessageCheckpoint::on_steps(std::min(at, impl_->checkpoint_limit), {}, {}, chunk);
+        } else if (eligible && !plain && impl_->canonical_frontiers) {
+            request->canonical_chat   = true;
+            request->checkpoint_chunk = chunk;
+            auto split                = [&](std::uint32_t position, PrefixReusePath path) {
+                const auto base = MessageCheckpoint::replay_base(position, chunk, request->media);
+                if (position != base) { request->frontiers.push_back({base, position, path}); }
+                return base;
+            };
+            for (auto& marker : request->shared_at) {
+                marker = split(marker, PrefixReusePath::SharedStablePrefix);
+            }
+            auto& shared = request->shared_at;
+            shared.erase(std::unique(shared.begin(), shared.end()), shared.end());
+            if (request->anchor_at < prompt_n) {
+                request->anchor_at = split(request->anchor_at, PrefixReusePath::PrivateTurnClosure);
+            }
+            at = MessageCheckpoint::on_steps(std::min(at, impl_->checkpoint_limit), shared,
+                                             request->media, chunk);
+        }
+        if (request->reusable && !options.execution.branches && at >= Impl::kMinStoredTokens &&
             at < request->anchor_at) {
             request->checkpoint_at = at;
             request->shared_at.insert(

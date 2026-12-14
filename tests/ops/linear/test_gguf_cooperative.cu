@@ -22,6 +22,22 @@ __global__ void compare_decoders(const std::uint8_t* weights, int blocks, int* f
     vec::Slice plain{}, cooperative{};
     D::decode(block, lane % 8, nullptr, plain);
     D::template decode<true>(block, lane % 8, nullptr, cooperative);
+    if constexpr (Type == GGML_TYPE_Q6_K) {
+        vec::Slice aligned{}, row_bounded{};
+        D::decode_aligned(block, lane % 8, aligned, true);
+        D::decode_aligned(block, lane % 8, row_bounded, threadIdx.x % 32 < 8);
+        for (int i = 0; i < 8; ++i) {
+            if (plain.w[i] != aligned.w[i] || plain.w[i] != row_bounded.w[i]) {
+                atomicAdd(failures, 1);
+            }
+        }
+        for (int i = 0; i < 2; ++i) {
+            if (__float_as_uint(plain.f[i]) != __float_as_uint(aligned.f[i]) ||
+                __float_as_uint(plain.f[i]) != __float_as_uint(row_bounded.f[i])) {
+                atomicAdd(failures, 1);
+            }
+        }
+    }
     for (int i = 0; i < 8; ++i) {
         if (plain.w[i] != cooperative.w[i]) { atomicAdd(failures, 1); }
     }
@@ -43,7 +59,7 @@ void run() {
     std::vector<std::uint8_t> weights(16 * D::kBlockBytes);
     std::uint8_t* device = nullptr;
     int* failures = nullptr;
-    checked(cudaMalloc(&device, weights.size()));
+    checked(cudaMalloc(&device, weights.size() + (Type == GGML_TYPE_Q6_K ? 2 : 0)));
     checked(cudaMalloc(&failures, sizeof(int)));
     checked(cudaMemset(failures, 0, sizeof(int)));
     for (int sample = 0; sample < 64; ++sample) {
@@ -57,10 +73,14 @@ void run() {
                 std::memcpy(weights.data() + b * D::kBlockBytes + 208, &scale, 2);
             }
         }
-        checked(cudaMemcpy(device, weights.data(), weights.size(), cudaMemcpyHostToDevice));
-        for (int blocks = 1; blocks <= 4; ++blocks) {
-            compare_decoders<Type><<<1, 128>>>(device, blocks, failures);
-            checked(cudaGetLastError());
+        const int alignments = Type == GGML_TYPE_Q6_K ? 2 : 1;
+        for (int offset = 0; offset < alignments * 2; offset += 2) {
+            checked(cudaMemcpy(device + offset, weights.data(), weights.size(),
+                               cudaMemcpyHostToDevice));
+            for (int blocks = 1; blocks <= 4; ++blocks) {
+                compare_decoders<Type><<<1, 128>>>(device + offset, blocks, failures);
+                checked(cudaGetLastError());
+            }
         }
     }
     int count = 0;

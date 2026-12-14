@@ -519,6 +519,36 @@ std::vector<TapHint> boundaries(std::initializer_list<std::uint32_t> at) {
 }
 
 void check_steps() {
+    constexpr std::uint32_t chunk = 4096;
+    check(MessageCheckpoint::replay_base(24576, chunk, {}) == 24576, "aligned marker");
+    check(MessageCheckpoint::replay_base(24575, chunk, {}) == 20480, "before a chunk end");
+    check(MessageCheckpoint::replay_base(24577, chunk, {}) == 24576, "after a chunk end");
+    check(MessageCheckpoint::replay_base(511, chunk, {}) == 0, "marker in the first chunk");
+    const std::vector<ContextMediaMark> straddling{{.begin = 4080, .count = 32}};
+    check(MessageCheckpoint::replay_base(4200, chunk, straddling) == 0, "whole media replay");
+    const auto fits = [](std::uint32_t at) {
+        return Store::page_rounded(std::uint64_t(at) * 2048) <= 8 * kPage;
+    };
+    check(MessageCheckpoint::last_fitting_step(204800, chunk, fits) == 32768,
+          "an exact page budget fits the last complete chunk");
+    check(MessageCheckpoint::last_fitting_step(32767, chunk, fits) == 28672,
+          "a partial final chunk never counts as a full checkpoint");
+    check(MessageCheckpoint::last_fitting_step(204800, chunk, [](auto) { return false; }) == 0,
+          "no chunk fits a disabled store");
+    check(MessageCheckpoint::last_fitting_step(204800, 0, fits) == 0,
+          "no checkpoint without a chunk size");
+
+    // A 33,280-token miss used to split its final 512 tokens at a departure
+    // frontier even though a message checkpoint already covered the prior chunk.
+    const auto message = MessageCheckpoint::at({}, 33280, {}, {});
+    const auto aligned = MessageCheckpoint::on_steps(message, {}, {}, chunk);
+    check(aligned == 32768, "keep the message checkpoint at the preceding chunk");
+    const std::vector<std::uint32_t> checkpoints{aligned};
+    check(MessageCheckpoint::on_steps(33024, checkpoints, {}, chunk) == 0,
+          "a duplicate departure must not split the final chunk");
+    check(MessageCheckpoint::on_steps(33024, {}, {}, chunk, aligned) == 0,
+          "resuming from the checkpoint leaves the tail whole");
+
     // Steps of 2,048 tokens from 0: a checkpoint at 4,608 moves down to 4,096.
     const std::vector<std::uint32_t> none;
     check(MessageCheckpoint::on_steps(4608, none, {}, 2048) == 4096,
@@ -554,6 +584,21 @@ void check_steps() {
     const std::vector<std::uint32_t> above{300, 7000};
     check(MessageCheckpoint::on_steps(9600, above, {}, 2048, 6000) == 9048,
           "steps from the resume point restart at a frontier above it");
+}
+
+void check_hybrid_policy() {
+    using Policy = ninfer::runtime::HybridCheckpointPolicy;
+    check(!Policy::canonical(65535, true, false, false, 131072), "short chat is legacy");
+    check(Policy::canonical(65536, true, false, false, 131072), "long text chat is canonical");
+    check(!Policy::canonical(200000, true, true, false, 131072), "media remains legacy");
+    check(!Policy::canonical(200000, false, false, false, 131072), "ineligible stays legacy");
+    check(!Policy::canonical(65536, true, false, true, 131072), "plain within limit is legacy");
+    check(Policy::canonical(200000, true, false, true, 131072), "long plain over limit");
+    check(Policy::same_domain(false, true, false), "disabled policy preserves legacy");
+    check(Policy::same_domain(true, false, false), "legacy reuse");
+    check(Policy::same_domain(true, true, true), "canonical reuse");
+    check(!Policy::same_domain(true, true, false), "no legacy-to-canonical reuse");
+    check(!Policy::same_domain(true, false, true), "no canonical-to-legacy reuse");
 }
 
 void check_message_checkpoint() {
@@ -601,6 +646,7 @@ int main() {
     const auto root = scratch();
     try {
         check_message_checkpoint();
+        check_hybrid_policy();
         check_steps();
         check_host_budget();
         check_physical_pressure_reclaim();
