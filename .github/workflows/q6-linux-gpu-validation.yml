@@ -1,0 +1,25 @@
+name: Q6 Linux GPU validation packages
+
+on:
+  push:
+    branches: ['ci/q6-linux-gpu-20261214']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: q6-linux-gpu-packages
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    if: github.repository == 'spk-c/ninfer-all-rtx4090'
+    strategy:
+      fail-fast: false
+      matrix:
+        cuda: ['12.9.2', '13.4.3']
+    uses: ./.github/workflows/ci-cuda-sm89.yml
+    with:
+      cuda: ${{ matrix.cuda }}
+    secrets:
+      HF_BUILD_CACHE_TOKEN: ${{ secrets.HF_BUILD_CACHE_TOKEN }}

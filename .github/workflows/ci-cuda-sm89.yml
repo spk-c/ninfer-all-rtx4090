@@ -291,7 +291,7 @@ jobs:
           --family "$CI_CACHE_FAMILY" --exclude-baseline build-cache-baseline.tsv
           ${{ github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock' && '--verify-upload' || '' }}
       - name: Package exact-revision Linux GPU test runtime
-        if: github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock'
+        if: github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock' || (github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/ci/q6-linux-gpu-20261214' && github.workflow == 'Q6 Linux GPU validation packages')
         timeout-minutes: 20
         env:
           NINFER_BUILD_ROOT: ${{ github.workspace }}/build-release
@@ -299,7 +299,7 @@ jobs:
           scripts/package-release.sh
           python3.11 .github/scripts/verify-sm89-gpu-package.py dist "$(git rev-parse HEAD)" "$CUDA_VERSION"
       - name: Upload Linux GPU validation package
-        if: github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock'
+        if: github.workflow_ref == 'spk-c/ninfer-all-rtx4090/.github/workflows/sm89-experimental-matrix.yml@refs/heads/perf/sm89-tensor-unlock' || (github.repository == 'spk-c/ninfer-all-rtx4090' && github.ref == 'refs/heads/ci/q6-linux-gpu-20261214' && github.workflow == 'Q6 Linux GPU validation packages')
         uses: actions/upload-artifact@v7
         with:
           name: gpu-test-linux-cuda-${{ inputs.cuda }}-${{ github.sha }}
