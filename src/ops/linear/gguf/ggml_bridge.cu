@@ -8,6 +8,7 @@
 #include "q8_1_value.cuh"
 
 #include "../../common/device_tier.h"
+#include "../../common/device_multiprocessors.h"
 #include "../../common/fixed_point.cuh"
 #include "../../common/sm89_unlock_lt.h"
 
@@ -1044,6 +1045,20 @@ void moe_decode_down(GgmlType type, const MoeDecodeDownArgs& args, int chunk, cu
         args.fixed == nullptr || (args.y != nullptr && args.counter == nullptr) ||
         (args.ids_b != nullptr && args.table_b == nullptr)) {
         throw std::invalid_argument("gguf moe decode: invalid down arguments");
+    }
+    // Experimental SM89 Q6_K down route: reuse the existing four-column kernel
+    // for the prepared, expert-major six-to-eight-token verification geometry.
+    // No change to per-pair FP32 arithmetic, fixed-product rounding or routing.
+    static const bool down4 = [] {
+        const char* value = std::getenv("NINFER_SM89_Q6_DOWN4");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    if (down4 && type == GgmlType::Q6_K && chunk == 8 && args.k == 512 &&
+        args.rows == 2048 && args.tokens >= 6 && args.tokens <= 8 &&
+        args.per_token == 8 && args.slots == args.tokens * args.per_token &&
+        args.records != nullptr && args.qs != nullptr && args.y == nullptr &&
+        ::ninfer::ops::detail::current_device_compute_capability(0) == 89) {
+        chunk = 4;
     }
     detail::decode_launcher<detail::DecodeLaunch<MoeDecodeDownArgs>, detail::PickDown>(type)(
         args, chunk, stream);

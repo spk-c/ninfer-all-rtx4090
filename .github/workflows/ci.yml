@@ -198,8 +198,8 @@ jobs:
           }
           "CUDA_PATH=$cuda" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "$cuda\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
-      # Headers and import libraries are all a host-only compile reads: FFmpeg 9 from BtbN's latest
-      # builds (whichever 9.x they carry; the minor moves and its asset name with it), laid out as
+      # Headers and import libraries are all a host-only compile reads: FFmpeg 9 from the current
+      # FFmpeg-Builds release (its tag and revisioned asset names move), laid out as
       # the vcpkg triplet tree cmake/FindFFMPEG.cmake reads, zlib for the native PNG decoder from the
       # runner's vcpkg, and Mbed TLS from its pinned release archive.
       - name: FFmpeg, zlib and Mbed TLS headers
@@ -210,10 +210,20 @@ jobs:
           $deps = Join-Path $env:RUNNER_TEMP 'deps'
           $tree = Join-Path $deps 'installed\x64-windows'
           New-Item -ItemType Directory -Force -Path $tree | Out-Null
-          $asset = gh release view latest --repo BtbN/FFmpeg-Builds --json assets --jq '[.assets[].name | select(test("^ffmpeg-n9\\.[0-9]+-latest-win64-lgpl-shared-9\\.[0-9]+\\.zip$"))] | sort | last'
-          if ($LASTEXITCODE -ne 0 -or -not $asset) { throw 'no FFmpeg 9 build in BtbN latest release' }
-          gh release download latest --repo BtbN/FFmpeg-Builds --pattern $asset --output "$deps\ffmpeg.zip"
-          if ($LASTEXITCODE -ne 0) { throw "could not download $asset" }
+          $repo = 'FFmpeg-Builds/FFmpeg-Builds'
+          $releaseJson = gh api "repos/$repo/releases/latest"
+          if ($LASTEXITCODE -ne 0) { throw "could not resolve latest release of $repo" }
+          $release = $releaseJson | ConvertFrom-Json
+          $asset = $release.assets | Where-Object {
+            $_.name -match '^ffmpeg-n9\.[0-9]+(?:\.[0-9]+)?(?:-[0-9]+-g[0-9a-f]+|-latest)-win64-lgpl-shared-9\.[0-9]+\.zip$'
+          } | Sort-Object -Property @{Expression={ [version]([regex]::Match($_.name, '^ffmpeg-n(9\.[0-9]+(?:\.[0-9]+)?)').Groups[1].Value) }} -Descending | Select-Object -First 1
+          if (-not $release.tag_name -or -not $asset) { throw "no FFmpeg 9 LGPL shared win64 build in $repo release $($release.tag_name)" }
+          Write-Host "Using FFmpeg release $($release.tag_name): $($asset.name)"
+          gh release download $release.tag_name --repo $repo --pattern $asset.name --output "$deps\ffmpeg.zip"
+          if ($LASTEXITCODE -ne 0) { throw "could not download $($asset.name)" }
+          if ($asset.digest -match '^sha256:([a-f0-9]{64})$') {
+            if ((Get-FileHash "$deps\ffmpeg.zip" -Algorithm SHA256).Hash -ine $Matches[1]) { throw 'FFmpeg archive checksum mismatch' }
+          }
           Expand-Archive -Path "$deps\ffmpeg.zip" -DestinationPath $deps
           $ffmpeg = Get-ChildItem -Path $deps -Directory -Filter 'ffmpeg-*' | Select-Object -First 1
           Copy-Item -Recurse -Path "$($ffmpeg.FullName)\include", "$($ffmpeg.FullName)\lib" -Destination $tree

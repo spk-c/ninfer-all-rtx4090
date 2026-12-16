@@ -91,6 +91,26 @@ static_assert(sizeof(ContextMediaMark) == 16);
 // long, at the boundary between them. Moved to a media unit's start rather than inside one; none
 // (0) within kSeparation of `frontiers` (the request's other image frontiers). The caller checks
 // that an image there pays.
+// Experimental hybrid scope: only long, reusable text requests without
+// branch reads use the canonical arithmetic path. Short requests keep the
+// release split schedule. The threshold is a qualification parameter, not a
+// statement about model quality.
+struct HybridCheckpointPolicy {
+    static constexpr std::uint32_t kMinPrompt = 65536;
+
+    [[nodiscard]] static constexpr bool canonical(std::uint32_t prompt, bool eligible,
+                                                  bool has_media, bool plain,
+                                                  std::uint32_t checkpoint_limit) noexcept {
+        return eligible && !has_media && prompt >= kMinPrompt &&
+               (!plain || prompt > checkpoint_limit);
+    }
+
+    [[nodiscard]] static constexpr bool same_domain(bool enabled, bool request_domain,
+                                                    bool image_domain) noexcept {
+        return !enabled || request_domain == image_domain;
+    }
+};
+
 struct MessageCheckpoint {
     static constexpr std::uint32_t kGrain = 256, kSlack = 512, kLong = 768, kSeparation = 64;
 
@@ -125,6 +145,38 @@ struct MessageCheckpoint {
             if (other + kSeparation > frontier && frontier + kSeparation > other) { return 0; }
         }
         return frontier;
+    }
+
+    // Prefix whose recurrent state can seed both a structural frontier and the
+    // uninterrupted chunk. Never resume inside an encoded media unit.
+    [[nodiscard]] static std::uint32_t replay_base(std::uint32_t position, std::uint32_t chunk,
+                                                   std::span<const ContextMediaMark> media) {
+        if (!chunk) { return position; }
+        auto base = position / chunk * chunk;
+        for (auto it = media.rbegin(); it != media.rend(); ++it) {
+            if (it->begin < base && base - it->begin < it->count) {
+                base = it->begin / chunk * chunk;
+            }
+        }
+        return base;
+    }
+
+    // Largest complete step with a storable image. Image size must be monotone
+    // in the token position. Zero means no complete step fits.
+    template <class Fits>
+    [[nodiscard]] static std::uint32_t last_fitting_step(std::uint32_t context, std::uint32_t step,
+                                                         Fits fits) {
+        if (!step) { return 0; }
+        std::uint32_t low = 0, high = context / step;
+        while (low < high) {
+            const auto mid = high - (high - low) / 2;
+            if (fits(mid * step)) {
+                low = mid;
+            } else {
+                high = mid - 1;
+            }
+        }
+        return low * step;
     }
 
     // The checkpoint `at` moved down to the end of a prompt step, for an Engine whose prompt steps

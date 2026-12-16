@@ -17,6 +17,7 @@
 #include "../../common/device_multiprocessors.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <string_view>
 #include <type_traits>
 
@@ -546,6 +547,44 @@ struct Decoder<GGML_TYPE_Q6_K> {
             }
         }
     }
+    // Experimental SM89 loader: aligned words plus funnel shifts. A row is at least
+    // halfword aligned. The first low field must never read before that row.
+    __device__ __forceinline__ static void decode_aligned(const std::uint8_t* b, int u,
+                                                          Slice& s, bool first_block) {
+        const int half = u / 4, q = u % 4;
+        const float d = half_at(b + 208);
+        const auto* sc = reinterpret_cast<const std::int8_t*>(b + 192 + 8 * half);
+        s.f[0] = d * float(sc[2 * q]);
+        s.f[1] = d * float(sc[2 * q + 1]);
+        const auto* ql = b + 64 * half + 32 * (q & 1);
+        const auto* qh = b + 128 + 32 * half;
+        const auto* l = reinterpret_cast<const std::uint32_t*>(
+            reinterpret_cast<std::uintptr_t>(ql) & ~std::uintptr_t(3));
+        const auto* h = reinterpret_cast<const std::uint32_t*>(
+            reinterpret_cast<std::uintptr_t>(qh) & ~std::uintptr_t(3));
+        const unsigned skew = unsigned(reinterpret_cast<std::uintptr_t>(ql) & 3) * 8;
+        std::uint32_t lo[9], hi[9];
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            if (i == 0 && first_block && skew && ql == b) {
+                lo[i] = std::uint32_t(*reinterpret_cast<const std::uint16_t*>(ql)) << 16;
+            } else {
+                lo[i] = l[i];
+            }
+            hi[i] = h[i];
+        }
+        lo[8] = skew ? l[8] : 0;
+        hi[8] = skew ? h[8] : 0;
+#pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            const std::uint32_t lv = __funnelshift_r(lo[i], lo[i + 1], skew);
+            const std::uint32_t hv = __funnelshift_r(hi[i], hi[i + 1], skew);
+            const std::uint32_t v = ((lv >> (4 * (q >> 1))) & 0x0F0F0F0Fu) |
+                                    (((hv >> (2 * q)) << 4) & 0x30303030u);
+            s.w[i] = int(v ^ 0xE0E0E0E0u ^ ((v & 0x20202020u) * 6u));
+        }
+    }
+
     __device__ __forceinline__ static float dot(const Slice& s, const int* a, float d, float) {
         return __fmul_rn(d, __fadd_rn(__fmul_rn(s.f[0], float(dot4(s.w, a, 0))),
                                       __fmul_rn(s.f[1], float(dot4(s.w + 4, a + 4, 0)))));
@@ -1877,7 +1916,6 @@ inline constexpr int kDecodeRowPasses = 4;
 inline constexpr int kUpWarps       = 4;
 inline constexpr int kUpPasses      = 2;
 inline constexpr int kUpRows        = kUpWarps * kUpPasses;
-inline constexpr int kUpGroupBlocks = QK8_1 / kUpRows;
 
 // Whether the decode kernels of `type` apply an expert's multipliers (MoeDecodeUpArgs::scales):
 // NVFP4 banks alone carry them, and the other formats' kernels hold no code for them.
@@ -1890,8 +1928,12 @@ inline constexpr bool kMoeDecodeScaled = type == GGML_TYPE_NVFP4;
 // order, so every row's sums are moe_kernel's. The block stores the middles; with quantized
 // middles the last of a group's four blocks to finish then quantizes the group's 32 values of
 // every pair (one warp per pair, quantize_vector_kernel's arithmetic).
-template <ggml_type type, int T, bool Cooperative, int K>
-__launch_bounds__(kUpWarps * 32, 4) __global__ void moe_decode_up_kernel(MoeDecodeUpArgs p) {
+template <ggml_type type, int T, bool Cooperative, int K, int Warps = kUpWarps,
+          int Passes = kUpPasses, bool AlignedWeight = false>
+__launch_bounds__(Warps * 32, 4) __global__ void moe_decode_up_kernel(MoeDecodeUpArgs p) {
+    constexpr int rows_per_block = Warps * Passes;
+    static_assert(rows_per_block > 0 && QK8_1 % rows_per_block == 0);
+    constexpr int group_blocks = QK8_1 / rows_per_block;
     ninfer::pdl::arch_enter();
     using D                   = Decoder<type>;
     constexpr int kTable      = D::kTableWords > 0 ? D::kTableWords : 4;
@@ -1970,7 +2012,7 @@ __launch_bounds__(kUpWarps * 32, 4) __global__ void moe_decode_up_kernel(MoeDeco
     const std::uint8_t* second = p.up[expert];
     const int warp             = threadIdx.x >> 5;
     const int lane             = threadIdx.x & 31;
-    const int row_begin        = blockIdx.x * kUpRows;
+    const int row_begin        = blockIdx.x * rows_per_block;
     const bool scaled          = kMoeDecodeScaled<type> && p.scales != nullptr;
     const float gate_scale     = scaled ? p.scales[3 * expert] : 1.0f;
     const float up_scale       = scaled ? p.scales[3 * expert + 1] : 1.0f;
@@ -1979,9 +2021,9 @@ __launch_bounds__(kUpWarps * 32, 4) __global__ void moe_decode_up_kernel(MoeDeco
     // Each column's sums are the same whatever the unrolling.
     const auto up_columns = [&]<int C>(int c0) {
         const int m_cols = min(C, n - c0);
-        float acc[kUpPasses][2][C];
+        float acc[Passes][2][C];
 #pragma unroll
-        for (int pass = 0; pass < kUpPasses; ++pass) {
+        for (int pass = 0; pass < Passes; ++pass) {
 #pragma unroll
             for (int r = 0; r < 2; ++r) {
 #pragma unroll
@@ -2010,14 +2052,20 @@ __launch_bounds__(kUpWarps * 32, 4) __global__ void moe_decode_up_kernel(MoeDeco
                 a[j][4] = v1.x; a[j][5] = v1.y; a[j][6] = v1.z; a[j][7] = v1.w;
             }
 #pragma unroll
-            for (int pass = 0; pass < kUpPasses; ++pass) {
-                const int row = min(row_begin + kUpWarps * pass + warp, p.rows - 1);
+            for (int pass = 0; pass < Passes; ++pass) {
+                const int row = min(row_begin + Warps * pass + warp, p.rows - 1);
                 // Slice s of the row (a dead lane reads the last one).
                 const std::int64_t at = std::int64_t(row) * p.row_bytes +
                                         std::int64_t(s / kPerBlock) * D::kBlockBytes;
                 Slice gate_slice, up_slice;
-                decode_slice<D, Cooperative>(first + at, s % kPerBlock, table, gate_slice);
-                decode_slice<D, Cooperative>(second + at, s % kPerBlock, table, up_slice);
+                if constexpr (AlignedWeight) {
+                    static_assert(type == GGML_TYPE_Q6_K);
+                    D::decode_aligned(first + at, s % kPerBlock, gate_slice, s < kPerBlock);
+                    D::decode_aligned(second + at, s % kPerBlock, up_slice, s < kPerBlock);
+                } else {
+                    decode_slice<D, Cooperative>(first + at, s % kPerBlock, table, gate_slice);
+                    decode_slice<D, Cooperative>(second + at, s % kPerBlock, table, up_slice);
+                }
 #pragma unroll
                 for (int j = 0; j < C; ++j) {
                     const float g = dot_slice<D>(gate_slice, a[j], d[j], sum[j], qs_sum[j]);
@@ -2030,8 +2078,8 @@ __launch_bounds__(kUpWarps * 32, 4) __global__ void moe_decode_up_kernel(MoeDeco
             }
         }
 #pragma unroll
-        for (int pass = 0; pass < kUpPasses; ++pass) {
-            const int local = kUpWarps * pass + warp;
+        for (int pass = 0; pass < Passes; ++pass) {
+            const int local = Warps * pass + warp;
             const int row   = row_begin + local;
 #pragma unroll
             for (int r = 0; r < 2; ++r) {
@@ -2068,11 +2116,11 @@ __launch_bounds__(kUpWarps * 32, 4) __global__ void moe_decode_up_kernel(MoeDeco
     if (p.middle_qs == nullptr) { return; }
     // The group's last block to finish quantizes it. Every thread's middles are made visible
     // before its block counts itself done; the count returns to zero for the next call.
-    const int g = blockIdx.x / kUpGroupBlocks; // the group: 32 rows
+    const int g        = blockIdx.x / group_blocks; // the group: 32 rows
     unsigned int* done = p.group_done + std::int64_t(blockIdx.y) * (p.rows / QK8_1) + g;
     __threadfence();
     __syncthreads();
-    if (threadIdx.x == 0) { last = atomicAdd(done, 1u) == kUpGroupBlocks - 1; }
+    if (threadIdx.x == 0) { last = atomicAdd(done, 1u) == group_blocks - 1; }
     __syncthreads();
     if (!last) { return; }
     __threadfence();
@@ -2080,7 +2128,7 @@ __launch_bounds__(kUpWarps * 32, 4) __global__ void moe_decode_up_kernel(MoeDeco
     // Warp w quantizes pair w's 32 values, lane l value l: the warp butterfly of
     // quantize_vector_kernel (offsets 16 .. 1) for the maximum and the sum. Through L2: other
     // blocks wrote the group.
-    for (int j = warp; j < n; j += kUpWarps) {
+    for (int j = warp; j < n; j += Warps) {
         const float v = __bfloat162float(__ushort_as_bfloat16(__ldcg(
             reinterpret_cast<const unsigned short*>(p.middle) + std::int64_t(pairs[j]) * p.rows +
             QK8_1 * g + lane)));
@@ -2442,6 +2490,23 @@ void moe_decode_up_chunk(const MoeDecodeUpArgs& args, cudaStream_t stream) {
         args.qs != nullptr ? 0
                            : std::size_t(columns) * K +
                                  std::size_t(columns) * (K / QK8_1) * (sizeof(half2) + sizeof(int));
+    // Opt-in only, scoped to the measured Q6_K / SM89 / 2048 geometry.
+    // "small" selects one/two-token calls, "all" also enables wider calls.
+    if constexpr (type == GGML_TYPE_Q6_K && K == 2048) {
+        static const int mode = [] {
+            const char* value = std::getenv("NINFER_SM89_Q6_MOE_ALIGNED");
+            const std::string_view flag = value ? value : "";
+            return flag == "small" ? 1 : flag == "all" ? 2 : 0;
+        }();
+        if ((mode == 2 || (mode == 1 && T <= 2)) && args.qs != nullptr &&
+            args.rows == 512 && args.row_bytes % 2 == 0 &&
+            ninfer::ops::detail::current_device_compute_capability(0) == 89) {
+            ninfer::pdl::launch_arch(dim3(groups, args.slots, 1), kUpWarps * 32, shared_bytes,
+                stream, moe_decode_up_kernel<type, T, false, K, kUpWarps, kUpPasses, true>, args);
+            check(cudaGetLastError(), "moe decode up aligned launch");
+            return;
+        }
+    }
     ninfer::pdl::launch_arch(dim3(groups, args.slots, 1), kUpWarps * 32, shared_bytes, stream,
                              moe_decode_up_kernel<type, T, Cooperative, K>, args);
     check(cudaGetLastError(), "moe decode up launch");
