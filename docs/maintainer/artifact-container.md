@@ -766,3 +766,5 @@ query 使用 `w.draft.qkv [6144,5120]` 中的 K 区域，context 使用独立的
 | 拿到另一个 artifact 的同编号续卷 | artifact_id 不匹配 |
 | 启用文件未提供的 Vision/spec | 所选组件缺失 |
 | 元数据与表示合法，但原生 Op 缺少相应分组或 shape 入口 | 实际 Op 准备、warmup 或调用失败 |
+
+The reader caches up to four parsed directories keyed by the exact directory bytes, role and file name. Every open checks framing and length; overlays merge into a private copy.

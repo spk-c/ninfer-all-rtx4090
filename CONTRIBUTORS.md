@@ -33,6 +33,8 @@ their source commit, so `git log` is the complete record; this page keeps the cr
 | [Lanzyu369](https://github.com/Lanzyu369) (Lanz Yu) | Qwen3.8-Flash-Next's and Qwen4's Vision tower kept in pinned host memory and streamed a block at a time through a device window (`--vision-residency overlay`) | [#642](https://github.com/iamwavecut/ninfer-all/pull/642) |
 | [timothystewart6](https://github.com/timothystewart6) (Timothy Stewart) | Serving with no waiting requests (`--max-pending-requests 0`), for a router in front of several servers | [#689](https://github.com/iamwavecut/ninfer-all/pull/689) |
 
+| [TVHACKS](https://github.com/TVHACKS) | Shared parsing of artifact directories | [#930](https://github.com/iamwavecut/ninfer-all/pull/930) |
+
 ## Work carried from other forks
 
 | Source | Contribution |

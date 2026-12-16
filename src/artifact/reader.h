@@ -17,7 +17,7 @@ struct ReadSegment {
     std::uint64_t bytes              = 0;
 };
 
-// Owns the cold directory and lazily opened files. Runtime views borrow materialized storage,
+// Shares an immutable parsed directory and owns lazily opened files. Runtime views borrow materialized storage,
 // never this Reader. Encodings are interpreted only for requested objects.
 //
 // Each overlay (parse_directory's DirectoryRole::Overlay) joins the base's directory in order: its
