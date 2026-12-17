@@ -52,9 +52,26 @@ def render(releases, de=False):
         label = ('Vorabversion · GPU-Prüfung ausstehend' if de else 'Prerelease · GPU qualification pending') if r.get('prerelease') else ('Stabile Version · Prüfungsumfang siehe Release-Notes' if de else 'Stable release · see release notes for qualification scope')
         base = f'{REPO}/releases/download/{tag}/'
         content.append(f'<h3>{html.escape(tag)} — {label}</h3><div class="tablewrap"><table><thead><tr><th scope="col">{"Plattform" if de else "Platform"}</th><th scope="col">CUDA</th><th scope="col">Download</th><th scope="col">SHA-256</th></tr></thead><tbody>')
+        assets = {a['name']: a for a in r.get('assets', [])}
+        def uploaded(name):
+            asset = assets.get(name, {})
+            return asset.get('state') == 'uploaded' and bool(
+                re.fullmatch(r'sha256:[a-f0-9]{64}', asset.get('digest') or ''))
         for platform, cuda, volumes, manifest in rows:
-            parts = ' · '.join(f'<a href="{base}{name}">{name.rsplit(".",1)[-1]} ({size/1e6:.0f} MB)</a>' for name, size in volumes)
-            content.append(f'<tr><th scope="row">{platform.title()} x64</th><td>{cuda}</td><td>{parts}</td><td><a href="{base}{manifest}">SHA-256</a></td></tr>')
+            label = f'{platform.title()} x64 CUDA {cuda}'
+            links = []
+            for name, size in volumes:
+                part = name.rsplit('.', 1)[-1]
+                kind = '7-Zip' if platform == 'windows' else 'tar.gz'
+                links.append(f'<a href="{base}{name}" aria-label="{label} {kind} part {part}">{kind} {part} ({size/1e6:.0f} MB)</a>')
+            checks = f'<a href="{base}{manifest}" aria-label="{label} compact archive SHA-256">SHA-256</a>'
+            if platform == 'windows':
+                zip_name = volumes[0][0].split('.7z.')[0] + '.zip'
+                if uploaded(zip_name) and uploaded('SHA256SUMS.txt'):
+                    links.insert(0, f'<a href="{base}{zip_name}" aria-label="{label} ZIP download">ZIP ({assets[zip_name]["size"]/1e6:.0f} MB)</a>')
+                    checks += f' / <a href="{base}SHA256SUMS.txt" aria-label="{label} ZIP SHA-256">ZIP SHA-256</a>'
+            parts = ' / '.join(links)
+            content.append(f'<tr><th scope="row">{platform.title()} x64</th><td>{cuda}</td><td>{parts}</td><td>{checks}</td></tr>')
         content.append(f'</tbody></table></div><p><a href="{REPO}/releases/tag/{tag}">{"Release-Notes und Prüfungsumfang" if de else "Release notes and verification scope"}</a></p>')
     if not any(chosen):
         raise ValueError('No complete release found; preserve website')

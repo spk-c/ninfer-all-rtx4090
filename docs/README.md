@@ -4,7 +4,7 @@ Start with the [project README](../README.md) to download an artifact and run th
 the Docker image or from a build. The executables' `--help` output is the exact source for option
 spelling and defaults.
 
-[Changelog](../CHANGELOG.md) · [Current measured RTX 4090 profile](performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md) · [Benchmark index](../BENCHMARKS.md).
+[Latest stable download](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) | [v0.1.22 release scope](releases/rtx4090-v0.1.22.md) | [Changelog](../CHANGELOG.md) · [Measured v0.1.20 RTX 4090 profile](performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md) · [Benchmark index](../BENCHMARKS.md).
 
 ## User guides
 

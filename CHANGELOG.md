@@ -1,6 +1,20 @@
 # Changelog
 
-Release dates and links refer to published GitHub releases. Latest stable is v0.1.20; historical entries do not imply current performance or GPU qualification. See [all releases](https://github.com/spk-c/ninfer-all-rtx4090/releases).
+Release dates and links refer to published GitHub releases. See [latest stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest); historical entries do not imply current performance or GPU qualification. See [all releases](https://github.com/spk-c/ninfer-all-rtx4090/releases).
+
+## [v0.1.22](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.22) - 2026-12-16
+
+- Integrate Q6 hybrid checkpoints with shared context images, cache lineage and session handling.
+- Improve SM89 cooperative GGUF paths and extend focused cache/kernel regression coverage.
+- Repair Windows host CI FFmpeg release discovery.
+- All four Windows/Linux CUDA archives passed hosted build, package, loader and checksum verification; exact-archive GPU inference was not independently qualified.
+
+[Release scope and downloads](docs/releases/rtx4090-v0.1.22.md).
+
+## [v0.1.21](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.21) - 2026-12-12
+
+- Four Windows/Linux CUDA packages published and verified; Windows CUDA 13.4 also ran CPU CTest.
+- See the linked release for exact source and qualification details.
 
 ## After v0.1.20 (documentation and distribution)
 
@@ -9,7 +23,7 @@ Release dates and links refer to published GitHub releases. Latest stable is v0.
 
 ## [v0.1.20](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.20) — 2026-12-08
 
-**SM89 tuning, cache and serving fixes** · Current stable
+**SM89 tuning, cache and serving fixes** · Historical stable
 
 - Qualified WaveCut speculative-round, scoring and Windows admission fixes; smaller geometry-sized MoE workspace (81 MiB in the measured case).
 - Three-switch SM89 opt-in profile; selective KV staging remains opt-in. Valid authenticated shutdown JSON.
