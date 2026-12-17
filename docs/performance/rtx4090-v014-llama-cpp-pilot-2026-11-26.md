@@ -29,3 +29,26 @@ llama-server.exe -m source.gguf --host 127.0.0.1 --port 18086 --alias compare -c
 ```
 
 Local raw JSON retained under C:\ProgramData\SentinelX\ninfer-v014-release-proof: compare-ninfer.json SHA-256 `3771d78728c60fe4020c2716aa79981049d5a352f62c2495cf53f1133f1e8561`; compare-llama.json SHA-256 `757c9dd4ccc0f0749c4a712bd5d6dc5ff140784b037c810a2ff88370d6153a71`. Full logs alongside. Next: interleave independent restarts, longer prompts, output quality and matched KV/quantization where possible.
+
+## Repeatable HTTP runner
+
+The standard-library [comparison runner](../../bench/compare_http_engines.py) uses the same three
+prompts, warmup, seed and output budget. It records request-level latency, token usage,
+finish reasons, output hashes and failures. Its reported throughput includes prefill and HTTP
+overhead, not decode alone. Message hashes are diagnostic and are not quality scores.
+
+Create a separate metadata JSON for each engine containing the model and executable hashes,
+exact launch flags, driver, GPU power, cache configuration and host load. Start one engine
+at a time on the same GPU, then run:
+
+```powershell
+python bench/compare_http_engines.py --url http://127.0.0.1:18085/v1 --engine ninfer-v0.1.4 --metadata ninfer-metadata.json --output ninfer-run1.json
+# Stop NInfer cleanly, then start llama.cpp using the command above.
+python bench/compare_http_engines.py --url http://127.0.0.1:18086/v1 --engine llama-14310190c --metadata llama-metadata.json --output llama-run1.json
+```
+
+Repeat with reversed engine order and fresh processes. Use identical input/output budgets and
+report prompt counts, failures and deviations from matched settings. Avoid comparing results with
+different speculation modes or cached prefixes. For a new runtime revision use new metadata and
+output names. The original November result (14.6% higher aggregate HTTP throughput in NInfer)
+remains historical; no new v0.1.22 GPU measurement was made by adding this runner.

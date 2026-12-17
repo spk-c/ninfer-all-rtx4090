@@ -186,6 +186,10 @@ manifest and all numbered parts. [Windows archive guide](docs/release-archive-wi
 [Linux archive guide](docs/release-archive-linux.md). Native archives are separate
 from model weights. Release-specific qualification is recorded in the release notes.
 
+## Advanced guides
+
+[Q6_K hybrid inference](https://spk-c.github.io/ninfer-all-rtx4090/q6-hybrid.html) | [KV cache and prefix reuse](https://spk-c.github.io/ninfer-all-rtx4090/kv-cache.html) | [DFlash2 tuning](https://spk-c.github.io/ninfer-all-rtx4090/dflash2-guide.html) | [Local coding agents](https://spk-c.github.io/ninfer-all-rtx4090/coding-agents.html) | [NInfer vs llama.cpp](https://spk-c.github.io/ninfer-all-rtx4090/comparison.html).
+
 ## Quick start
 
 For the fastest measured GSQ-RCO DFlash2 profile, use the [validated Windows launch command](https://huggingface.co/SPK1337/Qwen4-35B-A3B-Heretic-V2-GSQ-RCO-NInfer-v3#quick-start). It uses the separate Q8_0 Engram and does not support MTP. The following UD-IQ4_XS example remains available for MTP-capable or lower-host-memory setups.

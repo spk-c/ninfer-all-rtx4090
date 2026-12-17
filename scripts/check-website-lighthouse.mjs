@@ -12,7 +12,7 @@ try {
   for(let i=0;i<50;i++){try{if((await fetch("http://127.0.0.1:"+port+"/json/version")).ok)break}catch{};await new Promise(r=>setTimeout(r,100))}
   mkdirSync("lighthouse-results",{recursive:true});
   for(const device of ["mobile","desktop"]){
-    for(const [name,path] of [["home",""],["configurator","configurator.html"]]){
+    for(const [name,path] of [["home",""],["configurator","configurator.html"],["q6-hybrid","q6-hybrid.html"],["kv-cache","kv-cache.html"],["dflash2-guide","dflash2-guide.html"],["coding-agents","coding-agents.html"],["comparison","comparison.html"]]){
       const desktop=device==="desktop";
       const flags={port,output:"json",logLevel:"error",onlyCategories:["performance","accessibility","best-practices","seo"],formFactor:device,screenEmulation:desktop?{mobile:false,width:1350,height:940,deviceScaleFactor:1,disabled:false}:{mobile:true,width:412,height:823,deviceScaleFactor:1.75,disabled:false},throttlingMethod:desktop?"provided":"simulate",skipAudits:["uses-http2","is-on-https"]};
       const result=await lighthouse(base+path,flags);

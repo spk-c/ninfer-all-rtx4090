@@ -6,6 +6,14 @@ spelling and defaults.
 
 [Latest stable download](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) | [v0.1.22 release scope](releases/rtx4090-v0.1.22.md) | [Changelog](../CHANGELOG.md) · [Measured v0.1.20 RTX 4090 profile](performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md) · [Benchmark index](../BENCHMARKS.md).
 
+## RTX 4090 practical guides
+
+- [Q6_K hybrid inference](https://spk-c.github.io/ninfer-all-rtx4090/q6-hybrid.html)
+- [KV cache and prefix reuse](https://spk-c.github.io/ninfer-all-rtx4090/kv-cache.html)
+- [DFlash2 tuning](https://spk-c.github.io/ninfer-all-rtx4090/dflash2-guide.html)
+- [Qwen Code and local coding agents](https://spk-c.github.io/ninfer-all-rtx4090/coding-agents.html)
+- [Engine comparison and historical results](https://spk-c.github.io/ninfer-all-rtx4090/comparison.html)
+
 ## User guides
 
 | Document | Purpose |
