@@ -589,3 +589,5 @@ Each floating-point Op is qualified against its independent mathematical oracle 
 public inputs. Packed weights are decoded with their stored scales. Exact transforms use exact
 oracles; private accumulation, staging and reduction order use the Op's numerical criteria.
 [Op development](op-development.md) owns that qualification contract.
+
+Tokenizer construction shares immutable vocabulary data for the last two distinct sets of tokenizer assets. Each tokenizer retains its own prompt-run cache; no prompt or response text enters the shared vocabulary cache.

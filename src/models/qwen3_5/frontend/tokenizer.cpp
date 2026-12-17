@@ -1587,7 +1587,29 @@ bool append_ordinary_text(BoundaryEncodedText& encoded, std::string_view text,
 
 } // namespace
 
-Tokenizer::Tokenizer(TokenizerResources resources) {
+struct TokenizerVocabulary {
+    explicit TokenizerVocabulary(TokenizerResources resources);
+    void load_sentencepiece(const nlohmann::json& root, const nlohmann::json& config,
+                            const nlohmann::json& model, TokenizerResources resources);
+
+    bool sentencepiece_ = false;
+    // Byte-level: whether ordinary text is NFC-normalized first, and how it splits into words.
+    bool nfc_              = true;
+    ByteLevelSplit split_ = ByteLevelSplit::Qwen;
+    // model.ignore_merges: a word the vocabulary holds whole is that token, before any merge.
+    bool whole_words_ = false;
+    std::vector<std::string> decoded_token_bytes_;
+    std::vector<bool> valid_token_ids_;
+    std::vector<bool> special_token_ids_;
+    std::unordered_map<std::string, int> vocab_token_to_id_;
+    BpeMergeTable bpe_merge_rules_;
+    std::array<int, 256> byte_token_ids_{};
+    std::vector<AddedToken> added_tokens_;
+    std::array<std::vector<std::size_t>, 256> added_token_candidates_;
+    std::vector<int> default_stop_token_ids_;
+};
+
+TokenizerVocabulary::TokenizerVocabulary(TokenizerResources resources) {
     if (resources.tokenizer_json.empty() || resources.tokenizer_config_json.empty() ||
         resources.generation_config_json.empty()) {
         throw std::invalid_argument("embedded tokenizer resources are empty");
@@ -1645,10 +1667,9 @@ Tokenizer::Tokenizer(TokenizerResources resources) {
     bpe_merge_rules_        = load_bpe_merge_rules(model, tokenizer_label, vocab_token_to_id_);
     byte_token_ids_         = load_byte_token_ids(vocab_token_to_id_);
     default_stop_token_ids_ = load_default_stop_token_ids(resources.generation_config_json);
-    run_cache_              = std::make_shared<OrdinaryRunCache>();
 }
 
-void Tokenizer::load_sentencepiece(const nlohmann::json& root, const nlohmann::json& config,
+void TokenizerVocabulary::load_sentencepiece(const nlohmann::json& root, const nlohmann::json& config,
                                    const nlohmann::json& model, TokenizerResources resources) {
     constexpr std::string_view label = "tokenizer.json";
     sentencepiece_                   = true;
@@ -1709,8 +1730,69 @@ void Tokenizer::load_sentencepiece(const nlohmann::json& root, const nlohmann::j
     bpe_merge_rules_        = load_bpe_merge_rules(model, label, vocab_token_to_id_, true);
     byte_token_ids_         = load_byte_fallback_ids(vocab_token_to_id_);
     default_stop_token_ids_ = load_default_stop_token_ids(resources.generation_config_json);
-    run_cache_              = std::make_shared<OrdinaryRunCache>();
 }
+
+namespace {
+
+struct KeptVocabulary {
+    std::string tokenizer_json, tokenizer_config_json, generation_config_json;
+    std::once_flag once;
+    std::shared_ptr<const TokenizerVocabulary> vocabulary;
+
+    explicit KeptVocabulary(const TokenizerResources& resources)
+        : tokenizer_json(resources.tokenizer_json),
+          tokenizer_config_json(resources.tokenizer_config_json),
+          generation_config_json(resources.generation_config_json) {}
+
+    [[nodiscard]] bool holds(const TokenizerResources& resources) const {
+        return tokenizer_json == resources.tokenizer_json &&
+               tokenizer_config_json == resources.tokenizer_config_json &&
+               generation_config_json == resources.generation_config_json;
+    }
+};
+
+std::shared_ptr<KeptVocabulary> kept_vocabulary(const TokenizerResources& resources) {
+    static std::mutex mutex;
+    static std::array<std::shared_ptr<KeptVocabulary>, 2> entries;
+    static std::size_t next = 0;
+
+    // Release the evicted assets and vocabulary after unlocking. An outstanding build keeps its own
+    // reference, and loaded models retain only the vocabulary.
+    std::shared_ptr<KeptVocabulary> retired;
+    const std::lock_guard lock(mutex);
+    for (const auto& entry : entries) {
+        if (entry && entry->holds(resources)) { return entry; }
+    }
+    auto entry = std::make_shared<KeptVocabulary>(resources);
+    retired    = std::exchange(entries[next], entry);
+    next       = (next + 1) % entries.size();
+    return entry;
+}
+
+std::shared_ptr<const TokenizerVocabulary> shared_vocabulary(TokenizerResources resources) {
+    const auto entry = kept_vocabulary(resources);
+    // Concurrent loads that find this entry wait for its build. Other assets can build in parallel.
+    std::call_once(entry->once, [&] {
+        entry->vocabulary = std::make_shared<const TokenizerVocabulary>(TokenizerResources{
+            entry->tokenizer_json, entry->tokenizer_config_json, entry->generation_config_json});
+    });
+    return entry->vocabulary;
+}
+
+} // namespace
+
+Tokenizer::Tokenizer(TokenizerResources resources)
+    : vocabulary_(shared_vocabulary(resources)), run_cache_(std::make_shared<OrdinaryRunCache>()) {}
+
+const std::vector<int>& Tokenizer::default_stop_token_ids() const noexcept {
+    return vocabulary_->default_stop_token_ids_;
+}
+
+std::size_t Tokenizer::vocab_size() const noexcept {
+    return vocabulary_->decoded_token_bytes_.size();
+}
+
+bool Tokenizer::sentencepiece() const noexcept { return vocabulary_->sentencepiece_; }
 
 std::vector<int> Tokenizer::encode(std::string_view text, EncodeOptions options) const {
     BoundaryEncodedText encoded = encode_with_boundaries(text, {}, options);
@@ -1753,13 +1835,13 @@ BoundaryEncodedText Tokenizer::encode_with_boundaries(
         const auto requests = std::span<const IndexedByteBoundary>(boundaries)
                                   .subspan(boundary_cursor, request_end - boundary_cursor);
         const bool complete =
-            sentencepiece_
+            vocabulary_->sentencepiece_
                 ? append_sentencepiece_run(encoded, text.substr(begin, end - begin), begin,
-                                           requests, bpe_merge_rules_, vocab_token_to_id_,
-                                           byte_token_ids_, options.max_tokens, run_cache_.get())
+                                           requests, vocabulary_->bpe_merge_rules_, vocabulary_->vocab_token_to_id_,
+                                           vocabulary_->byte_token_ids_, options.max_tokens, run_cache_.get())
                 : append_ordinary_text(encoded, text.substr(begin, end - begin), begin, requests,
-                                       nfc_, split_, bpe_merge_rules_, byte_token_ids_,
-                                       whole_words_ ? &vocab_token_to_id_ : nullptr,
+                                       vocabulary_->nfc_, vocabulary_->split_, vocabulary_->bpe_merge_rules_, vocabulary_->byte_token_ids_,
+                                       vocabulary_->whole_words_ ? &vocabulary_->vocab_token_to_id_ : nullptr,
                                        options.max_tokens, run_cache_.get());
         boundary_cursor = request_end;
         return complete;
@@ -1774,9 +1856,9 @@ BoundaryEncodedText Tokenizer::encode_with_boundaries(
     std::size_t pos            = 0;
     while (pos < text.size()) {
         const AddedToken* match_token = nullptr;
-        const auto& candidates = added_token_candidates_[static_cast<unsigned char>(text[pos])];
+        const auto& candidates = vocabulary_->added_token_candidates_[static_cast<unsigned char>(text[pos])];
         for (const std::size_t index : candidates) {
-            const AddedToken& token = added_tokens_[index];
+            const AddedToken& token = vocabulary_->added_tokens_[index];
             if (token.content.size() <= text.size() - pos &&
                 text.compare(pos, token.content.size(), token.content) == 0 &&
                 !text::overlaps(literal_spans, pos, pos + token.content.size())) {
@@ -1837,13 +1919,13 @@ DecodedTokenView Tokenizer::decoded_token(int id) const {
                                     std::to_string(id));
     }
     const auto index = static_cast<std::size_t>(id);
-    if (index >= decoded_token_bytes_.size() || index >= valid_token_ids_.size() ||
-        !valid_token_ids_.at(index)) {
+    if (index >= vocabulary_->decoded_token_bytes_.size() || index >= vocabulary_->valid_token_ids_.size() ||
+        !vocabulary_->valid_token_ids_.at(index)) {
         throw std::out_of_range("Tokenizer::decode token id " + std::to_string(id) +
                                 " is outside loaded vocabulary");
     }
-    return DecodedTokenView{.bytes   = decoded_token_bytes_[index],
-                            .special = special_token_ids_[index]};
+    return DecodedTokenView{.bytes   = vocabulary_->decoded_token_bytes_[index],
+                            .special = vocabulary_->special_token_ids_[index]};
 }
 
 std::string_view Tokenizer::decode_token_bytes(int id, bool skip_special_tokens) const {
@@ -1852,19 +1934,19 @@ std::string_view Tokenizer::decode_token_bytes(int id, bool skip_special_tokens)
 }
 
 bool Tokenizer::is_special_token(int id) const noexcept {
-    return id >= 0 && static_cast<std::size_t>(id) < special_token_ids_.size() &&
-           special_token_ids_[static_cast<std::size_t>(id)];
+    return id >= 0 && static_cast<std::size_t>(id) < vocabulary_->special_token_ids_.size() &&
+           vocabulary_->special_token_ids_[static_cast<std::size_t>(id)];
 }
 
 bool Tokenizer::is_valid_token(int id) const noexcept {
-    return id >= 0 && static_cast<std::size_t>(id) < valid_token_ids_.size() &&
-           valid_token_ids_[static_cast<std::size_t>(id)];
+    return id >= 0 && static_cast<std::size_t>(id) < vocabulary_->valid_token_ids_.size() &&
+           vocabulary_->valid_token_ids_[static_cast<std::size_t>(id)];
 }
 
 bool Tokenizer::has_exact_token_domain(std::size_t size) const noexcept {
-    return valid_token_ids_.size() == size &&
-           std::find(valid_token_ids_.begin(), valid_token_ids_.end(), false) ==
-               valid_token_ids_.end();
+    return vocabulary_->valid_token_ids_.size() == size &&
+           std::find(vocabulary_->valid_token_ids_.begin(), vocabulary_->valid_token_ids_.end(), false) ==
+               vocabulary_->valid_token_ids_.end();
 }
 
 } // namespace ninfer::models::qwen3_5::frontend
