@@ -1,6 +1,7 @@
 #include "core/arena.h"
 #include "core/device_buffer.h"
 #include "core/device_wait.h"
+#include "core/host_pages.h"
 #include "core/pinned_memory.h"
 #include "core/wddm_budget.h"
 
@@ -398,6 +399,48 @@ ScopedArenaRank::~ScopedArenaRank() noexcept {
     if (arena_.active_rank() != previous_rank_) { arena_.activate_rank(previous_rank_); }
 }
 
+namespace {
+
+// Large buffers can amortize the threads that fault in HostPages before registration.
+constexpr std::size_t kPagedPinBytes = 64ULL << 20U;
+
+std::unique_ptr<HostPages> try_paged_pin(std::size_t bytes) {
+    // All ranks use the same host pointer in kernels and transfers. If even one visible
+    // device needs an alias, keep the cudaHostAlloc path for the entire buffer.
+    int count = 0;
+    if (cudaGetDeviceCount(&count) != cudaSuccess) {
+        (void)cudaGetLastError();
+        return {};
+    }
+    for (int device = 0; device < count; ++device) {
+        int usable = 0;
+        if (cudaDeviceGetAttribute(&usable, cudaDevAttrCanUseHostPointerForRegisteredMem, device) !=
+            cudaSuccess) {
+            (void)cudaGetLastError();
+            return {};
+        }
+        if (!usable) { return {}; }
+    }
+
+    std::unique_ptr<HostPages> pages;
+    try {
+        pages = HostPages::allocate_mapped(bytes);
+    } catch (const std::bad_alloc&) { return {}; } catch (const std::runtime_error&) {
+        // HostMemoryRegistration clears the CUDA error on refusal. Release the mapping
+        // before retrying so a failed registration does not double the memory requirement.
+        return {};
+    }
+    void* device = nullptr;
+    if (cudaHostGetDevicePointer(&device, pages->data(), 0) != cudaSuccess) {
+        (void)cudaGetLastError();
+        return {};
+    }
+    if (device != pages->data()) { return {}; }
+    return pages;
+}
+
+} // namespace
+
 PinnedHostBuffer::PinnedHostBuffer(std::size_t size_bytes, bool mapped) {
     if (size_bytes == 0) { throw std::invalid_argument("PinnedHostBuffer size must be nonzero"); }
 
@@ -410,9 +453,11 @@ PinnedHostBuffer::PinnedHostBuffer(std::size_t size_bytes, bool mapped) {
     // stage's device from one host buffer, and a copy that treats it as pageable is neither fast nor
     // capturable. (The error text below keeps its `cudaMallocHost` wording: launcher docs and the
     // test guard match on it.)
-    void* ptr             = nullptr;
-    const cudaError_t err = cudaHostAlloc(&ptr, size_bytes,
-        cudaHostAllocPortable | (mapped ? cudaHostAllocMapped : 0U));
+    if (size_bytes >= kPagedPinBytes) { pages_ = try_paged_pin(size_bytes); }
+    void* ptr = pages_ ? pages_->data() : nullptr;
+    const cudaError_t err =
+        pages_ ? cudaSuccess : cudaHostAlloc(&ptr, size_bytes,
+            cudaHostAllocPortable | (mapped ? cudaHostAllocMapped : 0U));
     if (err != cudaSuccess) {
         // Say the size, and say which memory. `cudaErrorMemoryAllocation: out of memory` reads as
         // a VRAM shortfall and sends people to nvidia-smi when the shortfall is pinned system RAM.
@@ -440,6 +485,10 @@ PinnedHostBuffer::PinnedHostBuffer(std::size_t size_bytes, bool mapped) {
             prefix += cudaGetErrorName(pending);
             prefix += ")";
         }
+        if (err == cudaErrorMemoryAllocation) {
+            (void)cudaGetLastError();
+            throw HostMemoryExhausted(cuda_error_message(prefix.c_str(), err));
+        }
         throw std::runtime_error(cuda_error_message(prefix.c_str(), err));
     }
 
@@ -458,7 +507,9 @@ PinnedHostBuffer::PinnedHostBuffer(std::size_t size_bytes, bool mapped) {
     size_ = size_bytes;
 }
 
-PinnedHostBuffer::~PinnedHostBuffer() { free_pinned(data_); }
+PinnedHostBuffer::~PinnedHostBuffer() {
+    if (!pages_) { free_pinned(data_); }
+}
 
 HostMemoryRegistration::HostMemoryRegistration(void* data, std::size_t bytes, bool mapped) {
     if (!data || !bytes) { throw std::invalid_argument("host registration needs a nonempty allocation"); }
@@ -478,7 +529,7 @@ HostMemoryRegistration::~HostMemoryRegistration() {
 }
 
 PinnedHostBuffer::PinnedHostBuffer(PinnedHostBuffer&& other) noexcept
-    : data_(other.data_), size_(other.size_) {
+    : data_(other.data_), size_(other.size_), pages_(std::move(other.pages_)) {
     other.data_ = nullptr;
     other.size_ = 0;
 }
@@ -486,9 +537,10 @@ PinnedHostBuffer::PinnedHostBuffer(PinnedHostBuffer&& other) noexcept
 PinnedHostBuffer& PinnedHostBuffer::operator=(PinnedHostBuffer&& other) noexcept {
     if (this == &other) { return *this; }
 
-    free_pinned(data_);
-    data_ = other.data_;
-    size_ = other.size_;
+    if (!pages_) { free_pinned(data_); }
+    data_  = other.data_;
+    size_  = other.size_;
+    pages_ = std::move(other.pages_);
 
     other.data_ = nullptr;
     other.size_ = 0;

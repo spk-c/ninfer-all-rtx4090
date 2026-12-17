@@ -1698,3 +1698,5 @@ output varies with the draft count, without a measurable perplexity cost
 output with CUDA Graphs and eagerly; DFlash2's eager rounds give another output than its graphed
 ones (RTX 4090, the official and GSQ-RCO IQ3_S Qwen3.8-27B artifacts, with and without a loop
 adapter).
+
+Large host buffers (64 MiB or more) may use parallel page first-touch and mapped registration where all visible devices support the host pointer; otherwise portable CUDA host allocation remains the fallback. No new RTX 4090 speed claim is made.
