@@ -2203,7 +2203,7 @@ String `input` is normalized to one user `message` with an `input_text` part. Ar
 | `refusal` | assistant-message replay part; its text enters assistant history |
 | `input_image` | user- or assistant-message part with a data-URI or ([`--media-urls`](#media-urls)) HTTP(S) `image_url`; `detail` `auto`, `high` or `low` (see [image detail](#image-detail)); requires server `--vision` |
 | `input_video` | NInfer extension with a data-URI or ([`--media-urls`](#media-urls)) HTTP(S) `video_url`; requires server `--vision` |
-| `reasoning` | raw replay Item with `reasoning_text` content (`content` itself may be omitted); summary/encrypted metadata may accompany raw text but cannot replace it |
+| `reasoning` | raw replay Item with `reasoning_text` content (`content` itself may be omitted); summary or encrypted metadata may replace raw text only with `--lenient-assistant-history`; metadata is retained but contributes no prompt tokens |
 | `function_call` | completed assistant call with optional `id` and namespace, plus required `call_id`, `name`, and JSON-object string `arguments`; `async` may only be `false` |
 | `function_call_output` | completed result with required `call_id` and optional matching name/namespace assertion; `output` may be a string or a non-empty array of `input_text`/`input_image` parts |
 
@@ -2211,7 +2211,7 @@ Contiguous assistant-owned Items form one assistant history turn: `reasoning` an
 message content, then `function_call`. Multiple message Items append their content parts, multiple
 reasoning Items join in order, before or after content (a response whose model reasoned after its
 content streams its reasoning that way), multiple calls retain declaration order, and a
-reasoning-only turn is retained. A user, system, developer, or `function_call_output` Item ends the
+reasoning-only turn is retained when it contains raw text. In lenient mode metadata alone creates no turn or separator. A user, system, developer, or `function_call_output` Item ends the
 group; content or reasoning after a call, which the turn would render before it, fails with
 `invalid_assistant_history` unless `--lenient-assistant-history` joins it. Results are validated by
 `call_id` and reordered to call declaration order before prompt rendering; unknown, duplicate, or
@@ -2228,7 +2228,7 @@ An `input_text`, `input_image`, or tool-result part may carry
 boundaries; they affect reuse opportunities, not prompt identity or output semantics. String
 message status/phase metadata is accepted but has no Qwen prompt representation.
 
-`input_file`, `input_audio`, image `file_id`, reasoning metadata without raw reasoning text,
+`input_file`, `input_audio`, image `file_id`, 
 partial tool Items, and other Item/content types are not supported. HTTP media URLs
 stored in a response chain are fetched again when that chain is continued; use data URIs when the
 historical media bytes must be immutable.
@@ -2843,7 +2843,7 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--unconstrained-response-format` | without `--structured-output`, generate a constrained request or strict tools unconstrained instead of refusing them | off |
 | `--no-structured-output-instruction` | keep a constrained request's messages as sent, without the format instruction; the grammar alone enforces the format (see [Structured output](#structured-output)) | instruction added |
 | `--assistant-prefill` | continue a Chat Completions request's trailing assistant message in place, as `/v1/messages` does | off |
-| `--lenient-assistant-history` | accept Responses input whose assistant message content or reasoning follows `function_call` Items in one run: it joins that run's assistant turn, as Messages flattens content blocks, and the template renders it before the calls. Without it such input fails with `invalid_assistant_history` rather than being silently reordered | off |
+| `--lenient-assistant-history` | accept Responses input whose assistant message content or reasoning follows `function_call` Items in one run: it joins that run's assistant turn, as Messages flattens content blocks, and the template renders it before the calls. Without it such input fails with `invalid_assistant_history` rather than being silently reordered. Also accepts summary-only or encrypted-content-only reasoning Items; metadata is retained but only raw reasoning text enters the prompt. | off |
 | `--lenient-image-detail` | read an OpenAI image `detail` other than `auto`, `low` or `high` as `auto` instead of failing with `image_detail_not_supported`, for clients that send values NInfer does not know (see [image detail](#image-detail)) | off |
 | `--thinking-budget-message TEXT` | message a thinking-enabled request receives at its thinking budget instead of the built-in notice; the canonical `</think>` close is appended when missing | built-in |
 | `--reasoning-loop off\|stop\|conclude` | reasoning-loop guard for thinking-enabled requests: end the reply or close the thinking when it keeps repeating itself (details under [OpenAI Chat Completions](#openai-chat-completions)) | `off` |
