@@ -860,7 +860,7 @@ private:
         if (std::uint64_t(more) * kPageBytes > host_budget_ - host_used_) { return {}; }
         if (free_pages_.size() < more) {
             const auto need = more - free_pages_.size();
-            (void)pin_within_room(need);
+            if (!pinning_stopped_) { (void)pin_within_room(need); }
             if (free_pages_.size() < more) {
                 if (!reclaim_on_pressure ||
                     !reclaim_host_pages([&] { return free_pages_.size() >= more; },
