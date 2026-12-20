@@ -99,7 +99,8 @@ struct ExpertDeliveryOptions {
     // keep_free_bytes free after physical allocation rounding.
     std::optional<std::uint64_t> cache_bytes;
     std::uint64_t keep_free_bytes = 512ULL << 20;
-    std::uint64_t staging_bytes = 128ULL << 20; // disk only, two pinned halves
+    std::uint64_t staging_bytes = 16ULL << 20; // disk only, two pinned halves
+    std::uint64_t direct_bytes = 128ULL << 20; // disk only, direct device window halves
     // Disk only: a drive mirror and the direct path (core/expert_disk.h).
     ExpertDiskReads disk{};
     // Whole-layer device windows that hold the experts the cache does not. Two let the next layer
