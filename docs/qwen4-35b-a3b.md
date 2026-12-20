@@ -1259,3 +1259,13 @@ each). SIMT time over tensor-core time, above 1 where tensor cores are faster:
 Ampere and Blackwell cards take tensor cores for `bf16`, `fp16` and `bf16p`; Turing cards for every
 storage that the kernel decodes to FP16 tiles (all but `bf16` and `bf16p`, whose BF16 MMAs Turing
 emulates). Volta emulates every MMA and keeps the SIMT kernel. The RTX 5080's `bf16p` margin is 3%.
+
+### Compact QSA pooled keys
+
+`--qsa-indexer-dtype fp32|bf16|int8|fp8_e4m3` chooses the pooled sparse-attention
+indexer's key representation. FP32 remains the default. Per 128-element key,
+BF16 stores 256 bytes, INT8 stores 132 bytes (including its FP32 scale), and
+E4M3 stores 128 bytes, versus 512 bytes for FP32. The raw incomplete-block tail
+and query scoring remain FP32; compact storage can change which blocks are
+selected and is opt-in. The context-cache identity distinguishes formats.
+The fork's quality and speed of the compact modes have not yet been measured.

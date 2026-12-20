@@ -493,6 +493,7 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
     // Host and disk experts trade device KV for expert slots by default; device experts stream it
     // only where every position's KV would crowd the device (on an RTX 3090, A3B's 262,144
     // positions with the MTP block, which keeping them resident does not fit).
+    executor.qsa_indexer_dtype = options.qsa_indexer_dtype;
     executor.kv_resident = options.kv_resident_positions.value_or(
         options.expert_residency == ExpertResidency::Device ? 0 : kDefaultKvResidentPositions);
     executor.kv_resident_when_short =
@@ -1834,6 +1835,8 @@ struct Qwen4ExpCore::Impl {
                 : automatic_checkpoint ? "-auto2"
                                        : "") +
                "-kv" + std::to_string(static_cast<int>(options.kv_cache)) +
+               (options.qsa_indexer_dtype == QsaIndexerDtype::Fp32 ? std::string() :
+                std::string("-indexer-") + qsa_indexer_dtype_name(options.qsa_indexer_dtype)) +
                (options.speculative.backend == SpeculativeBackend::DFlash2 ? "-dflash2" : "") +
                (instance.model->dspine() != nullptr
                     ? "-dspine" + instance.model->dspine()->artifact_hex() + "-ring" +

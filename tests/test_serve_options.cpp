@@ -2077,6 +2077,18 @@ int main() {
                    "--vision-max-merged", "12288"});
         failures += check(overlay.vision_residency == ninfer::VisionResidency::Overlay,
                           "--vision-residency overlay did not select overlay residency");
+        for (const auto& name : {"fp32", "bf16", "int8", "fp8_e4m3"}) {
+            const auto indexer = parse({"ninfer-serve", "model.ninfer", "--qsa-indexer-dtype", name});
+            failures += check(ninfer::qsa_indexer_dtype_name(indexer.qsa_indexer_dtype) == std::string(name),
+                              "QSA pooled key format must reach server options");
+        }
+        failures += check(overlay.qsa_indexer_dtype == ninfer::QsaIndexerDtype::Fp32,
+                          "QSA pooled key format must default to FP32");
+        bool bad_indexer = false;
+        try {
+            (void)parse({"ninfer-serve", "model.ninfer", "--qsa-indexer-dtype", "invalid"});
+        } catch (const std::invalid_argument&) { bad_indexer = true; }
+        failures += check(bad_indexer, "invalid pooled key format must be rejected");
         const auto embeddings = parse(
             {"ninfer-serve", "model.ninfer", "--vision", "--vision-embedding-cache"});
         failures += check(embeddings.vision_embedding_cache && !overlay.vision_embedding_cache,

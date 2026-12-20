@@ -3672,3 +3672,9 @@ from accepted output token IDs, including a stop token whose decoded text may be
 ### Vision embedding cache
 
 For Qwen4 and Flash-Next, opt in with `--vision --vision-embedding-cache` to reuse projected media embeddings in RAM across prompts. It is off by default and requires Vision. Prepared-media cache limits still apply.
+
+### QSA pooled key format
+
+For Qwen4/Flash-Next, `--qsa-indexer-dtype fp32|bf16|int8|fp8_e4m3` changes the
+indexer's pooled keys, independently of `--kv-dtype`. FP32 is the lossless default;
+compact formats reduce memory but may change sparse attention block selection.

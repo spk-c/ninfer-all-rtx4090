@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstring>
 #include <cstdint>
 #include <iostream>
 #include <numeric>
@@ -29,6 +31,109 @@ std::vector<std::uint16_t> encode_bf16(const std::vector<float>& values) {
     std::vector<std::uint16_t> bits(values.size());
     for (std::size_t i = 0; i < values.size(); ++i) bits[i] = f32_to_bf16(values[i]);
     return bits;
+}
+
+// Pooled-key formats (qsa_indexer.h): FP32, BF16, INT8 with its scale and E4M3.
+constexpr int kFp32 = 0, kBf16 = 1, kInt8 = 2, kFp8 = 3;
+
+std::size_t row_bytes(int format) {
+    return format == kInt8 ? ops::kQsaPooledInt8Row
+           : format == kBf16 ? kDim * 2
+           : format == kFp8  ? kDim
+                             : kDim * 4;
+}
+
+DType key_dtype(int format) {
+    return format == kInt8   ? DType::I8
+           : format == kBf16 ? DType::BF16
+           : format == kFp8  ? DType::FP8_E4M3FN
+                             : DType::FP32;
+}
+
+const char* format_name(int format) {
+    return format == kBf16 ? " bf16" : format == kInt8 ? " int8" : format == kFp8 ? " fp8" : "";
+}
+
+// An E4M3FN code's value: 2^(e - 7) (1 + m / 8), or m 2^-9 at exponent 0 (code 0x7f, NaN, is never
+// stored).
+double e4m3_value(unsigned code) {
+    const int e = (code >> 3) & 15, m = code & 7;
+    const double magnitude = e == 0 ? std::ldexp(m, -9) : std::ldexp(8 + m, e - 10);
+    return code & 0x80 ? -magnitude : magnitude;
+}
+
+// The E4M3FN code nearest `value`, ties to the even code, saturated at +-448.
+unsigned e4m3_code(float value) {
+    const unsigned sign = std::signbit(value) ? 0x80u : 0u;
+    const double magnitude = std::abs(static_cast<double>(value));
+    unsigned best = 0;
+    for (unsigned code = 1; code <= 0x7e; ++code) {
+        const double here = std::abs(e4m3_value(code) - magnitude);
+        const double kept = std::abs(e4m3_value(best) - magnitude);
+        if (here < kept || (here == kept && (code & 1) == 0)) { best = code; }
+    }
+    return sign | best;
+}
+
+Tensor key_tensor(void* data, int format, int rows) {
+    return Tensor(data, key_dtype(format),
+                  {format == kInt8 ? ops::kQsaPooledInt8Row : kDim, rows});
+}
+
+// A key's row as the pool kernel stores it in `format`.
+void encode_key(const float* key, int format, std::byte* row) {
+    if (format == kFp32) {
+        std::memcpy(row, key, kDim * 4);
+        return;
+    }
+    if (format == kBf16) {
+        for (int d = 0; d < kDim; ++d) {
+            const std::uint16_t half = f32_to_bf16(key[d]);
+            std::memcpy(row + 2 * d, &half, 2);
+        }
+        return;
+    }
+    if (format == kFp8) {
+        for (int d = 0; d < kDim; ++d) row[d] = static_cast<std::byte>(e4m3_code(key[d]));
+        return;
+    }
+    float largest = 0;
+    for (int d = 0; d < kDim; ++d) largest = std::max(largest, std::abs(key[d]));
+    const float inverse = largest > 0 ? 127.0f / largest : 0.0f;
+    for (int d = 0; d < kDim; ++d) {
+        const int q = std::clamp(static_cast<int>(std::nearbyint(key[d] * inverse)), -127, 127);
+        row[d]      = static_cast<std::byte>(static_cast<signed char>(q));
+    }
+    const float scale = largest / 127.0f;
+    std::memcpy(row + kDim, &scale, 4);
+}
+
+// A stored row's key as the ops read it: FP32, BF16 or E4M3 widened, or q * scale.
+void decode_key(const std::byte* row, int format, float* out) {
+    if (format == kFp32) {
+        std::memcpy(out, row, kDim * 4);
+        return;
+    }
+    if (format == kBf16) {
+        for (int d = 0; d < kDim; ++d) {
+            std::uint16_t half = 0;
+            std::memcpy(&half, row + 2 * d, 2);
+            const std::uint32_t bits = std::uint32_t(half) << 16;
+            std::memcpy(out + d, &bits, 4);
+        }
+        return;
+    }
+    if (format == kFp8) {
+        for (int d = 0; d < kDim; ++d) {
+            out[d] = static_cast<float>(e4m3_value(std::to_integer<unsigned>(row[d])));
+        }
+        return;
+    }
+    float scale = 0;
+    std::memcpy(&scale, row + kDim, 4);
+    for (int d = 0; d < kDim; ++d) {
+        out[d] = static_cast<float>(static_cast<signed char>(row[d])) * scale;
+    }
 }
 
 // YaRN over a native window (factor above one), as Hugging Face's `yarn` rope type gives it with
@@ -149,7 +254,7 @@ int check_selection(const std::string& label, const Sequence& seq, const std::ve
     return 0;
 }
 
-int run(std::uint32_t seed, const Yarn& yarn = {}, bool fp32_norm = false) {
+int run(std::uint32_t seed, const Yarn& yarn = {}, bool fp32_norm = false, int format = kFp32) {
     Sequence seq{2600, std::vector<float>(static_cast<std::size_t>(2600) * kProjection), std::vector<float>(kDim), std::vector<float>(kDim)};
     fill_uniform(seq.projection, seed, -2.0f, 2.0f);
     fill_uniform(seq.query_norm, seed + 1, -0.5f, 0.5f);
@@ -168,7 +273,7 @@ int run(std::uint32_t seed, const Yarn& yarn = {}, bool fp32_norm = false) {
 
     const int capacity = 700;
     GuardedDeviceBuffer d_projection(seq.projection.size() * 2), d_qn(kDim * (fp32_norm ? 4 : 2)),
-        d_kn(kDim * (fp32_norm ? 4 : 2)), d_pooled(static_cast<std::size_t>(capacity) * kDim * 4),
+        d_kn(kDim * (fp32_norm ? 4 : 2)), d_pooled(static_cast<std::size_t>(capacity) * row_bytes(format)),
         d_tail(3 * kDim * 4), d_selected(kProjection * 2 + static_cast<std::size_t>(kTop) * 64 * 4),
         d_counts(64 * 4);
     const auto bits = encode_bf16(seq.projection);
@@ -182,9 +287,19 @@ int run(std::uint32_t seed, const Yarn& yarn = {}, bool fp32_norm = false) {
     CUDA_CHECK(cudaMemset(d_tail.data(), 0, d_tail.bytes()));
     const auto dtype = fp32_norm ? DType::FP32 : DType::BF16;
     Tensor t_qn(d_qn.data(), dtype, {kDim}), t_kn(d_kn.data(), dtype, {kDim});
-    Tensor t_pooled(d_pooled.data(), DType::FP32, {kDim, capacity});
+    Tensor t_pooled = key_tensor(d_pooled.data(), format, capacity);
     Tensor t_tail(d_tail.data(), DType::FP32, {kDim, 3});
     GuardedDeviceBuffer d_first(4);
+    const auto stored = [&](int blocks) {
+        const auto raw = from_device<std::byte>(d_pooled.data(), std::size_t(blocks) * row_bytes(format));
+        std::vector<std::vector<double>> out;
+        float key[kDim];
+        for (int b = 0; b < blocks; ++b) {
+            decode_key(raw.data() + std::size_t(b) * row_bytes(format), format, key);
+            out.emplace_back(key, key + kDim);
+        }
+        return out;
+    };
     const Tensor t_first(d_first.data(), DType::I32, {1});
     const ops::QsaIndexerWeights weights{&t_qn, &t_kn, seq.unit_offset};
     WorkspaceArena workspace(ops::qsa_indexer_select_workspace_bytes(64, capacity));
@@ -234,8 +349,9 @@ int run(std::uint32_t seed, const Yarn& yarn = {}, bool fp32_norm = false) {
             const std::byte* selected_base = static_cast<const std::byte*>(t_selected.data);
             const auto selected = from_device<int>(selected_base, static_cast<std::size_t>(kTop) * count);
             const auto counts   = from_device<int>(d_counts.data(), count);
+            const auto keys = format == kFp32 ? pooled : stored(std::min((begin + count) / 4, capacity));
             for (int t = 0; t < count; ++t) {
-                failures += check_selection("qsa select p=" + std::to_string(begin + t), seq, pooled, begin + t,
+                failures += check_selection("qsa select p=" + std::to_string(begin + t), seq, keys, begin + t,
                                             selected.data() + static_cast<std::size_t>(t) * kTop, counts[t], yarn);
             }
         }
@@ -244,11 +360,37 @@ int run(std::uint32_t seed, const Yarn& yarn = {}, bool fp32_norm = false) {
     if (decode != nullptr) CUDA_CHECK(cudaGraphExecDestroy(decode));
     CUDA_CHECK(cudaStreamDestroy(stream));
     const int complete = begin / 4;
-    const auto got = from_device<float>(d_pooled.data(), static_cast<std::size_t>(complete) * kDim);
-    std::vector<double> expected;
-    for (int b = 0; b < complete; ++b) expected.insert(expected.end(), pooled[b].begin(), pooled[b].end());
-    failures += verify_pointwise(yarn.factor > 1.0 ? "qsa pooled keys yarn" : "qsa pooled keys",
-                                 std::vector<double>(got.begin(), got.end()), expected, {2e-5, 2e-5});
+    const auto keys = stored(complete);
+    if (format == kFp32) {
+        std::vector<double> got, expected;
+        for (int b = 0; b < complete; ++b) {
+            got.insert(got.end(), keys[b].begin(), keys[b].end());
+            expected.insert(expected.end(), pooled[b].begin(), pooled[b].end());
+        }
+        failures += verify_pointwise(yarn.factor > 1.0 ? "qsa pooled keys yarn" : "qsa pooled keys",
+                                     got, expected, {2e-5, 2e-5});
+    } else {
+        // INT8: each value within half a step of its key's scale (largest magnitude / 127) of the
+        // oracle; BF16: within 2^-8 relative (half a BF16 unit), plus FP32 rounding; E4M3: within
+        // 2^-4 relative (half a unit of three mantissa bits) or 2^-10 (half a subnormal step).
+        for (int b = 0; b < complete; ++b) {
+            double largest = 0;
+            for (int d = 0; d < kDim; ++d) largest = std::max(largest, std::abs(pooled[b][d]));
+            for (int d = 0; d < kDim; ++d) {
+                const double bound =
+                    format == kInt8   ? largest / 254.0 * 1.001 + 2e-5
+                    : format == kFp8  ? std::abs(pooled[b][d]) / 16.0 + 1.0 / 1024 + 2e-5
+                                      : std::abs(pooled[b][d]) / 256.0 + 2e-5;
+                const double error = std::abs(keys[b][d] - pooled[b][d]);
+                if (!(error <= bound)) {
+                    std::cout << "FAIL: qsa stored pooled key " << b << " dim " << d << ": error "
+                              << error << " over " << bound << '\n';
+                    ++failures;
+                    break;
+                }
+            }
+        }
+    }
     for (auto* buffer : {&d_projection, &d_qn, &d_kn, &d_pooled, &d_tail, &d_selected, &d_counts, &d_first}) {
         failures += buffer->verify_guards("qsa_indexer");
     }
@@ -256,7 +398,7 @@ int run(std::uint32_t seed, const Yarn& yarn = {}, bool fp32_norm = false) {
 }
 
 int selection_case(int tokens, int capacity, int first, bool ties = false, const Yarn& yarn = {},
-                   int workspace_tokens = 0, std::size_t key_bytes = 0) {
+                   int workspace_tokens = 0, std::size_t key_bytes = 0, int format = kFp32) {
     Sequence seq{tokens, std::vector<float>(std::size_t(tokens) * kProjection),
                  std::vector<float>(kDim), std::vector<float>(kDim)};
     fill_uniform(seq.projection, 9100 + tokens, -2.0f, 2.0f);
@@ -266,22 +408,26 @@ int selection_case(int tokens, int capacity, int first, bool ties = false, const
     if (ties) { std::fill(seq.projection.begin(), seq.projection.end(), 0.0f); }
     std::vector<float> keys(std::size_t(capacity) * kDim);
     fill_uniform(keys, 9111, -2.0f, 2.0f);
-    // Public pooled keys are FP32 inputs to select; the oracle uses those exact values.
+    const std::size_t width = row_bytes(format);
+    std::vector<std::byte> rows(std::size_t(capacity) * width);
     std::vector<std::vector<double>> pooled(capacity, std::vector<double>(kDim));
     for (int b = 0; b < capacity; ++b) {
-        std::copy_n(keys.data() + std::size_t(b) * kDim, kDim, pooled[b].begin());
+        float key[kDim];
+        encode_key(keys.data() + std::size_t(b) * kDim, format, rows.data() + std::size_t(b) * width);
+        decode_key(rows.data() + std::size_t(b) * width, format, key);
+        std::copy_n(key, kDim, pooled[b].begin());
     }
     GuardedDeviceBuffer d_projection(seq.projection.size() * 2), d_qn(kDim * 2),
-        d_pooled(keys.size() * 4), d_first(4), d_selected(std::size_t(tokens) * kTop * 4),
+        d_pooled(rows.size()), d_first(4), d_selected(std::size_t(tokens) * kTop * 4),
         d_counts(tokens * 4);
     const auto bits = encode_bf16(seq.projection), norms = encode_bf16(seq.query_norm);
     d_projection.copy_from_host(bits.data(), d_projection.bytes());
     d_qn.copy_from_host(norms.data(), d_qn.bytes());
-    d_pooled.copy_from_host(keys.data(), d_pooled.bytes());
+    d_pooled.copy_from_host(rows.data(), d_pooled.bytes());
     Tensor projection(d_projection.data(), DType::BF16, {kProjection, tokens});
     Tensor norm(d_qn.data(), DType::BF16, {kDim});
     Tensor positions(d_first.data(), DType::I32, {1});
-    Tensor pool(d_pooled.data(), DType::FP32, {kDim, capacity});
+    Tensor pool = key_tensor(d_pooled.data(), format, capacity);
     Tensor selected(d_selected.data(), DType::I32, {kTop, tokens});
     Tensor counts(d_counts.data(), DType::I32, {tokens});
     const ops::QsaIndexerWeights weights{&norm, nullptr};
@@ -418,6 +564,12 @@ int main() {
     failures += selection_case(129, 32768, 130970, false, yarn);
     failures += selection_case(5, 147500, 589000, false, yarn);
     failures += selection_case(128, 147500, 589000, false, yarn);
+    for (int format : {kBf16, kInt8, kFp8}) {
+        failures += run(8201u, {}, false, format);
+        failures += selection_case(5, 8192, 8000, false, {}, 0, 0, format);
+        failures += selection_case(128, 8192, 8000, false, {}, 0, 0, format);
+        failures += selection_case(5, 8192, 8000, true, {}, 0, 0, format);
+    }
     std::cout << (failures == 0 ? "PASS" : "FAIL") << " qsa_indexer\n";
     return failures == 0 ? 0 : 1;
 }

@@ -254,6 +254,7 @@ std::string usage_text(const char* argv0) {
            "                                pool past the device by N MiB of pinned host\n"
            "                                memory the GPU reads across the bus (default 0,\n"
            "                                off); auto: enough for --max-context\n"
+           "  --qsa-indexer-dtype fp32|bf16|int8|fp8_e4m3   Qwen4/Flash-Next (default fp32)\n"
            "  --kv-dtype T                  bf16 (default), int8, fp8, rk8v4, rk4v4,\n"
            "                                rk4v4-e8, rk2v4-e8, nvfp4, k8v4 or bf16p;\n"
            "                                fp16: Flash-Next, Gemma 4 and Flint; mxfp8:\n"
@@ -574,6 +575,10 @@ Options parse_arguments(const std::vector<std::string>& arguments,
                                                  [&] { return value(arg); })) {
         } else if (product::parse_loop_depth_option(arg, options.loop_depth,
                                                     [&] { return value(arg); })) {
+        } else if (arg == "--qsa-indexer-dtype") {
+            const auto dtype = parse_qsa_indexer_dtype(std::string(value(arg)));
+            if (!dtype) { throw std::invalid_argument("--qsa-indexer-dtype must be fp32, bf16, int8 or fp8_e4m3"); }
+            options.qsa_indexer_dtype = *dtype;
         } else if (arg == "--kv-dtype") {
             options.kv_cache   = parse_kv_cache(value(arg));
             kv_dtype_explicit  = true;

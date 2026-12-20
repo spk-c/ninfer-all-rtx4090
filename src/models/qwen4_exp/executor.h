@@ -93,6 +93,7 @@ struct ExecutorOptions {
     // what one decode or verification call reads), the ones the indexer selected most recently.
     // A prompt chunk reads one layer's KV from a staging copy on the device.
     std::uint32_t kv_resident = 0;
+    QsaIndexerDtype qsa_indexer_dtype = QsaIndexerDtype::Fp32;
     // Snapshots (SequenceSnapshot: the recurrent state a prompt's turn closure, a hold or a read's
     // branches keep) in pinned host memory instead of device memory: each sequence's snapshot and
     // hold give their device bytes back (about 120 MiB a sequence for A3B with MTP), and a
