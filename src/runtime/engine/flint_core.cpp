@@ -2840,11 +2840,12 @@ struct FlintCore::Impl {
             }
             // Non-finite logits (the sampler's marker) or an id outside the vocabulary in the run:
             // this request ends, the round's other rows commit.
-            if (std::any_of(run, run + licensed_n, [&](std::int32_t token) {
-                    return token < 0 || std::uint32_t(token) >= domain;
-                })) {
+            const auto bad = std::find_if(run, run + licensed_n, [&](std::int32_t token) {
+                return token < 0 || std::uint32_t(token) >= domain;
+            });
+            if (bad != run + licensed_n) {
                 try {
-                    throw_numerical_failure(r, sampled[k]);
+                    throw_numerical_failure(r, *bad);
                 } catch (...) { fail(request, std::current_exception()); }
                 failed[j] = 1;
                 continue;

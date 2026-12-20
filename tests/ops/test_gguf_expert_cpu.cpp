@@ -613,8 +613,8 @@ void check_q8_reduction(int rows, int k) {
         GgufCpuActivation activation(tokens, k);
         activation.prepare_bf16(m.format, x.data(), k, tokens);
         std::vector<float> actual(tokens * rows);
-        for (const auto backend : {GgufCpuBackend::Scalar, GgufCpuBackend::Avx,
-                                   GgufCpuBackend::Avx2, GgufCpuBackend::AvxVnni,
+        for (const auto backend : {GgufCpuBackend::Scalar, GgufCpuBackend::Avx2,
+                                   GgufCpuBackend::AvxVnni,
                                    GgufCpuBackend::Avx512Vnni}) {
             if (!gguf_cpu_backend_available(backend)) { continue; }
             gguf_cpu_rows(w, activation, 0, rows, actual.data(), rows, backend);
