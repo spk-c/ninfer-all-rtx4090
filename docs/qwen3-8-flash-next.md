@@ -540,6 +540,8 @@ PLE layer waited 0 to 4 microseconds per request for its rows with buffered or d
 row cache stays off by default: with a 4 GiB cache the first requests took 10-11% longer, and
 repeated requests that hit every row generated no faster.
 
+Fully resident tables copy rows in request order and prefetch later rows on supported host CPUs; disk and hot-row cache modes retain their existing paths.
+
 `--ngram-residency ram` reads the whole table into RAM at startup (2 MiB pages where Linux offers
 them), and `ram-hot` reads only the rows a hot-row profile ranks most used, as many as
 `--ngram-ram-mib` holds beside their index (a bit per table row, 40 MiB), and reads the rest from
