@@ -93,6 +93,9 @@ struct ExecutorOptions {
     // what one decode or verification call reads), the ones the indexer selected most recently.
     // A prompt chunk reads one layer's KV from a staging copy on the device.
     std::uint32_t kv_resident = 0;
+    // One streamed device pool per layer shared by the sequences (one device).
+    // Host KV and every owner's logical map remain independent.
+    bool kv_resident_shared = false;
     QsaIndexerDtype qsa_indexer_dtype = QsaIndexerDtype::Fp32;
     // Snapshots (SequenceSnapshot: the recurrent state a prompt's turn closure, a hold or a read's
     // branches keep) in pinned host memory instead of device memory: each sequence's snapshot and
@@ -185,6 +188,8 @@ struct ExecutorMemory {
     std::uint64_t kv_bytes      = 0;
     std::uint64_t host_kv_bytes = 0;
     bool streamed_kv            = false;
+    std::uint32_t kv_pool_positions = 0;
+    bool kv_pool_shared = false;
     // A streamed Vision tower's window (--vision-residency overlay): the start of rank 0's
     // workspace, in workspace_bytes, which one item's blocks and encode take.
     std::uint64_t vision_window_bytes = 0;

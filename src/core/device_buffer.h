@@ -4,8 +4,15 @@
 // non-owning views over such buffers. Arena workspace is core/arena.h.
 
 #include <cstddef>
+#include <stdexcept>
 
 namespace ninfer {
+
+class DeviceMemoryExhausted : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
+};
+
 
 class DeviceBuffer {
 public:

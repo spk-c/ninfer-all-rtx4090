@@ -3687,3 +3687,9 @@ the limit and both CUDA free memory and, where available, WDDM local budget and
 usage. Partial pinned-host GGUF banks already use the fork's shared disk stream
 slots with pinned sources for available projections. The stream never rounds
 above an explicit limit and rejects an actual call exceeding its slots.
+
+For explicit multi-sequence serving on a single GPU, the executor can retry with
+a shared streamed KV pool if independent pools or their snapshot budget do not
+fit. Each sequence retains its own host KV and logical residency table; a layer's
+device slots are shared, with owner-aware eviction and reset. The diagnostic
+reports when this fallback is active. Single-sequence execution is unchanged.
