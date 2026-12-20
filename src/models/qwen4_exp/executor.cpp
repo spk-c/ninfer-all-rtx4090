@@ -22,6 +22,7 @@
 #include "ops/common/dispatch_ledger.h"
 #include "ninfer/ops/target_logprobs.h"
 #include "models/qwen4_exp/dflash2.h"
+#include "models/qwen4_exp/expert_budget.h"
 #include "models/dspine/drafter.h"
 #include "models/qwen4_exp/ngram_hash.h"
 #include "models/qwen4_exp/ngram_draft_prefetch.h"
@@ -3742,8 +3743,7 @@ struct Executor::Impl {
         std::vector<std::uint64_t> bytes(device.size(), 0);
         for (std::size_t r = 0; r < device.size(); ++r) {
             RankBinding bind(device, r);
-            const std::uint64_t available =
-                automatic ? automatic_cache_room(r, kMargin) : free_room(kMargin);
+            const std::uint64_t available = automatic_cache_room(r, kMargin);
             bytes[r] = automatic ? available
                                  : std::min<std::uint64_t>(available,
                                                            options.expert_cache_bytes / device.size());
@@ -3820,7 +3820,7 @@ struct Executor::Impl {
                                               profile ? &*profile : nullptr,
                                               expert.size() > text_experts());
         for (std::size_t r = 0; r < bytes.size(); ++r) {
-            memory.ranks[r].expert_cache_bytes += bytes[r];
+            memory.ranks[r].expert_cache_bytes += cache->base_bytes(r);
         }
         if (profile) { cache->seed(*profile); }
         if (staged) { allocate_misses(); }
@@ -8250,35 +8250,37 @@ struct Executor::Impl {
         warming = false;
     }
 
-    // Free device memory above `keep`, the cap an explicit cache request keeps.
-    [[nodiscard]] std::uint64_t free_room(std::uint64_t keep) const {
-        std::size_t free_bytes = 0, total = 0;
-        CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total));
-        return free_bytes > keep ? std::uint64_t(free_bytes) - keep : 0;
+    [[nodiscard]] std::uint64_t cache_limit(std::size_t) const noexcept {
+        return options.expert_cache_bytes == ExecutorOptions::kAutoExpertCache
+                   ? ExecutorOptions::kAutoExpertCache
+                   : options.expert_cache_bytes / device.size();
     }
 
-    // The room an automatic cache may take on rank `r`: free memory above `keep`, bounded by the
-    // driver's own budget for this process so the cache stays resident instead of being paged out
-    // (`runtime/contract/automatic_cache.h`). A desktop floor is held back from that budget, as the
-    // Windows KV-capacity policy does, because the compositor shares this card.
+    // CUDA and WDDM have distinct accounting. Preserve the fork's desktop reserve as well
+    // as requiring actual local process usage to leave room.
     [[nodiscard]] std::uint64_t automatic_cache_room(std::size_t r, std::uint64_t keep) const {
-        std::optional<std::uint64_t> budget;
-        if (const auto local = ninfer::local_video_memory_bytes(device.rank(r).props.luid)) {
-            budget = local->budget_bytes;
-        }
+        const auto local = ninfer::local_video_memory_bytes(device.rank(r).props.luid);
         std::size_t free_bytes = 0, total = 0;
         CUDA_CHECK(cudaMemGetInfo(&free_bytes, &total));
-        return runtime::automatic_device_room(free_bytes, total, budget, keep,
-                                              kAutomaticCacheDesktopFloor);
+        const ExpertMemoryRoom room{static_cast<std::uint64_t>(free_bytes), local};
+        const auto resident = room.available();
+        const auto real_room = resident - std::min(resident, keep);
+        const auto conservative = runtime::automatic_device_room(
+            free_bytes, total, local ? std::optional<std::uint64_t>(local->budget_bytes) : std::nullopt,
+            keep, kAutomaticCacheDesktopFloor);
+        return std::min(real_room, conservative);
     }
 
     void grow_expert_cache(std::uint64_t keep) {
         if (!cache && !stream && !hybrid) { return; }
+        if (hybrid && options.expert_cache_bytes != ExecutorOptions::kAutoExpertCache) { return; }
+        if (options.expert_cache_bytes == 0) { return; }
         std::vector<std::uint64_t> bytes(device.size(), 0);
         for (std::size_t r = 0; r < device.size(); ++r) {
             RankBinding bind(device, r);
             CUDA_CHECK(ninfer::wait_for_device());
-            bytes[r] = automatic_cache_room(r, keep);
+            const ExpertBudget budget{cache_limit(r), memory.ranks[r].expert_cache_bytes};
+            bytes[r] = std::min(automatic_cache_room(r, keep), budget.remaining());
         }
         const auto added = cache    ? cache->grow(bytes)
                            : stream ? stream->grow(bytes)
@@ -8307,6 +8309,13 @@ struct Executor::Impl {
                                           workspace_lend_from,
                                  .bytes = ranks[0].workspace->capacity() - workspace_lend_from});
             }
+            // The configured limit is in total across ranks, including borrowed workspace.
+            std::vector<ExpertBudget> budgets;
+            for (std::size_t r = 0; r < device.size(); ++r) {
+                budgets.push_back({cache_limit(r), memory.ranks[r].expert_cache_bytes});
+            }
+            for (auto& loan : loans) { loan.bytes = budgets.at(loan.rank).reserve_loan(loan.bytes); }
+            std::erase_if(loans, [](const auto& loan) { return loan.bytes == 0; });
             if (!loans.empty()) {
                 lent_ranks.assign(device.size(), 0);
                 for (const auto& loan : loans) { lent_ranks[loan.rank] = 1; }

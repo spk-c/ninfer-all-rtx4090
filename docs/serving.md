@@ -3678,3 +3678,12 @@ For Qwen4 and Flash-Next, opt in with `--vision --vision-embedding-cache` to reu
 For Qwen4/Flash-Next, `--qsa-indexer-dtype fp32|bf16|int8|fp8_e4m3` changes the
 indexer's pooled keys, independently of `--kv-dtype`. FP32 is the lossless default;
 compact formats reduce memory but may change sparse attention block selection.
+
+### Qwen4/Flash-Next expert-cache limits
+
+An explicit `--expert-cache-mib N` is a total persistent cache limit, including
+slots borrowed from existing workspace. The cache's post-warmup growth respects
+the limit and both CUDA free memory and, where available, WDDM local budget and
+usage. Partial pinned-host GGUF banks already use the fork's shared disk stream
+slots with pinned sources for available projections. The stream never rounds
+above an explicit limit and rejects an actual call exceeding its slots.

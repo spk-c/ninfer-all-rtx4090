@@ -98,6 +98,8 @@ public:
     // lent buffers (empty until then). A table entry inside any of them is a cached expert.
     using Ranges = std::array<std::pair<std::uintptr_t, std::uintptr_t>, 6>;
     [[nodiscard]] Ranges storage(std::size_t layer) const;
+    // Actual allocated persistent slots, rounded down to whole slots.
+    [[nodiscard]] std::uint64_t base_bytes(std::size_t rank) const;
     // Once startup's allocations are done: more slots for every layer that is not full, from
     // `bytes_by_rank`, as free slots, shared as at construction (a profile's ranking continues
     // where construction stopped). Returns the bytes each rank gave. At most once.
