@@ -93,6 +93,12 @@ struct ExecutorOptions {
     // what one decode or verification call reads), the ones the indexer selected most recently.
     // A prompt chunk reads one layer's KV from a staging copy on the device.
     std::uint32_t kv_resident = 0;
+    // One streamed device pool per layer shared by the sequences (one device).
+    // Host KV and every owner's logical map remain independent.
+    bool kv_resident_shared = false;
+    // Total context positions available to all sequences, rounded to whole pages; 0 = private.
+    std::uint32_t context_capacity = 0;
+    QsaIndexerDtype qsa_indexer_dtype = QsaIndexerDtype::Fp32;
     // Snapshots (SequenceSnapshot: the recurrent state a prompt's turn closure, a hold or a read's
     // branches keep) in pinned host memory instead of device memory: each sequence's snapshot and
     // hold give their device bytes back (about 120 MiB a sequence for A3B with MTP), and a
@@ -184,6 +190,9 @@ struct ExecutorMemory {
     std::uint64_t kv_bytes      = 0;
     std::uint64_t host_kv_bytes = 0;
     bool streamed_kv            = false;
+    std::uint32_t kv_pool_positions = 0;
+    bool kv_pool_shared = false;
+    std::uint32_t context_capacity = 0;
     // A streamed Vision tower's window (--vision-residency overlay): the start of rank 0's
     // workspace, in workspace_bytes, which one item's blocks and encode take.
     std::uint64_t vision_window_bytes = 0;
@@ -253,6 +262,11 @@ public:
 
     // Empties the sequence: position zero, zero states, a fresh n-gram context.
     void reset(std::uint32_t sequence);
+    [[nodiscard]] bool shared_context() const noexcept;
+    [[nodiscard]] std::size_t free_context_pages() const;
+    [[nodiscard]] std::size_t held_pages(std::uint32_t sequence) const;
+    bool reserve_context(std::uint32_t sequence, std::uint32_t tokens);
+    void release_context(std::uint32_t sequence);
     // Whether the loop adapter's LoopCD-Hidden corrects the sequence's tokens from its next pass
     // on (off for a request with thinking off, docs/looped-qwen.md); on at startup. A state
     // computed one way serves only prompts that run the same way: snapshots and images record it

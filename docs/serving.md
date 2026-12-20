@@ -3672,3 +3672,35 @@ from accepted output token IDs, including a stop token whose decoded text may be
 ### Vision embedding cache
 
 For Qwen4 and Flash-Next, opt in with `--vision --vision-embedding-cache` to reuse projected media embeddings in RAM across prompts. It is off by default and requires Vision. Prepared-media cache limits still apply.
+
+### QSA pooled key format
+
+For Qwen4/Flash-Next, `--qsa-indexer-dtype fp32|bf16|int8|fp8_e4m3` changes the
+indexer's pooled keys, independently of `--kv-dtype`. FP32 is the lossless default;
+compact formats reduce memory but may change sparse attention block selection.
+
+### Qwen4/Flash-Next expert-cache limits
+
+An explicit `--expert-cache-mib N` is a total persistent cache limit, including
+slots borrowed from existing workspace. The cache's post-warmup growth respects
+the limit and both CUDA free memory and, where available, WDDM local budget and
+usage. Partial pinned-host GGUF banks already use the fork's shared disk stream
+slots with pinned sources for available projections. The stream never rounds
+above an explicit limit and rejects an actual call exceeding its slots.
+
+For explicit multi-sequence serving on a single GPU, the executor can retry with
+a shared streamed KV pool if independent pools or their snapshot budget do not
+fit. Each sequence retains its own host KV and logical residency table; a layer's
+device slots are shared, with owner-aware eviction and reset. The diagnostic
+reports when this fallback is active. Single-sequence execution is unchanged.
+
+For an explicit concurrency larger than one on a single device, if the
+executor cannot allocate its independent KV states in GPU or pinned host
+memory, it can also retry with a shared context capacity. Each request reserves
+pages for its prompt, output budget and speculative lookahead before it runs;
+requests that cannot reserve enough pages wait in the admission queue.
+Idle sequences can give up their pages after their reusable context is saved.
+The fallback does not share mutable pages between requests; existing prefix
+images remain reusable through the context store. Pooled indexer keys, recurrent
+states and speculative state remain private to each sequence. This mode is
+not selected for automatic concurrency or automatic speculative backends.

@@ -95,6 +95,10 @@ DeviceBuffer::DeviceBuffer(std::size_t size_bytes) : bytes(size_bytes) {
     void* ptr             = nullptr;
     const cudaError_t err = cudaMalloc(&ptr, bytes);
     if (err != cudaSuccess) {
+        if (err == cudaErrorMemoryAllocation) {
+            (void)cudaGetLastError();
+            throw DeviceMemoryExhausted(cuda_error_message("cudaMalloc failed", err));
+        }
         throw std::runtime_error(cuda_error_message("cudaMalloc failed", err));
     }
     p = ptr;
@@ -209,6 +213,10 @@ DeviceArena::DeviceArena(std::size_t capacity_bytes) {
     void* ptr             = nullptr;
     const cudaError_t err = cudaMalloc(&ptr, capacity_bytes);
     if (err != cudaSuccess) {
+        if (err == cudaErrorMemoryAllocation) {
+            (void)cudaGetLastError();
+            throw DeviceMemoryExhausted(cuda_error_message("cudaMalloc failed", err));
+        }
         throw std::runtime_error(cuda_error_message("cudaMalloc failed", err));
     }
     // Under the evictable budget, commit the pages now so WDDM makes room at startup; the fill

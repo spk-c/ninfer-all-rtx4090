@@ -11,6 +11,9 @@
 
 namespace ninfer::ops {
 
+// INT8 pooled key: 128 signed values and one FP32 scale.
+inline constexpr int kQsaPooledInt8Row = 132;
+
 /**
  * The block indexer of Qwen3.8-Flash-Next's sparse attention (transformers
  * Qwen4ExpTextQSAIndexer), for one sequence. A query at position p sees the complete 4-token
@@ -39,7 +42,8 @@ namespace ninfer::ops {
  * `projection` is BF16 [640, tokens] (4 query heads of 128, then the key) for the consecutive
  * positions `first_position` .. `first_position + tokens - 1`; `first_position` is a device I32
  * word, so a call captured in a graph replays at whatever position the word holds. `pooled` is
- * FP32 [128, capacity], the sequence's pooled keys by block, sized by the caller for every
+ * FP32/BF16/FP8_E4M3FN [128, capacity] or I8 [132, capacity] (scale per key),
+ * the sequence's pooled keys by block, sized by the caller for every
  * position it will reach (blocks at or past `capacity` are neither pooled nor selected); `tail`
  * FP32 [128, 3] the raw keys of the incomplete block before `first_position` (slot = position
  * mod 4). The oracle evaluates in FP64 from the

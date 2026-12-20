@@ -79,6 +79,7 @@ struct Options {
     std::optional<std::uint64_t> expert_cache_bytes;
     ninfer::HybridExpertOptions hybrid_experts;
     ninfer::NgramTableOptions ngram_table;
+    ninfer::QsaIndexerDtype qsa_indexer_dtype = ninfer::QsaIndexerDtype::Fp32;
     std::optional<std::uint32_t> kv_resident;
     ninfer::LoopKvCache loop_kv = ninfer::LoopKvCache::PerPass; // Inkling 2: --loop-kv
     ninfer::LoopDepthOptions loop_depth; // --loop-adapter, --loop-passes, --loop-cd-*
@@ -141,6 +142,7 @@ std::string usage_text() {
            "       [--ngram-io buffered|direct|mmap] [--ngram-io-depth N] [--ngram-ram-mib N]\n"
            "       [--ngram-hot-profile PATH] [--no-ngram-table] [--ngram-dedupe on|off]\n"
            "       [--iq1m-experts matrix|vector]\n"
+           "       [--qsa-indexer-dtype fp32|bf16|int8|fp8_e4m3] (Qwen4/Flash-Next)\n"
            "       [--kv-resident N|all|auto]   (Qwen3.8-Flash-Next)\n"
            "       [--loop-kv per-pass|last-full|last-all]   (Inkling 2; lossy past per-pass)\n"
            "       [--loop-adapter PATH] [--loop-passes N] [--loop-cd-omega X|auto]\n"
@@ -234,6 +236,10 @@ Options parse_arguments(const std::vector<std::string>& arguments,
                                                    [&](bool on) { out.nvfp4_w4a8_int = on; })) {
         } else if (ninfer::product::switch_option(option, "ada-fp8",
                                                    [&](bool on) { out.ada_fp8 = on; })) {
+        } else if (option == "--qsa-indexer-dtype") {
+            const auto dtype = ninfer::parse_qsa_indexer_dtype(std::string(value("--qsa-indexer-dtype")));
+            if (!dtype) { usage_error("--qsa-indexer-dtype must be fp32, bf16, int8 or fp8_e4m3"); }
+            out.qsa_indexer_dtype = *dtype;
         } else if (option == "--kv-dtype") {
             const std::string_view dtype = value("--kv-dtype");
             out.kv_explicit              = true;
@@ -533,6 +539,7 @@ int run(const Options& options, const std::shared_ptr<spdlog::logger>& logger,
     // token a reply generates.
     engine_options.hybrid_experts.route_bias_prompts = options.hybrid_experts.route_bias > 0;
     engine_options.ngram_table                   = options.ngram_table;
+    engine_options.qsa_indexer_dtype = options.qsa_indexer_dtype;
     engine_options.kv_resident_positions         = options.kv_resident;
     engine_options.max_context      = options.context;
     engine_options.kv_cache         = options.kv;

@@ -592,6 +592,14 @@ ExpertCache::Ranges ExpertCache::storage(std::size_t index) const {
             block(layer.lent[1]), block(layer.lent[2]), block(layer.lent[3])};
 }
 
+std::uint64_t ExpertCache::base_bytes(std::size_t rank) const {
+    std::uint64_t bytes = 0;
+    for (const Layer& layer : layers_) {
+        if (layer.banks.rank == rank) { bytes += layer.storage.bytes; }
+    }
+    return bytes;
+}
+
 std::vector<std::uint64_t> ExpertCache::grow(std::span<const std::uint64_t> bytes_by_rank) {
     std::lock_guard lock(mutex_);
     if (!loans_.empty()) { throw std::logic_error("expert cache: grow before lending buffers"); }
