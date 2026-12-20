@@ -239,7 +239,7 @@ Options parse_arguments(const std::vector<std::string>& arguments,
         } else if (option == "--qsa-indexer-dtype") {
             const auto dtype = ninfer::parse_qsa_indexer_dtype(std::string(value("--qsa-indexer-dtype")));
             if (!dtype) { usage_error("--qsa-indexer-dtype must be fp32, bf16, int8 or fp8_e4m3"); }
-            options.qsa_indexer_dtype = *dtype;
+            out.qsa_indexer_dtype = *dtype;
         } else if (option == "--kv-dtype") {
             const std::string_view dtype = value("--kv-dtype");
             out.kv_explicit              = true;
