@@ -55,6 +55,8 @@ struct VecArgs {
     // Set by the launch: the launch is a programmatic dependent (core/pdl_arch.cuh), whose blocks
     // read their first rows' weight into L2 before they wait.
     bool prefetch = false;
+    // Optional output-row gather, used only by dedicated gather kernels.
+    const std::int32_t* row_map = nullptr;
 };
 
 // The vector kernel's MoE form (ggml_bridge_vec.cuh moe_kernel).
