@@ -81,7 +81,9 @@ struct Layer {
     std::vector<PlaneSpec> specs;
     std::vector<std::unique_ptr<GuardedDeviceBuffer>> resident, pool;
     std::vector<std::unique_ptr<PinnedHostBuffer>> host;
-    DeviceBuffer identity, map_memory, table_memory;
+    DeviceBuffer identity, host_table_memory, map_memory, table_memory;
+    std::vector<std::int32_t> host_table;
+    int host_pages = 0;
     std::vector<void*> pool_data;
     ops::KvStreamMap map;
     PagedKVLayerView resident_view{}, host_view{}, pool_view{};
@@ -90,12 +92,13 @@ struct Layer {
           int owner = 0, Layer* first = nullptr)
         : storage(s), pages((length + kPage - 1) / kPage), slots(pool_slots),
           blocks(pages * (kPage / kBlock)), specs(plane_specs(s)) {
+        host_pages = pages + (owners > 1 ? 1 : 0);
         for (const PlaneSpec& plane : specs) {
             const std::size_t page_bytes = row_bytes(plane) * kPage * kKvHeads;
             resident.push_back(std::make_unique<GuardedDeviceBuffer>(page_bytes * pages));
             resident.back()->fill(0);
-            host.push_back(std::make_unique<PinnedHostBuffer>(page_bytes * pages));
-            std::memset(host.back()->data(), 0, page_bytes * pages);
+            host.push_back(std::make_unique<PinnedHostBuffer>(page_bytes * host_pages));
+            std::memset(host.back()->data(), 0, page_bytes * host_pages);
             if (first == nullptr) {
                 pool.push_back(std::make_unique<GuardedDeviceBuffer>(
                     row_bytes(plane) * kBlock * kKvHeads * slots));
@@ -108,6 +111,13 @@ struct Layer {
         std::vector<std::int32_t> table(static_cast<std::size_t>(pages));
         std::iota(table.begin(), table.end(), 0);
         identity = to_device(table);
+        host_table = table;
+        // A shared context store may scatter logical pages. Leave page zero unused and reverse
+        // physical page order to catch the use of a logical page as a physical address.
+        if (owners > 1) {
+            for (int i = 0; i < pages; ++i) { host_table[std::size_t(i)] = pages - i; }
+        }
+        host_table_memory = to_device(host_table);
         if (owners == 1) {
             map_memory = DeviceBuffer(ops::kv_stream_map_bytes(blocks, slots));
             map = ops::kv_stream_map(map_memory.p, blocks, slots);
@@ -148,8 +158,8 @@ struct Layer {
         const Tensor identity_table(identity.p, DType::I32, {pages});
         resident_view = view([&](std::size_t i) { return resident[i]->data(); }, kPage, pages,
                              identity_table);
-        host_view     = view([&](std::size_t i) { return host[i]->data(); }, kPage, pages,
-                             identity_table);
+        host_view     = view([&](std::size_t i) { return host[i]->data(); }, kPage, host_pages,
+                             Tensor(host_table_memory.p, DType::I32, {pages}));
         pool_view     = view([&](std::size_t i) { return pool_data[i]; }, kBlock, slots,
                              Tensor(map.table, DType::I32, {blocks}));
     }
@@ -176,7 +186,7 @@ struct Layer {
                 const auto* h         = static_cast<const std::uint8_t*>(host[i]->data());
                 for (int head = 0; head < kKvHeads; ++head) {
                     const std::size_t source =
-                        ((std::size_t(b / 16) * kKvHeads + head) * kPage + (b % 16) * kBlock) * row;
+                        ((std::size_t(host_table[std::size_t(b / 16)]) * kKvHeads + head) * kPage + (b % 16) * kBlock) * row;
                     const std::size_t target = (std::size_t(slot) * kKvHeads + head) * kBlock * row;
                     if (std::memcmp(h + source, slots_bytes[i].data() + target, kBlock * row) != 0) {
                         std::cerr << label << ": resident block " << b << " (slot " << slot

@@ -46,6 +46,7 @@ struct Plane {
 
 struct Planes {
     Plane plane[4];
+    const std::int32_t* host_table = nullptr;
     int count = 0;
     int heads = 0;
 };
@@ -237,7 +238,7 @@ __global__ void __launch_bounds__(kCopyThreads) copy_kernel(KvStreamMap m, Plane
     for (int k = blockIdx.x; k < copies; k += gridDim.x) {
         const long long b    = m.copy_block[k];
         const long long slot = m.copy_slot[k];
-        const long long page = b / kBlocksPerPage;
+        const long long page = planes.host_table[b / kBlocksPerPage];
         const int within     = static_cast<int>(b % kBlocksPerPage) * kKvStreamPageTokens;
         for (int i = threadIdx.x; i < per_block; i += blockDim.x) {
             int rest = i, a = 0;
@@ -372,10 +373,13 @@ Planes planes_of(const KvStreamMap& map, const PagedKVLayerView& host,
             "the host copy and the pool must share one storage and geometry");
     const PagedKVStorageLayout layout = paged_kv_storage_layout(host.storage, host.head_dim);
     const std::int32_t pages          = host.k_pages.ne[3];
-    require(pages > 0 && static_cast<std::int64_t>(pages) * kBlocksPerPage >= map.blocks,
-            "the host copy must hold every block of the map");
+    require(pages > 0 && host.block_table.dtype == DType::I32 &&
+                host.block_table.data != nullptr &&
+                std::int64_t(host.block_table.ne[0]) * kBlocksPerPage >= map.blocks,
+            "the host page table must describe every block of the map");
     Planes out;
-    out.heads       = host.num_kv_heads;
+    out.host_table = static_cast<const std::int32_t*>(host.block_table.data);
+    out.heads = host.num_kv_heads;
     const auto plane = [&](const Tensor& h, const Tensor& p, std::int32_t leading, DType dtype) {
         require(h.data != nullptr && p.data != nullptr && h.dtype == dtype && p.dtype == dtype &&
                     h.is_contiguous() && p.is_contiguous() && h.ne[0] == leading &&

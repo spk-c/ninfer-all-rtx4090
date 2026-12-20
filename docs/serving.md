@@ -3693,3 +3693,14 @@ a shared streamed KV pool if independent pools or their snapshot budget do not
 fit. Each sequence retains its own host KV and logical residency table; a layer's
 device slots are shared, with owner-aware eviction and reset. The diagnostic
 reports when this fallback is active. Single-sequence execution is unchanged.
+
+For an explicit concurrency larger than one on a single device, if the
+executor cannot allocate its independent KV states in GPU or pinned host
+memory, it can also retry with a shared context capacity. Each request reserves
+pages for its prompt, output budget and speculative lookahead before it runs;
+requests that cannot reserve enough pages wait in the admission queue.
+Idle sequences can give up their pages after their reusable context is saved.
+The fallback does not share mutable pages between requests; existing prefix
+images remain reusable through the context store. Pooled indexer keys, recurrent
+states and speculative state remain private to each sequence. This mode is
+not selected for automatic concurrency or automatic speculative backends.

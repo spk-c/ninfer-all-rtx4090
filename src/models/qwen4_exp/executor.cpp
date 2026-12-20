@@ -23,6 +23,7 @@
 #include "ninfer/ops/target_logprobs.h"
 #include "models/qwen4_exp/dflash2.h"
 #include "models/qwen4_exp/expert_budget.h"
+#include "models/qwen4_exp/kv_pages.h"
 #include "models/dspine/drafter.h"
 #include "models/qwen4_exp/ngram_hash.h"
 #include "models/qwen4_exp/ngram_draft_prefetch.h"
@@ -789,6 +790,7 @@ struct KvPlane {
 struct LayerState {
     Tensor ssm, conv;          // Gated DeltaNet: the sequence's slot of the pool
     std::array<KvPlane, 4> kv; // sparse attention: K, V and a quantized KV's K and V scales
+    std::uint32_t context_slot = 0;
     DeviceBuffer pooled, tail; // the indexer's pooled keys and incomplete block
     // A streamed layer (ExecutorOptions::kv_resident): `kv` lives in host memory and the device
     // keeps a pool of 4-position pages of the same planes, with its residency map.
@@ -1254,6 +1256,9 @@ struct Executor::Impl {
     // width, a context call per run length.
     std::array<PassGraphs, 17> dflash2_proposals, dflash2_contexts;
     std::uint32_t pages          = 0; // KV pages per sequence and attention layer
+    KvPages context_pages;
+    std::vector<DeviceBuffer> context_tables;
+    std::uint32_t physical_pages = 0;
     PagedKVStorageLayout kv_layout;   // the planes of every sparse-attention layer's KV
     std::uint32_t pooled_slots   = 0; // indexer blocks per sequence and attention layer
     // Streamed sparse-attention layers (options.kv_resident): each sequence's layer keeps
@@ -1540,6 +1545,19 @@ struct Executor::Impl {
             domain         = static_cast<std::int32_t>(model.resources().public_token_count);
         }
         pages          = (options.max_context + kPagedKVPageSize - 1) / kPagedKVPageSize;
+        physical_pages = pages;
+        if (options.context_capacity != 0) {
+            if (device.size() != 1 || options.sequences < 2 ||
+                options.context_capacity % kPagedKVPageSize != 0 ||
+                options.context_capacity / kPagedKVPageSize < pages ||
+                std::uint64_t(options.context_capacity / kPagedKVPageSize) >=
+                    std::uint64_t(pages) * options.sequences) {
+                throw std::invalid_argument("qwen4_exp: invalid shared context capacity");
+            }
+            physical_pages = options.context_capacity / kPagedKVPageSize + 1;
+            context_pages.allocate(options.sequences, pages, physical_pages - 1);
+            memory.context_capacity = options.context_capacity;
+        }
         pooled_slots   = options.max_context / config.indexer_compress_ratio + 1;
         kv_layout =
             paged_kv_storage_layout(options.kv_cache, static_cast<std::int32_t>(config.head_dim));
@@ -1638,7 +1656,8 @@ struct Executor::Impl {
                     static_cast<std::int32_t>(options.prefill_chunk),
                     static_cast<std::int32_t>(pooled_slots));
             const bool short_of_memory = verify_width > 0 && 2 * indexer > free;
-            const std::uint64_t kv = whole * options.sequences;
+            const std::uint64_t kv = shared_context()
+                ? whole / pages * physical_pages : whole * options.sequences;
             if (kv > free / 2) {
                 stream_kv(short_of_memory ? kDefaultKvResidentPositions / 2
                                           : kDefaultKvResidentPositions);
@@ -3188,6 +3207,39 @@ struct Executor::Impl {
         return Tensor(keys, DType::FP32, {dim, rows});
     }
 
+    [[nodiscard]] bool shared_context() const noexcept {
+        return options.context_capacity != 0;
+    }
+    void upload_context_table(std::uint32_t s) {
+        RankBinding bind(device, 0);
+        CUDA_CHECK(ninfer::wait_for_stream(ranks[0].stream));
+        const auto& row = context_pages.row(s);
+        context_tables.at(s).copy_from_host(row.data(), row.size() * sizeof(row[0]));
+    }
+    bool reserve_context(std::uint32_t s, std::uint32_t tokens) {
+        if (tokens > options.max_context) { return false; }
+        if (!shared_context()) { return true; }
+        const auto count = (std::uint64_t(tokens) + kPagedKVPageSize - 1) / kPagedKVPageSize;
+        if (count <= context_pages.leading(s)) { return true; }
+        if (!context_pages.reserve(s, count)) { return false; }
+        upload_context_table(s);
+        return true;
+    }
+    void require_context(std::uint32_t s, std::uint64_t tokens) {
+        if (shared_context() && (tokens > options.max_context ||
+            (tokens + kPagedKVPageSize - 1) / kPagedKVPageSize > context_pages.leading(s))) {
+            throw std::runtime_error("qwen4_exp: write would exceed reserved shared context pages");
+        }
+    }
+    void release_context(std::uint32_t s) {
+        reset(s);
+        if (!shared_context()) { return; }
+        // All writes and pool residency resets must finish before another owner reuses a page.
+        RankBinding bind(device, 0);
+        CUDA_CHECK(ninfer::wait_for_stream(ranks[0].stream));
+        if (context_pages.release(s)) { upload_context_table(s); }
+    }
+
     [[nodiscard]] bool shared_pool() const noexcept {
         return options.kv_resident_shared && stream_slots != 0 &&
                options.sequences > 1 && device.size() == 1;
@@ -3199,15 +3251,25 @@ struct Executor::Impl {
     void allocate_attention_state(LayerState& state, std::size_t rank, std::uint32_t heads = 0,
                                   const LayerState* pool_owner = nullptr, std::uint32_t owner = 0) {
         std::uint64_t device_kv = 0, bytes = 0;
-        const auto planes       = kv_planes();
+        state.context_slot = owner;
+        const auto planes = kv_planes();
         for (std::size_t i = 0; i < planes.size(); ++i) {
             if (planes[i].first == 0) { continue; }
             KvPlane& plane = state.kv[i];
-            plane.bytes    = kv_plane_bytes(i, kPagedKVPageSize, pages, heads);
+            plane.bytes = kv_plane_bytes(i, kPagedKVPageSize, physical_pages, heads);
+            if (shared_context() && pool_owner != nullptr) {
+                plane.p = pool_owner->kv[i].p;
+            } else if (stream_slots != 0) {
+                plane.host = std::make_unique<PinnedHostBuffer>(plane.bytes);
+                plane.p = plane.host->data();
+                memory.host_kv_bytes += plane.bytes;
+            } else {
+                plane.device = DeviceBuffer(plane.bytes);
+                plane.p = plane.device.p;
+                device_kv += plane.bytes;
+            }
             if (stream_slots != 0) {
-                plane.host    = std::make_unique<PinnedHostBuffer>(plane.bytes);
-                plane.p       = plane.host->data();
-                if (pool_owner == nullptr) {
+                if (!shared_pool() || pool_owner == nullptr) {
                     state.pool[i] = DeviceBuffer(kv_plane_bytes(i, ops::kKvStreamPageTokens,
                                                                 stream_slots, heads));
                     state.pool_data[i] = state.pool[i].p;
@@ -3215,11 +3277,6 @@ struct Executor::Impl {
                 } else {
                     state.pool_data[i] = pool_owner->pool_data[i];
                 }
-                memory.host_kv_bytes += plane.bytes;
-            } else {
-                plane.device = DeviceBuffer(plane.bytes);
-                plane.p      = plane.device.p;
-                device_kv += plane.bytes;
             }
         }
         if (stream_slots != 0) {
@@ -3315,8 +3372,22 @@ struct Executor::Impl {
         for (std::size_t i = 0; i < state.kv.size(); ++i) {
             const KvPlane& plane = state.kv[i];
             if (plane.p == nullptr || used == 0) { continue; }
-            CUDA_CHECK(cudaMemcpyAsync(rank.kv_staging[i].p, plane.p, plane.bytes / pages * used,
-                                       cudaMemcpyDefault, rank.stream));
+            const auto page_bytes = plane.bytes / physical_pages;
+            if (!shared_context()) {
+                CUDA_CHECK(cudaMemcpyAsync(rank.kv_staging[i].p, plane.p, page_bytes * used,
+                                           cudaMemcpyDefault, rank.stream));
+            } else {
+                const auto& row = context_pages.row(state.context_slot);
+                for (std::size_t page = 0; page < used;) {
+                    std::size_t end = page + 1;
+                    while (end < used && row[end] == row[page] + std::int64_t(end - page)) { ++end; }
+                    CUDA_CHECK(cudaMemcpyAsync(
+                        static_cast<std::byte*>(rank.kv_staging[i].p) + page_bytes * page,
+                        static_cast<std::byte*>(plane.p) + page_bytes * row[page],
+                        page_bytes * (end - page), cudaMemcpyDefault, rank.stream));
+                    page = end;
+                }
+            }
             // The historical-prefix restage one streamed layer's plane takes: the device staging
             // copy is shared by every layer, so each layer copies its prefix from the host copy
             // again. KiB keeps the value inside the ledger's 32-bit field; one 204,800-position
@@ -3324,7 +3395,7 @@ struct Executor::Impl {
             ::ninfer::detail::dispatch_ledger::record(
                 ::ninfer::detail::dispatch_ledger::Route::KvStage, 1,
                 static_cast<std::int32_t>(first), static_cast<std::int32_t>(used),
-                static_cast<std::int32_t>(plane.bytes / pages * used / 1024),
+                static_cast<std::int32_t>(page_bytes * used / 1024),
                 static_cast<std::int32_t>(i));
         }
         rank.kv_staged = &state;
@@ -3371,6 +3442,16 @@ struct Executor::Impl {
         const std::uint64_t width = std::uint64_t(config.hc_count) * config.hidden_size;
         allocate_gdn_pools();
         image_floors.assign(options.sequences);
+        if (shared_context()) {
+            RankBinding bind(device, 0);
+            context_tables.resize(options.sequences);
+            for (std::uint32_t s = 0; s < options.sequences; ++s) {
+                context_tables[s] = DeviceBuffer(std::size_t(pages) * sizeof(std::int32_t));
+                const auto& row = context_pages.row(s);
+                context_tables[s].copy_from_host(row.data(), context_tables[s].bytes);
+                memory.ranks[0].state_bytes += context_tables[s].bytes;
+            }
+        }
         // One rank's state of layer i for sequence s.
         const auto layer_state = [&](const LayerPlan& plan, std::size_t i, std::uint32_t s) {
             RankBinding bind(device, plan.rank);
@@ -3381,7 +3462,7 @@ struct Executor::Impl {
                 state.conv      = ranks[plan.rank].gdn->conv_slot(gdn_local[i], slot);
             }
             if (plan.qsa) {
-                const LayerState* owner = shared_pool() && s != 0 ? &sequences.front().layers[i] : nullptr;
+                const LayerState* owner = (shared_pool() || shared_context()) && s != 0 ? &sequences.front().layers[i] : nullptr;
                 allocate_attention_state(state, plan.rank,
                                          static_cast<std::uint32_t>(plan.qsa->kv_heads), owner, s);
             }
@@ -3408,7 +3489,7 @@ struct Executor::Impl {
             if (mtp) {
                 const std::size_t head = model.head_rank();
                 RankBinding bind(device, head);
-                const LayerState* owner = shared_pool() && s != 0 ? &sequences.front().mtp : nullptr;
+                const LayerState* owner = (shared_pool() || shared_context()) && s != 0 ? &sequences.front().mtp : nullptr;
                 allocate_attention_state(sequence.mtp, head, 0, owner, s);
                 sequence.mtp_pending = DeviceBuffer(width * 4);
                 memory.ranks[head].state_bytes += sequence.mtp_pending.bytes;
@@ -5270,8 +5351,10 @@ struct Executor::Impl {
         // copy, into which it appends as well, and then drops the blocks it wrote from the pool.
         const auto paged_count = static_cast<std::int32_t>(pages);
         const PagedKVLayerView cache =
-            kv_view([&](std::size_t i) { return state.kv[i].p; }, kPagedKVPageSize, paged_count,
-                    rank.block_table.p, paged_count, nk);
+            kv_view([&](std::size_t i) { return state.kv[i].p; }, kPagedKVPageSize,
+                    static_cast<std::int32_t>(physical_pages),
+                    shared_context() ? context_tables[state.context_slot].p : rank.block_table.p,
+                    paged_count, nk);
         const bool streamed = state.map.table != nullptr;
         const bool pooled_read = streamed && n <= static_cast<std::int32_t>(stream_width);
         // Whether the attention reads the four-position pool or the staged copy: a wide call
@@ -5335,7 +5418,7 @@ struct Executor::Impl {
         if (pooled_read) {
             ops::kv_stream_resolve(state.map, first, selected, counts, cache, read, s);
         } else if (streamed) {
-            if (selective_stage() && n <= selective_stage_max_tokens()) {
+            if (!shared_context() && selective_stage() && n <= selective_stage_max_tokens()) {
                 // The indexer has named the blocks this call reads, so the staging copy takes
                 // only their pages: the host copy already holds the part's own positions.
                 // The previous call's union reaches the ledger here, one call late by design.
@@ -6890,6 +6973,8 @@ struct Executor::Impl {
               std::uint32_t logit_rows) {
         const auto t = static_cast<std::int32_t>(tokens.size());
         for (const Part& part : parts) {
+            require_context(part.sequence->slot, std::uint64_t(part.sequence->position) +
+                            part.offset + std::uint32_t(part.count));
             if (part.sequence->position + part.offset + std::uint32_t(part.count) >
                 options.max_context) {
                 throw std::invalid_argument("qwen4_exp forward: the sequence exceeds max_context");
@@ -7529,6 +7614,9 @@ struct Executor::Impl {
                   std::span<const char> wanted, std::uint32_t logit_rows,
                   const SequenceState* hinted, std::span<const std::int32_t> next,
                   SpanCut cut = {}) {
+        for (const auto& chunk : chunks) {
+            require_context(chunk.sequence->slot, std::uint64_t(chunk.first) + chunk.count);
+        }
         const std::size_t n = chunks.back().at + std::size_t(chunks.back().count);
         if (cut.state != nullptr) {
             if (cut.chunk == 0 || cut.chunk >= chunks.size() ||
@@ -8160,6 +8248,9 @@ struct Executor::Impl {
             forward(0, std::span(tokens).first(count), 1, {});
         };
         warming = true;
+        if (!reserve_context(0, options.max_context)) {
+            throw std::runtime_error("qwen4_exp: shared context cannot warm one sequence");
+        }
         prefill(1);
         if (verify_width > 1) { prefill(verify_width); }
         prefill(chunk);
@@ -8252,8 +8343,21 @@ struct Executor::Impl {
         // Batches of several sequences run eagerly: their first passes load the kernels of their
         // widths now, a plain step of every batch size, then a verification of the widest round
         // (at most kMaximumSpeculativeRows sequences) at the full width with the drafts before it.
+        if (shared_context()) {
+            // The one-sequence graphs are already warm. Return its large lease before warming
+            // the small multi-sequence shapes, which need only a few pages each.
+            release_context(0);
+            const auto warm_tokens = std::min(options.max_context,
+                std::uint32_t(options.sequences + verify_width + 4));
+            if (!reserve_context(0, warm_tokens)) {
+                throw std::runtime_error("qwen4_exp: cannot warm shared context");
+            }
+            forward(0, std::span(tokens).first(1), 1, {});
+        }
         std::vector<std::uint32_t> batch{sequence};
         for (std::uint32_t s = 1; s < options.sequences; ++s) {
+            if (shared_context() && !reserve_context(s, std::min(options.max_context,
+                    std::uint32_t(options.sequences + verify_width + 4)))) { break; }
             reset(s);
             forward(s, std::span(tokens).first(1), 1, {});
             batch.push_back(s);
@@ -8275,7 +8379,7 @@ struct Executor::Impl {
             verify(verified_batch, std::vector<std::int32_t>(rows * verify_width, kToken));
             commit(verified_batch, std::vector<std::uint32_t>(rows, 1));
         }
-        for (const std::uint32_t s : batch) { reset(s); }
+        for (const std::uint32_t s : batch) { release_context(s); }
         for (auto& rank : ranks) {
             RankBinding bind(device, rank.rank);
             CUDA_CHECK(ninfer::wait_for_stream(rank.stream));
@@ -9099,6 +9203,7 @@ struct Executor::Impl {
             if (sequence->position + options.draft_tokens + 1 > options.max_context) {
                 throw std::invalid_argument("qwen4_exp draft: the round passes max_context");
             }
+            require_context(sequence->slot, std::uint64_t(sequence->position) + options.draft_tokens + 1);
             if (anchors[j] < 0 || std::uint32_t(anchors[j]) >= config.vocab_size) {
                 throw std::invalid_argument("qwen4_exp draft: anchor outside the vocabulary");
             }
@@ -9620,7 +9725,7 @@ struct Executor::Impl {
             bytes.at(r) += state.pooled.bytes +
                            state.map_memory.bytes;
             for (std::size_t i = 0; i < state.kv.size(); ++i) {
-                bytes.at(r) += (stream_slots ? 0 : state.kv[i].bytes) + (shared_pool() ? 0 : state.pool[i].bytes);
+                bytes.at(r) += (stream_slots || shared_context() ? 0 : state.kv[i].bytes) + (shared_pool() ? 0 : state.pool[i].bytes);
             }
         };
         const SequenceState& sequence = sequences.at(0);
@@ -9682,9 +9787,17 @@ struct Executor::Impl {
             (std::uint64_t(end) + kPagedKVPageSize - 1) / kPagedKVPageSize - page;
         for (const KvPlane& plane : state.kv) {
             if (plane.p == nullptr) { continue; }
-            const std::uint64_t page_bytes = plane.bytes / pages;
-            out.push_back({static_cast<std::byte*>(plane.p) + page_bytes * page,
-                           std::size_t(page_bytes * used), rank});
+            const std::uint64_t page_bytes = plane.bytes / physical_pages;
+            if (!shared_context()) {
+                out.push_back({static_cast<std::byte*>(plane.p) + page_bytes * page,
+                               std::size_t(page_bytes * used), rank});
+            } else {
+                const auto& row = context_pages.row(state.context_slot);
+                for (std::size_t logical = page; logical < page + used; ++logical) {
+                    out.push_back({static_cast<std::byte*>(plane.p) + page_bytes * row[logical],
+                                   std::size_t(page_bytes), rank});
+                }
+            }
         }
         const std::uint32_t ratio = config.indexer_compress_ratio;
         const std::size_t key     = pooled_row_bytes();
@@ -9838,6 +9951,7 @@ struct Executor::Impl {
             throw std::invalid_argument("qwen4_exp image: the snapshot holds no state");
         }
         const std::uint32_t position = at != nullptr ? at->position : sequence.position;
+        require_context(s, position);
         copy_image(image_regions(sequence, at, position, image_blocks(position)), pages,
                    page_bytes, true, first_page);
         return SequenceImage{.position = position,
@@ -9854,6 +9968,7 @@ struct Executor::Impl {
         if (image.position > options.max_context) {
             throw std::invalid_argument("qwen4_exp image: the image does not fit the sequence");
         }
+        require_context(s, image.position);
         copy_image(image_regions(sequence, nullptr, image.position, image_blocks(image.position)),
                    pages, page_bytes, false);
         forget_streamed_kv(sequence);
@@ -9972,6 +10087,16 @@ bool Executor::loop_cd_off(std::uint32_t sequence) const {
 }
 
 void Executor::warm_up() { impl_->warm_up(); }
+bool Executor::shared_context() const noexcept { return impl_->shared_context(); }
+std::size_t Executor::free_context_pages() const { return impl_->context_pages.free_pages(); }
+std::size_t Executor::held_pages(std::uint32_t s) const {
+    return shared_context() ? impl_->context_pages.held(s) : 0;
+}
+bool Executor::reserve_context(std::uint32_t s, std::uint32_t tokens) {
+    return impl_->reserve_context(s, tokens);
+}
+void Executor::release_context(std::uint32_t s) { impl_->release_context(s); }
+
 std::uint32_t Executor::prompt_step() const noexcept { return impl_->prompt_step(); }
 void Executor::grow_expert_cache(std::uint64_t keep_free_bytes) {
     impl_->grow_expert_cache(keep_free_bytes);

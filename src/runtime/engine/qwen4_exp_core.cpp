@@ -11,6 +11,7 @@
 #include "core/mapped_host_copy.h"
 #include "core/nvtx.h"
 #include "core/pinned_memory.h"
+#include "core/paged_kv_page.h"
 #include "core/startup.h"
 #include "core/tensor_parallel.h"
 #include "models/qwen3_5/frontend/prepared_prompt.h"
@@ -512,13 +513,36 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
                            family.c_str(), reason);
         return true;
     };
+    const bool may_pool = executor.sequences > 1 && device.size() == 1 &&
+                          !options.max_concurrency_auto &&
+                          !(options.speculative.automatic &&
+                            options.speculative.backend != SpeculativeBackend::None);
+    const auto context_positions =
+        (std::uint64_t(executor.max_context) + kPagedKVPageSize - 1) /
+        kPagedKVPageSize * kPagedKVPageSize;
+    std::uint32_t pooled = executor.sequences;
+    const auto pool_fewer = [&](const char* reason) {
+        if (!may_pool || pooled <= 1) { return false; }
+        const auto capacity = std::uint64_t(pooled - 1) * context_positions;
+        if (capacity > UINT32_MAX) { return false; }
+        instance->executor.reset();
+        device.synchronize();
+        --pooled;
+        executor.context_capacity = static_cast<std::uint32_t>(capacity);
+        publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Warning,
+                           "%s: retrying with shared context capacity %u positions for %u sequences (%s)",
+                           family.c_str(), executor.context_capacity, executor.sequences, reason);
+        return true;
+    };
     const auto build_executor = [&] {
         for (;;) {
             try {
                 instance->executor = std::make_unique<models::qwen4_exp::Executor>(*model, device, executor);
                 return;
             } catch (const DeviceMemoryExhausted& error) {
-                if (!share_pool(error.what())) { throw; }
+                if (!share_pool(error.what()) && !pool_fewer(error.what())) { throw; }
+            } catch (const HostMemoryExhausted& error) {
+                if (!pool_fewer(error.what())) { throw; }
             }
         }
     };
@@ -558,7 +582,20 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
         // The first request would otherwise load every kernel it reaches, and requests would take
         // device memory for them and for the CUDA Graphs the warm-up captures.
         StartupPhaseScope warm(options.startup_observer, StartupPhase::CudaGraphPrepare);
-        instance->executor->warm_up();
+        const auto warm_executor = [&] {
+            for (;;) {
+                try {
+                    instance->executor->warm_up();
+                    return;
+                } catch (const DeviceMemoryExhausted& error) {
+                    if (!share_pool(error.what()) && !pool_fewer(error.what())) { throw; }
+                } catch (const HostMemoryExhausted& error) {
+                    if (!pool_fewer(error.what())) { throw; }
+                }
+                build_executor();
+            }
+        };
+        warm_executor();
         // The snapshots are sized now, beside the sequences' other state. Where a device lacks
         // the room for them, they take pinned host memory instead: a snapshot or restore then
         // crosses the bus (a few milliseconds) and decode is unchanged. On an RTX 3090, A3B's
@@ -595,9 +632,10 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
                                        static_cast<unsigned long long>(room.at(r) >> 20U),
                                        static_cast<unsigned long long>(all_ranks >> 20U));
                 } else {
-                    if (instance->executor->memory().streamed_kv && share_pool("snapshot memory")) {
+                    if ((instance->executor->memory().streamed_kv && share_pool("snapshot memory")) ||
+                        pool_fewer("snapshot memory")) {
                         build_executor();
-                        instance->executor->warm_up();
+                        warm_executor();
                         continue;
                     }
                     // Fewer sequences also give back their own state.
@@ -778,6 +816,11 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
                            "%s: streamed KV pool %u positions per layer%s",
                            family.c_str(), m.kv_pool_positions,
                            m.kv_pool_shared ? " (shared across sequences)" : "");
+    }
+    if (const auto& m = instance->executor->memory(); m.context_capacity != 0) {
+        publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Info,
+                           "%s: %u shared context positions; requests wait for their own page reservation",
+                           family.c_str(), m.context_capacity);
     }
     if (const std::string cpu = instance->executor->expert_cpu_description(); !cpu.empty()) {
         const std::string share =
@@ -1698,7 +1741,8 @@ struct Qwen4ExpCore::Impl {
         Slot& slot = slots.at(request->slot);
         if (slot.request == request) {
             slot.request = nullptr;
-            forget(slot);
+            if (instance.executor->shared_context()) { clear_session(request->slot); }
+            else { forget(slot); }
         }
         complete(request, std::move(error));
     }
@@ -2024,6 +2068,7 @@ struct Qwen4ExpCore::Impl {
             }
         }
         auto& executor   = *instance.executor;
+        if (executor.shared_context()) { hold_context(s, static_cast<std::uint32_t>(tokens.size())); }
         // Mirror of the store's timing: the load moves the image back into device memory.
         const auto load_started = Clock::now();
         const auto bytes = store.load(
@@ -2078,8 +2123,48 @@ struct Qwen4ExpCore::Impl {
 
     // Sequence `s` holds nothing.
     void clear_session(std::uint32_t s) {
-        instance.executor->reset(s);
+        instance.executor->release_context(s);
+        if (store.enabled()) { lineages[s] = {}; }
         forget(slots[s]);
+    }
+
+    [[nodiscard]] std::uint32_t context_grant(const Request& r) const {
+        const auto prompt = static_cast<std::uint32_t>(r.prompt_tokens.size());
+        if (r.branches || prompt >= max_context) { return max_context; }
+        const auto output = effective_output_capacity(
+            r.options.execution.requested_output_tokens, max_context, prompt);
+        return static_cast<std::uint32_t>(std::min<std::uint64_t>(
+            max_context, std::uint64_t(prompt) + output + verify_drafts + 2));
+    }
+
+    [[nodiscard]] bool context_fits(const Request& r, std::uint32_t s) const {
+        const auto& executor = *instance.executor;
+        if (!executor.shared_context()) { return true; }
+        const auto want = (std::uint64_t(context_grant(r)) + kPagedKVPageSize - 1) / kPagedKVPageSize;
+        const auto held = executor.held_pages(s);
+        if (want <= held) { return true; }
+        std::uint64_t room = executor.free_context_pages();
+        for (std::uint32_t t = 0; t < slots.size(); ++t) {
+            if (t != s && !slots[t].request) { room += executor.held_pages(t); }
+        }
+        return want - held <= room;
+    }
+
+    void hold_context(std::uint32_t s, std::uint32_t tokens) {
+        auto& executor = *instance.executor;
+        while (!executor.reserve_context(s, tokens)) {
+            std::optional<std::uint32_t> victim;
+            for (std::uint32_t t = 0; t < slots.size(); ++t) {
+                if (t == s || slots[t].request || executor.held_pages(t) == 0) { continue; }
+                if (!victim || slots[t].last_used < slots[*victim].last_used) { victim = t; }
+            }
+            if (!victim) {
+                throw RequestError(RequestErrorKind::Overloaded,
+                                   "the shared context store has no free pages");
+            }
+            if (reuse_prefixes) { retire(*victim); }
+            clear_session(*victim);
+        }
     }
 
     // Moves queued requests into free sequences, oldest first: each into the free sequence whose
@@ -2107,6 +2192,8 @@ struct Qwen4ExpCore::Impl {
                     }
                 }
                 if (!best) { return moved; }
+                if (!context_fits(*pending.front(), *best) &&
+                    Clock::now() <= pending.front()->deadline) { return moved; }
                 request = std::move(pending.front());
                 pending.pop_front();
                 moved = true;
@@ -2149,6 +2236,7 @@ struct Qwen4ExpCore::Impl {
                                "prepared prompt exceeds Engine max_context");
         }
         r.admitted = Clock::now();
+        if (executor.shared_context()) { hold_context(s, context_grant(r)); }
         // Resume from the sequence's live state when the prompt continues it, else from the
         // snapshot at the end of its last prompt when the prompt continues that, else from the
         // longest prefix the store keeps; what the sequence held goes to the store first.
@@ -4287,6 +4375,7 @@ struct Qwen4ExpCore::Impl {
         }
         // Logits for position p predict token p + 1; the executor keeps at most 512 logit rows.
         const std::uint32_t chunk = std::min<std::uint32_t>(executor.options().prefill_chunk, 512);
+        if (executor.shared_context()) { hold_context(0, n); }
         executor.reset(0);
         // Scoring reads the model as a completion runs it, LoopCD-Hidden on.
         executor.set_loop_cd(0, true);

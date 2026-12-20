@@ -126,6 +126,13 @@ struct Prompt {
 
 // Runs every prompt from an empty sequence of a fresh executor; returns each prompt's greedy tokens
 // and counts the answers that miss their fact.
+void hold_context(Executor& executor, std::uint32_t sequence, std::size_t positions) {
+    const auto count = std::min<std::size_t>(positions, executor.options().max_context);
+    if (!executor.reserve_context(sequence, static_cast<std::uint32_t>(count))) {
+        throw std::runtime_error("shared context store has too few free pages");
+    }
+}
+
 std::vector<std::vector<int>> generate(const Model& model, DeviceContext& device,
                                        const ExecutorOptions& options,
                                        const std::vector<Prompt>& prompts, int& failures) {
@@ -139,9 +146,10 @@ std::vector<std::vector<int>> generate(const Model& model, DeviceContext& device
     std::vector<std::vector<int>> out;
     std::vector<__nv_bfloat16> logits(model.config().vocab_size);
     for (const auto& prompt : prompts) {
-        executor.reset(0);
+        executor.release_context(0);
         const auto ids = tokenizer.encode(prompt.text, {.parse_added_tokens = true});
         std::vector<std::int32_t> tokens(ids.begin(), ids.end());
+        hold_context(executor, 0, tokens.size() + std::size_t(prompt.max_tokens) + 1);
         const auto prefill_start = Clock::now();
         const std::size_t step = executor.prompt_step();
         for (std::size_t at = 0; at < tokens.size(); at += step) {
@@ -237,6 +245,7 @@ int check_batch_and_snapshot(const Model& model, DeviceContext& device, Executor
     constexpr int kSteps = 24;
     options.sequences    = static_cast<std::uint32_t>(texts.size());
     Executor executor(model, device, options);
+    for (std::uint32_t s = 0; s < texts.size(); ++s) { hold_context(executor, s, 256); }
     std::vector<__nv_bfloat16> logits(model.config().vocab_size);
     std::vector<std::vector<int>> alone;
     for (std::uint32_t s = 0; s < texts.size(); ++s) {
@@ -1219,6 +1228,21 @@ int run(const char* artifact_path) {
     int failures = 0;
     const auto replayed = generate(*model, device, options, prompts, failures);
     failures += check_batch_and_snapshot(*model, device, options);
+    if (device.size() == 1 && residency != "host" &&
+        std::getenv("NINFER_QWEN4_EXP_TEST_SHARED_CONTEXT") != nullptr) {
+        ExecutorOptions own = options;
+        own.sequences = 3;
+        own.kv_resident = 2048;
+        const auto expected = generate(*model, device, own, prompts, failures);
+        for (const bool shared_pool : {false, true}) {
+            ExecutorOptions shared = own;
+            shared.kv_resident_shared = shared_pool;
+            shared.context_capacity = 2 * own.max_context;
+            const auto actual = generate(*model, device, shared, prompts, failures);
+            failures += actual == expected ? 0 : 1;
+            failures += check_batch_and_snapshot(*model, device, shared);
+        }
+    }
     failures += check_packed_prompts(*model, device, options);
     failures += check_prompt_cut(*model, device, options, "plain");
     failures += check_kv_only(*model, device, options, "plain");
