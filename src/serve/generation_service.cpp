@@ -319,6 +319,7 @@ ninfer::EngineOptions make_engine_options(const ServeOptions& options) {
     options.prompt_routes.apply(engine_options);
     engine_options.vision_residency         = options.vision_residency;
     engine_options.vision_max_merged_tokens = options.vision_max_merged_tokens;
+    engine_options.vision_embedding_cache        = options.vision_embedding_cache;
     engine_options.cuda_graph_mode          = options.cuda_graph_mode;
     engine_options.gpu_clock_floor_mhz      = options.gpu_clock_floor_mhz;
     engine_options.lm_head_q4               = options.lm_head_q4;
@@ -342,6 +343,9 @@ ninfer::EngineOptions make_engine_options(const ServeOptions& options) {
     engine_options.suspend                  = options.suspend;
     engine_options.mlp_a8_decode            = options.mlp_a8_decode;
     engine_options.prefill_a8               = options.prefill_a8;
+    engine_options.fp8_fuse_rmsnorm         = options.fp8_fuse_rmsnorm;
+    engine_options.fp8_fuse_gated_norm      = options.fp8_fuse_gated_norm;
+    engine_options.ada_fp8                  = options.ada_fp8;
     engine_options.nvfp4_w4a8_int           = options.nvfp4_w4a8_int;
     engine_options.nvfp4_w4a16              = options.nvfp4_w4a16;
     engine_options.prefill_cublas           = options.prefill_cublas;

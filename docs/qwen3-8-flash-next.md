@@ -402,8 +402,11 @@ bounded pinned staging. Use `--max-concurrency 1` for native host execution. Und
 and WSL2, recognised by `/dev/dxg`) a device's copies may queue behind one another whatever their
 streams, so the tables, the CPU/GPU partition and the CPU's sum that a decode graph takes after it
 waited for the host reach the device through mapped host memory and a copy kernel; a queued copy
-there would hold back the expert copies that end the wait. The bytes are the same either way. For
-the same reason the staged misses of GGUF host experts reach the device there by a copy kernel
+there would hold back the expert copies that end the wait. For native experts the host publishes
+the list of missing weights before the layer runs and any adaptive admission after its last read.
+The compute stream copies both lists in order. Each rank reads mapped registered weights directly
+or uses additional pinned staging for at most one call's distinct experts in one layer.
+For the same reason the staged misses of GGUF host experts reach the device there by a copy kernel
 that reads them in place, not by the copy engine: a decode or verification call's misses and
 admissions, while a replayed layer waits for them; prompt chunks keep the copy engine. The service
 only lists such a call's copies: after the call's cached experts a kernel waits on the device until
@@ -539,6 +542,8 @@ On a serving workload with one RTX 3090, the table's pages evicted before the fi
 PLE layer waited 0 to 4 microseconds per request for its rows with buffered or direct reads. The
 row cache stays off by default: with a 4 GiB cache the first requests took 10-11% longer, and
 repeated requests that hit every row generated no faster.
+
+Fully resident tables copy rows in request order and prefetch later rows on supported host CPUs; disk and hot-row cache modes retain their existing paths.
 
 `--ngram-residency ram` reads the whole table into RAM at startup (2 MiB pages where Linux offers
 them), and `ram-hot` reads only the rows a hot-row profile ranks most used, as many as

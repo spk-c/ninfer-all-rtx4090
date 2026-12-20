@@ -149,6 +149,9 @@ EngineOptions with_expert_disk_reads(EngineOptions options) {
 // partial-sum exchange is the Qwen3.5 Program's and Flash-Next's; the other families divide only
 // their routed experts and sum them their own way.
 EngineOptions with_family_attention(EngineOptions options) {
+    if (options.ada_fp8 && own_family_artifact(options.artifact_path)) {
+        throw std::invalid_argument("--ada-fp8 requires a Qwen3.5-family artifact");
+    }
     // Flash-Next and dense Qwen4 store FP32 keys and values once in F16; Gemma 4, Flint and
     // Inkling 2 keep F16 caches under either name; DeepSeek-V4.1 refuses it in its core. The
     // Qwen3.5 Program's attention reads BF16.
@@ -218,6 +221,10 @@ EngineOptions with_family_attention(EngineOptions options) {
         throw std::invalid_argument(
             "--tensor-parallel-transport applies to Qwen3_5ForCausalLM, Qwen3_5MoeForCausalLM, "
             "Qwen4ExpForCausalLM and Qwen4ForCausalLM artifacts");
+    }
+    if (options.vision_embedding_cache &&
+        (!options.enable_vision || !runtime::is_qwen4_exp_artifact(options.artifact_path))) {
+        throw std::invalid_argument("--vision-embedding-cache requires Qwen4 or Flash-Next Vision");
     }
     if (options.tensor_parallel_prompt_partials != TensorParallelPartials::Fp32 &&
         own_family_artifact(options.artifact_path) &&

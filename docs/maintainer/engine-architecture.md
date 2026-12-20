@@ -743,8 +743,10 @@ fixed-shape 和 device-specialized 实现）都归 `src/ops`。
 ## Structured output transaction
 
 `StructuredOutputOptions` crosses the public Engine boundary as schema data. Frontend compiles it
-with a tokenizer-specific XGrammar compiler (bounded 256 MiB cache) and creates a request-owned
-`GrammarState`. Engine passes the same state through the base plan, admission plan, and request
+with a tokenizer-specific XGrammar compiler and creates a request-owned `GrammarState`.
+When Qwen stores call delimiters as special tokens, the frontend reserves half of the 256 MiB
+grammar cache for each vocabulary. Only the tool vocabulary includes those delimiters.
+Engine passes the same state through the base plan, admission plan, and request
 control. Sequence/checkpoint/cache state never owns it. OutputSession previews on a fork and
 moves the fork into the committed state only after Program commit succeeds. Cancellation before
 output preview advances no grammar state.
@@ -758,7 +760,10 @@ still belongs to the matcher. Requests without a format are unchanged.
 The model frontend supplies its reasoning-close delimiter and native tool envelope. The text layer
 composes these with the final JSON grammar into one matcher. Thus a candidate token, or a speculative
 block, may cross from reasoning into tool calls or final JSON without an out-of-band phase switch.
-The first reasoning-close delimiter ends unrestricted reasoning. The model's tool grammar uses
+The first reasoning-close delimiter ends unrestricted reasoning. Beside tools, the call opener of
+Qwen's, DeepSeek-V4.1's and Hy4-Flash's markup ends it too, in the matcher and in OutputSession at
+the same byte, so neither a call nor the end of the turn depends on a close marker the model left
+out. The model's tool grammar uses
 declared names and optional non-strict parameters in prompt declaration order. OutputSession also previews and
 commits forced thinking-control tokens through the matcher; the injected closure cannot leave the
 grammar in the reasoning phase. Framing and grammar state have identical rollback/commit ownership.

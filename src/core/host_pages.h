@@ -23,6 +23,10 @@ public:
     HostPages(const HostPages&)            = delete;
     HostPages& operator=(const HostPages&) = delete;
 
+    // A new block mapped for device reads. Its first touch can write directly because
+    // nobody has filled the pages yet.
+    [[nodiscard]] static std::unique_ptr<HostPages> allocate_mapped(std::size_t bytes);
+
     // Faults in the pages nobody wrote yet, on several threads, keeping what writers put there,
     // then locks and registers them; transfers may treat the block as pinned from then on.
     // `device_mapped` also maps the block into the device address space (see
@@ -49,6 +53,7 @@ public:
     [[nodiscard]] const std::byte* device_alias(std::size_t offset, std::size_t bytes) const;
 
 private:
+    void register_block(bool device_mapped);
     struct RegistrationRange { std::size_t begin, end; };
     std::vector<RegistrationRange> ranges_;
     std::byte* data_   = nullptr;

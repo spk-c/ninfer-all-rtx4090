@@ -4,6 +4,7 @@
 #include "models/qwen3_5/frontend/chat_template.h"
 #include "models/qwen3_5/frontend/digest.h"
 #include "models/qwen3_5/frontend/media_cache.h"
+#include "models/qwen3_5/program/vision_embedding_key.h"
 #include "models/qwen3_5/frontend/processor.h"
 #include "models/qwen3_5/frontend/test_access.h"
 #include "models/qwen3_5/frontend/tokenizer.h"
@@ -2042,6 +2043,36 @@ int test_template_media_contract() {
     return failures;
 }
 
+int test_image_resize_merged_token_limit() {
+    auto owned                      = resources();
+    auto config                     = nlohmann::json::parse(owned.preprocessor_config_json);
+    config["size"]["shortest_edge"] = 64 * 32 * 32;
+    owned.preprocessor_config_json  = config.dump();
+    const auto frontend = make_frontend(owned, FrontendOptions{.vision_max_merged_tokens = 64});
+
+    struct Case {
+        int width, height, merged_columns, merged_rows;
+    };
+
+    int failures = 0;
+    for (const Case c :
+         {Case{4096, 32, 64, 1}, Case{32, 4096, 1, 64}, Case{256, 256, 8, 8}, Case{96, 64, 9, 6}}) {
+        auto input          = image_text_input(block_ppm(c.width, c.height, 127), {}, "grid.ppm");
+        const auto count    = frontend.count_tokens(input);
+        const auto prepared = frontend.prepare(std::move(input));
+        const auto& data    = FrontendFactory::inspect(prepared);
+        const auto& grid    = data.vision_items.at(0).grid;
+        const auto message = "incorrect Vision grid or token count for " + std::to_string(c.width) +
+                             "x" + std::to_string(c.height);
+        failures += check(grid.width == 2 * c.merged_columns && grid.height == 2 * c.merged_rows &&
+                              data.prepare.vision_tokens ==
+                                  std::uint64_t(c.merged_columns * c.merged_rows) &&
+                              count == data.token_ids.size(),
+                          message.c_str());
+    }
+    return failures;
+}
+
 int test_image_resize_rejection_policy() {
     FrontendResources owned = resources();
     owned.preprocessor_config_json =
@@ -3617,6 +3648,124 @@ int test_reasoning_loop_guard(const Frontend& frontend) {
     return failures;
 }
 
+// A strict call opened before `</think>` ends the thinking: the grammar constrains it and then
+// admits the stop token or another call, and the session publishes it as a call, for any split of
+// the output into rounds. Left as thinking, the stop token stayed masked after it.
+int test_strict_call_ends_open_thinking(const Frontend& frontend) {
+    using ninfer::runtime::ContinuationAction;
+    int failures = 0;
+    ninfer::PromptInput input;
+    input.options.enable_thinking = true;
+    input.messages.push_back({.role  = ninfer::ChatRole::User,
+                              .parts = {{.kind = ninfer::MessagePartKind::Text, .text = "x"}}});
+    input.options.tool_jsons.push_back(
+        R"({"type":"function","function":{"name":"record","strict":true,"parameters":{"type":"object","properties":{"x":{"type":"string"}},"required":["x"],"additionalProperties":false}}})");
+    const auto prompt              = frontend.prepare(input);
+    const ninfer::TokenId stop     = frontend.default_stop_policy().token_ids.front();
+    constexpr std::uint32_t kLarge = 100'000;
+    const std::string thinking     = "I need it.";
+    const std::string call         = "<tool_call>\n<function=record>\n<parameter=x>\nready\n</"
+                                     "parameter>\n</function>\n</tool_call>";
+
+    struct Turn {
+        std::string reasoning;
+        std::string content;
+        std::vector<ninfer::GeneratedToolCall> calls;
+        bool stop_allowed = false;
+        bool finished     = false;
+        bool control      = false;
+    };
+
+    // Feeds `text` in rounds of `round` tokens, then the stop token where the grammar admits it.
+    const auto run = [&](const std::string& text, std::size_t round,
+                         ninfer::ThinkingControlOptions options     = {},
+                         ninfer::StructuredOutputOptions structured = {}) {
+        Turn turn;
+        auto session       = frontend.make_output_session(prompt, {}, {}, options, structured);
+        const auto tokens  = fixture_tokenizer().encode(text);
+        const auto publish = [&](const auto& output) {
+            for (const auto& delta : output) {
+                (delta.channel == ninfer::OutputChannel::Reasoning ? turn.reasoning
+                                                                   : turn.content) += delta.text;
+            }
+        };
+        for (std::size_t at = 0; at < tokens.size(); at += round) {
+            const std::size_t n = std::min(round, tokens.size() - at);
+            const auto decision =
+                session.preview_model(std::span<const ninfer::TokenId>(tokens.data() + at, n),
+                                      kLarge, ninfer::FinishReason::OutputLimit);
+            publish(session.commit_preview());
+            if (decision.continuation == ContinuationAction::ApplyTargetControl) {
+                turn.control = true;
+                return turn;
+            }
+        }
+        std::vector<std::uint32_t> mask((fixture_tokenizer().vocab_size() + 31) / 32);
+        session.grammar_state()->fill_masks(mask, {});
+        turn.stop_allowed = ((mask[stop / 32] >> (stop % 32)) & 1U) != 0;
+        if (turn.stop_allowed) {
+            const std::array<ninfer::TokenId, 1> end{stop};
+            turn.finished = session.preview_model(end, kLarge, ninfer::FinishReason::OutputLimit)
+                                .finish_reason == ninfer::FinishReason::StopToken;
+            publish(session.commit_preview());
+            turn.calls = session.take_tool_calls();
+        }
+        return turn;
+    };
+    const auto rejects = [&](const std::string& text) {
+        try {
+            (void)run(text, 1);
+            return false;
+        } catch (const std::exception&) { return true; }
+    };
+
+    for (const std::size_t round : {std::size_t{1}, std::size_t{3}, std::size_t{1000}}) {
+        const Turn open = run(thinking + call, round);
+        failures += check(open.stop_allowed && open.finished,
+                          "a strict call in open thinking could not end the turn");
+        failures +=
+            check(open.calls.size() == 1 && open.calls[0].name == "record" &&
+                      nlohmann::json::parse(open.calls[0].arguments_json).at("x") == "ready",
+                  "a strict call in open thinking was not returned");
+        failures += check(open.reasoning == thinking && open.content.empty(),
+                          "a strict call in open thinking leaked into the text");
+        failures += check(run(thinking + call + "\n" + call, round).calls.size() == 2 &&
+                              run(thinking + call + call, round).calls.size() == 2,
+                          "parallel strict calls in open thinking were not returned");
+        // Beside a response format the call ends the thinking too.
+        const Turn beside =
+            run(thinking + call, round, {}, {.kind = ninfer::StructuredOutputKind::JsonObject});
+        failures += check(beside.finished && beside.calls.size() == 1 &&
+                              beside.reasoning == thinking && beside.content.empty(),
+                          "a call in open thinking beside a response format was not returned");
+        const Turn closed = run(thinking + "</think>\n\n" + call, round);
+        failures += check(closed.calls.size() == 1 && closed.reasoning == thinking,
+                          "a strict call after </think> changed");
+    }
+    failures += check(!run(thinking, 1).stop_allowed, "open thinking admitted the stop token");
+    failures += check(rejects(thinking + "<tool_call>\n<function=other>"),
+                      "a call in open thinking named an undeclared function");
+    failures += check(rejects(thinking + "<tool_call>\n<function=record>\n<parameter=y>"),
+                      "a strict call in open thinking escaped its schema");
+    failures +=
+        check(rejects(thinking + call + " Wait"), "prose followed a call that ended the thinking");
+    // A budget that runs out once the call has begun injects nothing into it; one that runs out
+    // before it still closes the thinking.
+    const auto before = static_cast<std::uint32_t>(fixture_tokenizer().encode(thinking).size());
+    const auto opened =
+        static_cast<std::uint32_t>(fixture_tokenizer().encode(thinking + "<tool_call>").size());
+    ninfer::ThinkingControlOptions budget;
+    budget.early_close_available = true;
+    budget.budget                = opened + 2;
+    const Turn within            = run(thinking + call, 1, budget);
+    failures += check(!within.control && within.calls.size() == 1,
+                      "a thinking budget cut a call that had ended the thinking");
+    budget.budget = before;
+    failures += check(run(thinking + call, 1, budget).control,
+                      "a thinking budget reached before the call did not close the thinking");
+    return failures;
+}
+
 // A loop written as one long word (a digit cycle with no spaces) has a single word, so only the
 // periodic-tail check can see it: the guard reads the last 2,048 characters as full coverage.
 int test_reasoning_loop_periodic_tail(const Frontend& frontend) {
@@ -4422,6 +4571,232 @@ int test_media_payload_outlives_frontend_cache() {
                  "request-pinned media payload did not survive its Frontend cache owner");
 }
 
+int test_optional_vision_output_live_account() {
+    fi::MediaPreprocessCache cache(0, 8192, 1);
+    auto patches = cache.allocate_payload(3072, {});
+    int failures = check(cache.stats().live_bytes == 6144, "existing patch bytes");
+    auto output  = cache.try_allocate_payload(1024);
+    failures += check(bool(output) && cache.stats().live_bytes == 8192,
+                      "Vision output charged to shared account");
+    const auto evictions = cache.stats().evictions;
+    failures += check(!cache.try_allocate_payload(1) && cache.stats().live_bytes == 8192 &&
+                          cache.stats().evictions == evictions,
+                      "Vision output at full budget refuses without eviction");
+    if (output) {
+        output->mutable_span()[0] = 0x3f80;
+        auto alias                = output;
+        output.reset();
+        failures += check(cache.stats().live_bytes == 8192 && alias->span()[0] == 0x3f80,
+                          "Vision output retained until last owner");
+        alias.reset();
+    }
+    failures += check(cache.stats().live_bytes == 6144, "Vision output release");
+    failures += check(!cache.try_allocate_payload(0) &&
+                          !cache.try_allocate_payload(std::numeric_limits<std::size_t>::max()),
+                      "Vision output rejects empty or overflow");
+    patches.reset();
+    failures += check(cache.stats().live_bytes == 0, "all media bytes released");
+    // The memory account outlives its cache owner.
+    std::shared_ptr<ninfer::models::qwen3_5::PreparedMediaPayload> survivor;
+    {
+        fi::MediaPreprocessCache temporary(0, 8192, 1);
+        survivor = temporary.try_allocate_payload(4096);
+    }
+    failures += check(bool(survivor), "Vision output lifetime independent of cache");
+    survivor.reset();
+    std::cout << "VISION_OUTPUT_ACCOUNT_TEST failures=" << failures << std::endl;
+    return failures;
+}
+
+int test_vision_embedding_input_identity() {
+    namespace q  = ninfer::models::qwen3_5;
+    namespace rt = ninfer::runtime;
+    rt::VisionDigest encoder{};
+    encoder[0] = 1;
+    q::VisionItemControl c;
+    c.grid           = {1, 2, 2};
+    c.patch_count    = 4;
+    c.merged_count   = 1;
+    c.segment_length = 4;
+    c.segment_count  = 1;
+    c.position_ids.resize(8);
+    c.position_table_indices.resize(16);
+    c.position_table_weights.resize(16);
+    c.scatter_indices = {8};
+    std::array<std::uint16_t, 8> patches{0x3f80, 0x8000, 0x7fc1, 0xffff};
+    auto key                = q::vision_embedding_key(encoder, patches, c, 4);
+    int failures            = check(key.elements() == 4, "qualified input key");
+    auto changed            = c;
+    changed.patch_begin     = 123;
+    changed.scatter_indices = {99};
+    failures += check(q::vision_embedding_key(encoder, patches, changed, 4).input == key.input,
+                      "prompt placement excluded");
+    changed                 = c;
+    changed.position_ids[2] = 1;
+    failures += check(q::vision_embedding_key(encoder, patches, changed, 4).input != key.input,
+                      "rotary positions included");
+    changed                           = c;
+    changed.position_table_indices[2] = 1;
+    failures += check(q::vision_embedding_key(encoder, patches, changed, 4).input != key.input,
+                      "position table indices included");
+    changed                           = c;
+    changed.position_table_weights[2] = -0.0F;
+    failures += check(q::vision_embedding_key(encoder, patches, changed, 4).input != key.input,
+                      "position table exact bits included");
+    changed                = c;
+    changed.segment_length = 2;
+    changed.segment_count  = 2;
+    failures += check(q::vision_embedding_key(encoder, patches, changed, 4).input != key.input,
+                      "attention segmentation included");
+    changed             = c;
+    changed.grid.height = 1;
+    failures += check(q::vision_embedding_key(encoder, patches, changed, 4).input != key.input,
+                      "geometry included");
+    patches[0] ^= 1;
+    failures += check(q::vision_embedding_key(encoder, patches, c, 4).input != key.input,
+                      "patch exact bits included");
+    changed = c;
+    changed.position_ids.pop_back();
+    failures += check(!q::vision_embedding_key(encoder, patches, changed, 4).elements(),
+                      "malformed control bypass");
+    fi::MediaPreprocessCache storage(8, 8, 1);
+    rt::VisionEmbeddingCache& cache = storage;
+    rt::VisionEmbeddingKey small{.rows = 1, .width = 4};
+    small.encoder[0] = 1;
+    small.input[0]   = 1;
+    bool caught      = false;
+    try {
+        (void)cache.capture(small, [](auto) { throw std::runtime_error("transfer failed"); });
+    } catch (const std::runtime_error&) { caught = true; }
+    failures += check(caught && !cache.lookup(small) && storage.stats().live_bytes == 0,
+                      "failed transfer releases the allocation without publication");
+    const std::uint16_t* written = nullptr;
+    failures += check(cache.capture(small,
+                                    [&](auto dst) {
+                                        written = dst.data();
+                                        dst[0]  = 0x3f80;
+                                        failures += check(
+                                            !cache.lookup(small) && storage.stats().live_bytes == 8,
+                                            "capture charged but invisible during transfer");
+                                    }),
+                      "one output fits exactly in the live budget");
+    auto hit = cache.lookup(small);
+    failures += check(hit && hit.span().data() == written && hit.span()[0] == 0x3f80,
+                      "the cache publishes the charged output without a second copy");
+    small.input[0] = 2;
+    bool copied    = false;
+    failures += check(!cache.capture(small, [&](auto) { copied = true; }) && !copied,
+                      "a refused allocation skips the transfer");
+    std::cout << "VISION_EMBEDDING_INPUT_IDENTITY_TEST failures=" << failures << std::endl;
+    return failures;
+}
+
+int test_universal_vision_embedding_contract() {
+    namespace rt = ninfer::runtime;
+    fi::MediaPreprocessCache storage(16, 32, 1);
+    rt::VisionEmbeddingCache& cache = storage;
+    rt::VisionEmbeddingKey key{.rows = 2, .width = 2};
+    const std::array<std::uint16_t, 4> values{0x3f80, 0x8000, 0x7fc1, 0xffff};
+    auto copy = [&](std::span<std::uint16_t> dst) {
+        std::copy(values.begin(), values.end(), dst.begin());
+    };
+    int failures =
+        check(!cache.lookup(key) && !cache.capture(key, copy), "unqualified identity bypass");
+    key.encoder[0] = 1;
+    key.input[0]   = 2;
+    failures +=
+        check(!cache.lookup(key) && cache.capture(key, copy), "model-neutral miss and store");
+    auto hit = cache.lookup(key);
+    failures += check(hit && std::equal(values.begin(), values.end(), hit.span().begin()),
+                      "exact BF16 bit patterns");
+    auto other       = key;
+    other.encoder[0] = 3;
+    failures += check(!cache.lookup(other), "different encoder misses");
+    other          = key;
+    other.input[0] = 3;
+    failures += check(!cache.lookup(other), "different input misses");
+    other          = key;
+    other.modality = rt::VisionEmbeddingModality::Video;
+    failures += check(!cache.lookup(other), "different modality misses");
+    other       = key;
+    other.rows  = 1;
+    other.width = 4;
+    failures += check(!cache.lookup(other), "same size different shape misses");
+    other      = key;
+    other.rows = ~std::uint64_t{0};
+    failures += check(!cache.lookup(other) && !cache.capture(other, copy), "overflow bypass");
+    other          = key;
+    other.input[0] = 4;
+    failures += check(cache.capture(other, copy), "second entry");
+    other.input[0] = 5;
+    failures += check(cache.capture(other, copy) && !cache.lookup(key) && hit &&
+                          hit.span()[2] == 0x7fc1 && storage.stats().live_bytes == 24,
+                      "eviction preserves accounted lease");
+    hit = {};
+    failures += check(storage.stats().live_bytes == 16, "lease releases live bytes");
+    std::cout << "UNIVERSAL_VISION_EMBEDDING_CONTRACT_TEST failures=" << failures << std::endl;
+    return failures;
+}
+
+int test_vision_embedding_store() {
+    using fi::MediaCacheStage;
+    fi::MediaPreprocessCache cache(16, 32, 1);
+    fi::MediaCacheKey a{.modality = fi::Modality::Image, .stage = MediaCacheStage::VisionEmbedding};
+    auto b      = a;
+    b.digest[0] = 1;
+    auto c      = a;
+    c.modality  = fi::Modality::Video;
+    auto patch  = a;
+    patch.stage = MediaCacheStage::Patches;
+    std::array<std::uint16_t, 4> x{0x3f80, 0xbf80, 0, 0x4000};
+    auto y     = x;
+    y[0]       = 0;
+    auto store = [](auto& target, const auto& key, const auto& values) {
+        return target.capture_vision_embedding(key, values.size(), [&](auto dst) {
+            std::copy(values.begin(), values.end(), dst.begin());
+        });
+    };
+    int failures = check(!cache.find_vision_embedding(a, 4), "embedding initial miss");
+    failures += check(!store(cache, patch, x), "patch stage refused");
+    failures += check(store(cache, a, x), "embedding publication");
+    failures += check(store(cache, a, x), "idempotent publication");
+    failures += check(!store(cache, a, y), "incompatible identity refused");
+    failures += check(!cache.find_vision_embedding(a, 5), "shape mismatch misses");
+    auto pinned = cache.find_vision_embedding(a, 4);
+    failures += check(pinned && std::equal(x.begin(), x.end(), pinned->span().begin()),
+                      "embedding BF16 is exact");
+    failures += check(store(cache, b, y), "second embedding");
+    failures += check(store(cache, c, x), "video embedding");
+    failures += check(!cache.find_vision_embedding(a, 4) && pinned && pinned->span()[0] == x[0],
+                      "evicted output remains pinned");
+    failures += check(cache.stats().retained_bytes == 16 && cache.stats().live_bytes == 24,
+                      "evicted reference charged to same live account");
+    pinned.reset();
+    failures += check(cache.stats().live_bytes == 16, "evicted reference released");
+    fi::MediaCacheRequestStats request;
+    auto built = cache.get_or_prepare(
+        patch, {},
+        [&] {
+            auto p = cache.allocate_payload(4, {});
+            std::copy(y.begin(), y.end(), p->mutable_span().begin());
+            return fi::PreparedMedia{.item = {}, .payload = p};
+        },
+        request);
+    failures += check(built.payload && built.payload->span()[0] == 0 &&
+                          !cache.find_vision_embedding(b, 4) && cache.find_vision_embedding(c, 4) &&
+                          cache.stats().retained_bytes == 16,
+                      "shared LRU and stage separation");
+    auto full = cache.try_allocate_payload(8);
+    failures += check(full && cache.stats().live_bytes == 32 && !store(cache, a, x),
+                      "full live account bypass");
+    full.reset();
+    fi::MediaPreprocessCache disabled(0, 32, 1);
+    failures += check(!store(disabled, a, x) && disabled.stats().live_bytes == 0, "disabled cache");
+    std::cout << "VISION_EMBEDDING_STORE_TEST failures=" << failures << std::endl;
+    return failures;
+}
+
+
 int test_media_live_bytes_follow_last_payload_reference() {
     fi::MediaPreprocessCache cache(0, 1ULL << 20, 1);
     auto payload = cache.allocate_payload(1536, {});
@@ -4792,6 +5167,33 @@ int test_forced_tool_call(const Frontend& frontend) {
                       "an unfinished argument was not reported as a malformed call");
     failures += check(truncated.content.empty(),
                       "a reported malformed call left markup in content");
+
+    // A response format does not replace the call the prompt opened: the grammar takes the call's
+    // arguments and further calls, then the end of the turn.
+    ninfer::PromptInput input;
+    input.messages.push_back({.role  = ninfer::ChatRole::User,
+                              .parts = {{.kind = ninfer::MessagePartKind::Text, .text = "x"}}});
+    input.options.enable_thinking  = false;
+    input.options.forced_tool_name = "TaskUpdate";
+    input.options.tool_jsons.emplace_back(kForcedToolDefinition);
+    const auto constrained = frontend.make_output_session(
+        frontend.prepare(std::move(input)), {}, {}, {},
+        ninfer::StructuredOutputOptions{.kind = ninfer::StructuredOutputKind::JsonObject});
+    const auto admitted = [&](const std::string& prefix, ninfer::TokenId next) {
+        const auto state = constrained.grammar_state()->fork();
+        try {
+            state->accept(fixture_tokenizer().encode(prefix));
+        } catch (const std::exception&) { return false; }
+        std::vector<std::uint32_t> mask((fixture_tokenizer().vocab_size() + 31) / 32);
+        state->fill_masks(mask, {});
+        return ((mask[next / 32] >> (next % 32)) & 1U) != 0;
+    };
+    const std::string body = "<parameter=taskId>\n1\n</parameter>\n</function>\n</tool_call>";
+    failures += check(admitted("<", fixture_tokenizer().encode("parameter").front()) &&
+                          !admitted("", fixture_tokenizer().encode("{").front()) &&
+                          admitted(body, frontend.default_stop_policy().token_ids.front()) &&
+                          !admitted(body, fixture_tokenizer().encode("x").front()),
+                      "a response format replaced a forced call");
     return failures;
 }
 
@@ -5234,6 +5636,72 @@ int test_qwen4_reasoning_close() {
     return failures;
 }
 
+int test_shared_vocabulary() {
+    // The stop list belongs to the immutable vocabulary. Prompt runs belong to each load.
+    const auto same_vocabulary = [](const auto& left, const auto& right) {
+        return left != right && &left->default_stop_token_ids() == &right->default_stop_token_ids();
+    };
+    const RunTokenizer fixture = run_tokenizer(false);
+    const auto with_eos        = [&](int eos) {
+        return std::string(R"({"eos_token_id":)") + std::to_string(eos) + "}";
+    };
+    const auto shared = [&](const std::string& generation) {
+        return std::make_shared<const fi::Tokenizer>(fi::TokenizerResources{
+            fixture.tokenizer_json, fixture.tokenizer_config_json, generation});
+    };
+    const std::string first = with_eos(101), copy = with_eos(101);
+    const auto kept = shared(first);
+    int failures    = check(same_vocabulary(shared(copy), kept),
+                            "the same assets at another address built a second vocabulary");
+    (void)shared(with_eos(102));
+    (void)shared(with_eos(103));
+    const fi::Tokenizer fresh(
+        fi::TokenizerResources{fixture.tokenizer_json, fixture.tokenizer_config_json, first});
+    failures +=
+        check(kept->encode("shared tokenizer text") == fresh.encode("shared tokenizer text") &&
+                  kept->default_stop_token_ids() == fresh.default_stop_token_ids(),
+              "a shared tokenizer differs from one built from the same assets");
+    const auto reloaded = shared(first);
+    failures += check(!same_vocabulary(kept, reloaded), "an evicted vocabulary was retained");
+    const auto other = shared(with_eos(102));
+    failures += check(!same_vocabulary(other, kept) &&
+                          other->default_stop_token_ids() != kept->default_stop_token_ids(),
+                      "other assets returned the kept tokenizer");
+    failures += check(same_vocabulary(shared(first), reloaded),
+                      "the last two vocabularies were not both kept");
+    (void)shared(with_eos(103));
+    (void)shared(with_eos(104));
+    // Encode before the next lookup, which could build a new entry on the freed block.
+    failures += check(kept->encode("still usable") == fresh.encode("still usable") &&
+                          !same_vocabulary(shared(first), reloaded),
+                      "an evicted tokenizer was returned again or no longer worked");
+    // A SentencePiece tokenizer (Gemma 4's kind) also keeps working after its entry is evicted.
+    const RunTokenizer pieces = run_tokenizer(true);
+    const fi::TokenizerResources piece_assets{pieces.tokenizer_json, pieces.tokenizer_config_json,
+                                              first};
+    const auto piece_kept = std::make_shared<const fi::Tokenizer>(piece_assets);
+    (void)shared(with_eos(106));
+    (void)shared(with_eos(107));
+    const auto piece_fresh = std::make_shared<const fi::Tokenizer>(piece_assets);
+    failures +=
+        check(piece_kept->encode("the north. 1's") == piece_fresh->encode("the north. 1's") &&
+                  !same_vocabulary(piece_fresh, piece_kept),
+              "an evicted SentencePiece tokenizer was returned again or no longer worked");
+    // Concurrent loads of new assets wait for one build.
+    const std::string concurrent = with_eos(105);
+    std::vector<std::future<std::shared_ptr<const fi::Tokenizer>>> loads;
+    for (int i = 0; i < 8; ++i) {
+        loads.push_back(std::async(std::launch::async, [&] { return shared(concurrent); }));
+    }
+    const auto built = loads.front().get();
+    bool same        = built != nullptr;
+    for (std::size_t i = 1; i < loads.size(); ++i) {
+        same = same && same_vocabulary(loads[i].get(), built);
+    }
+    failures += check(same, "concurrent loads of the same assets built separate vocabularies");
+    return failures;
+}
+
 int main() {
     const FrontendResources owned = resources();
     const Frontend frontend       = make_frontend(owned);
@@ -5245,6 +5713,7 @@ int main() {
     failures += test_boundary_aware_tokenization();
     failures += test_tokenizer_run_reuse();
     failures += test_tokenizer_run_memo();
+    failures += test_shared_vocabulary();
     failures += test_rendered_special_tokens();
     failures += test_developer_role_without_template_support();
     failures += test_repeated_special_tokens_scan_linearly();
@@ -5268,6 +5737,7 @@ int main() {
     failures += test_direct_graft_context_cache();
     failures += test_media_token_ids_come_from_tokenizer();
     failures += test_template_media_contract();
+    failures += test_image_resize_merged_token_limit();
     failures += test_image_resize_rejection_policy();
     failures += test_explicit_leading_instruction_cache_boundary();
     failures += test_trimmed_source_cache_boundaries();
@@ -5309,11 +5779,16 @@ int main() {
     failures += test_thinking_budget_message();
     failures += test_thinking_budget_branches(frontend);
     failures += test_reasoning_loop_guard(frontend);
+    failures += test_strict_call_ends_open_thinking(frontend);
     failures += test_reasoning_loop_periodic_tail(frontend);
     failures += test_utf8_and_hidden_eos(frontend);
     failures += test_media_cache_reuses_immutable_payload();
     failures += test_media_payload_outlives_frontend_cache();
     failures += test_media_live_bytes_follow_last_payload_reference();
+    failures += test_optional_vision_output_live_account();
+    failures += test_vision_embedding_input_identity();
+    failures += test_universal_vision_embedding_contract();
+    failures += test_vision_embedding_store();
     failures += test_media_cache_singleflight();
     failures += test_media_cache_runs_independent_misses_in_parallel();
     failures += test_many_images_prepare_in_one_parallel_batch();
@@ -5357,6 +5832,50 @@ int main() {
         input.options.enable_thinking = false;
         input.options.tool_jsons.push_back(
             R"({"type":"function","function":{"name":"Write","parameters":{"type":"object","properties":{"body":{"type":"string"}},"required":["body"]}}})");
+        // With automatic choice, the model must be able to sample both special delimiters.
+        // Check the mask the sampler sees, then the parser after grammar acceptance.
+        {
+            const auto words = (fixture_tokenizer().vocab_size() + 31) / 32;
+            std::vector<std::uint32_t> mask(words);
+            const auto allows = [&](int id) { return (mask[id / 32] >> (id % 32)) & 1u; };
+            const auto without_tools = [&] {
+                auto plain = input;
+                plain.options.tool_jsons.clear();
+                ninfer::StructuredOutputOptions choice;
+                choice.kind    = ninfer::StructuredOutputKind::Choice;
+                choice.choices = {"<tool_call>", "hello"};
+                auto session = special_fe.make_output_session(special_fe.prepare(std::move(plain)),
+                                                               {}, {}, {}, choice);
+                session.grammar_state()->fill_masks(mask, {});
+                return !allows(open_id);
+            };
+            failures += check(without_tools(), "a plain grammar admitted special tool markup");
+            auto strict = input;
+            strict.options.tool_jsons.front() =
+                R"({"type":"function","function":{"name":"Write","strict":true,"parameters":{"type":"object","properties":{"body":{"type":"string"}},"required":["body"],"additionalProperties":false}}})";
+            const auto prepared = special_fe.prepare(std::move(strict));
+            auto constrained = special_fe.make_output_session(prepared, {});
+            const auto grammar = constrained.grammar_state();
+            grammar->fill_masks(mask, {});
+            failures += check(allows(open_id), "strict tools masked the Qwen4 call opener");
+            std::vector<ninfer::TokenId> call{open_id};
+            const auto body = fixture_tokens(
+                "\n<function=Write>\n<parameter=body>\nhello\n</parameter>\n</function>\n");
+            call.insert(call.end(), body.begin(), body.end());
+            (void)constrained.preview_model(call, 256, ninfer::FinishReason::OutputLimit);
+            (void)constrained.commit_preview();
+            constrained.grammar_state()->fill_masks(mask, {});
+            failures += check(allows(close_id), "strict tools masked the Qwen4 call closer");
+            const std::array<ninfer::TokenId, 2> end{
+                close_id, special_fe.default_stop_policy().token_ids.front()};
+            (void)constrained.preview_model(end, 128, ninfer::FinishReason::OutputLimit);
+            (void)constrained.commit_preview();
+            const auto calls = constrained.take_tool_calls();
+            failures += check(calls.size() == 1 && calls.front().name == "Write" &&
+                                  nlohmann::json::parse(calls.front().arguments_json).at("body") == "hello",
+                              "a strict call with special delimiters lost its argument");
+            failures += check(without_tools(), "tool markup leaked to the next plain grammar");
+        }
         auto prompt = special_fe.prepare(std::move(input));
 
         // Caller stop string "STOP" appears inside the tool call body AND after </tool_call>.

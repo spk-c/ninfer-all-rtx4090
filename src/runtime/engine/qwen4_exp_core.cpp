@@ -5,6 +5,7 @@
 #include "core/arena.h"
 #include "core/device_buffer.h"
 #include "core/device_wait.h"
+#include "core/host_memory.h"
 #include "core/host_pages.h"
 #include "core/file_read_error.h"
 #include "core/mapped_host_copy.h"
@@ -32,6 +33,7 @@
 #include "runtime/engine/context_image_store.h"
 #include "runtime/engine/session_slots.h"
 #include "runtime/engine/diagnostics.h"
+#include "runtime/engine/numerical_failure.h"
 #include "runtime/engine/worker_fault.h"
 #include "runtime/engine/worker_recovery.h"
 #include "runtime/engine/effective_thinking_budget.h"
@@ -435,17 +437,18 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
     auto instance = std::make_unique<Qwen4ExpInstance>(Qwen4ExpInstance{
         .model    = nullptr,
         .frontend = models::qwen3_5::make_frontend(
-            model->resources(), {.chat_template_path      = options.chat_template_path,
-                                 .architecture            = text.dense()
-                                                                ? models::Architecture::Qwen4
-                                                                : models::Architecture::Qwen4Exp,
-                                 .vision_enabled          = options.enable_vision,
-                                 .max_context             = options.max_context,
-                                 .media_cache_bytes       = options.media_cache_bytes,
-                                 .media_live_bytes        = options.media_live_bytes,
-                                 .thinking_budget_message = options.thinking_budget_message,
-                                 .loop_cd = text.loop && text.loop->looping() &&
-                                            text.loop->cd_omega != 0}),
+            model->resources(),
+            {.chat_template_path = options.chat_template_path,
+             .architecture =
+                 text.dense() ? models::Architecture::Qwen4 : models::Architecture::Qwen4Exp,
+             .vision_enabled           = options.enable_vision,
+             .max_context              = options.max_context,
+             .media_cache_bytes        = options.media_cache_bytes,
+             .media_live_bytes         = options.media_live_bytes,
+             .media_preprocess_threads = options.media_preprocess_threads,
+             .vision_max_merged_tokens = options.vision_max_merged_tokens,
+             .thinking_budget_message  = options.thinking_budget_message,
+             .loop_cd = text.loop && text.loop->looping() && text.loop->cd_omega != 0}),
         .executor = nullptr,
         .capacity = options.max_context});
     frontend_phase.complete();
@@ -521,13 +524,73 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
         publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Info, "%s",
                            routes.c_str());
     }
+    // Every sequence's snapshot, which the context cache takes at a prompt's anchor and a branched
+    // read at its shared prefix, and its hold, which a stop string (context cache) or a banned word
+    // (structured output) keeps.
+    const bool holds = options.context_cache.enabled || options.structured_output;
+    const std::uint64_t kept = holds ? 2 : 1;
+    std::uint64_t snapshot_bytes      = 0;
+    std::uint64_t host_snapshot_bytes = 0;
     {
         // The first request would otherwise load every kernel it reaches, and requests would take
         // device memory for them and for the CUDA Graphs the warm-up captures.
         StartupPhaseScope warm(options.startup_observer, StartupPhase::CudaGraphPrepare);
         instance->executor->warm_up();
-        // Every sequence's snapshot, which the context cache takes at a prompt's anchor and a
-        // branched read at its shared prefix, is sized now, beside its other state.
+        // The snapshots are sized now, beside the sequences' other state. Where a device lacks
+        // the room for them, they take pinned host memory instead: a snapshot or restore then
+        // crosses the bus (a few milliseconds) and decode is unchanged. On an RTX 3090, A3B's
+        // UD-IQ4_XS at four sequences of 262,144 positions with Vision in overlay needed 493 MiB
+        // for them beside 56 MiB free. A concurrency whose snapshots neither a device nor the host
+        // has the memory for stops here by name. On an RTX 5090, A3B's UD-IQ4_XS at 64 sequences
+        // of 2,048 positions had run out of memory in them (124 MiB a sequence) without saying
+        // why.
+        const std::vector<std::uint64_t> snapshot = instance->executor->snapshot_bytes();
+        const std::vector<std::uint64_t> room     = rank_free_bytes(device);
+        std::uint64_t all_ranks                   = 0;
+        std::optional<std::size_t> short_rank;
+        for (std::size_t r = 0; r < snapshot.size(); ++r) {
+            const std::uint64_t need = kept * executor.sequences * snapshot[r];
+            all_ranks += need;
+            if (!short_rank && need > room.at(r)) { short_rank = r; }
+        }
+        if (short_rank) {
+            const std::size_t r      = *short_rank;
+            const std::uint64_t need = kept * executor.sequences * snapshot[r];
+            std::optional<std::uint64_t> host = available_host_memory_bytes();
+            if (const auto pinnable = pinnable_host_memory_bytes(device)) {
+                host = host ? std::min(*host, *pinnable) : *pinnable;
+            }
+            if (!host || *host >= all_ranks + kGrowthMargin) {
+                instance->executor->keep_snapshots_in_host();
+                publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Info,
+                                   "%s: %u sequences' snapshots take %llu MiB of device %zu, "
+                                   "which has %llu MiB free beside their state; they stay in "
+                                   "pinned host memory (%llu MiB)",
+                                   family.c_str(), executor.sequences,
+                                   static_cast<unsigned long long>(need >> 20U), r,
+                                   static_cast<unsigned long long>(room.at(r) >> 20U),
+                                   static_cast<unsigned long long>(all_ranks >> 20U));
+            } else {
+                // Fewer sequences also give back their own state.
+                const std::uint64_t own  = instance->executor->sequence_bytes().at(r);
+                const std::uint64_t each = own + kept * snapshot[r];
+                const std::uint64_t fit  = (room.at(r) + executor.sequences * own) / each;
+                char what[512];
+                std::snprintf(what, sizeof(what),
+                              "%s: %u sequences' snapshots take %llu MiB of device %zu, which has "
+                              "%llu MiB free beside their state, and the host lacks %llu MiB of "
+                              "pinned memory for them; about %llu sequences fit: lower "
+                              "--max-concurrency or --max-context",
+                              family.c_str(), executor.sequences,
+                              static_cast<unsigned long long>(need >> 20U), r,
+                              static_cast<unsigned long long>(room.at(r) >> 20U),
+                              static_cast<unsigned long long>(all_ranks >> 20U),
+                              static_cast<unsigned long long>(fit));
+                throw std::runtime_error(what);
+            }
+        }
+        (instance->executor->options().host_snapshots ? host_snapshot_bytes : snapshot_bytes) =
+            all_ranks;
         instance->snapshots.resize(executor.sequences);
         for (auto& snapshot : instance->snapshots) { instance->executor->size_snapshot(snapshot); }
         // A stop string's hold (context cache) or a banned word's (structured output) keeps one.
@@ -570,13 +633,22 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
                        pinned_block_end_note(stored) + ", read as disk experts";
     }
     const std::string mlp_place = text.dense() ? "dense MLP" : "experts in " + expert_place;
+    char snapshot_place[96];
+    if (host_snapshot_bytes != 0) {
+        std::snprintf(snapshot_place, sizeof(snapshot_place), "%.0f MiB in pinned host memory",
+                      double(host_snapshot_bytes) / 1048576.0);
+    } else {
+        std::snprintf(snapshot_place, sizeof(snapshot_place), "%.0f MiB",
+                      double(snapshot_bytes) / 1048576.0);
+    }
     publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Info,
                        "%s: %zu stage(s), prompt chunks of %u tokens, %s, n-gram table %s, state "
-                       "%.0f MiB, workspace %.0f MiB, expert cache %.0f MiB, CUDA Graphs %.0f MiB",
+                       "%.0f MiB, snapshots %s, workspace %.0f MiB, expert cache %.0f MiB, CUDA Graphs %.0f MiB",
                        family.c_str(), model->stages().stages(), executor.prefill_chunk,
                        mlp_place.c_str(),
                        table_place.c_str(),
                        double(instance->executor->memory().state_bytes) / 1048576.0,
+                       snapshot_place,
                        double(instance->executor->memory().workspace_bytes) / 1048576.0,
                        double(instance->executor->memory().expert_cache_bytes) / 1048576.0,
                        double(instance->executor->graph_bytes()) / 1048576.0);
@@ -767,7 +839,8 @@ struct Qwen4ExpCore::Request {
     models::qwen3_5::OutputSession output;
     PromptSummary prompt_summary;
     double prepare_seconds = 0.0;
-    double vision_seconds  = 0.0; // the Vision tower's run over the prompt's media
+    double vision_seconds  = 0.0; // media preparation on the executor, including cache transfers
+    double streamed_seconds = 0.0;
     // A streamed tower (--vision-residency overlay): the items it encoded and the bytes of its
     // blocks they uploaded.
     std::uint32_t streamed_items  = 0;
@@ -944,6 +1017,7 @@ struct Qwen4ExpCore::Impl {
     const std::chrono::milliseconds pending_timeout;
     const std::uint32_t domain;
     const bool structured_output;
+    runtime::VisionEmbeddingCache* const vision_cache;
     const bool reuse_prefixes;
     bool holds_ready = false; // every slot's hold snapshot has its buffers
     const std::uint32_t drafts; // MTP drafts a speculative round proposes; 0 without speculation
@@ -1057,6 +1131,8 @@ struct Qwen4ExpCore::Impl {
           pending_timeout(options.pending_timeout_ms),
           domain(i.model->resources().public_token_count),
           structured_output(options.structured_output),
+          vision_cache(options.vision_embedding_cache && options.media_cache_bytes != 0
+                           ? i.frontend.vision_embedding_cache() : nullptr),
           reuse_prefixes(options.context_cache.enabled), drafts(i.executor->draft_tokens()),
           draft_backend(options.speculative.backend),
           lookup_ngram(options.speculative.lookup_ngram),
@@ -1569,17 +1645,13 @@ struct Qwen4ExpCore::Impl {
     // its prompt wrong or resumed from a wrong prefix, and no later logits have vouched for the
     // images it stored on the way: every stored prefix of its prompt goes, so the same prompt
     // computes again. Later the prompt's logits were finite, and its images stay.
-    [[noreturn]] void throw_numerical_failure(const Request& r) {
-        const std::string where =
-            r.generated.empty() ? std::string("at the end of the prompt")
-                                : "after " + std::to_string(r.generated.size()) + " generated tokens";
+    [[noreturn]] void throw_numerical_failure(const Request& r, TokenId token) {
         if (r.generated.empty()) { drop_stored_prefixes(r); }
-        publish_diagnostic(diagnostics, DiagnosticLevel::Error,
-                           "request %llu: non-finite logits or a token outside the vocabulary %s - "
-                           "ending the request",
-                           static_cast<unsigned long long>(r.id), where.c_str());
-        throw RequestError(RequestErrorKind::NumericalFailure,
-                           "the model produced non-finite logits " + where);
+        const auto index = r.branch_results.size();
+        const bool reading = r.branches && index < r.branches->size();
+        const auto prompt = r.prompt_tokens.size() + (reading ? (*r.branches)[index].tokens.size() : 0);
+        fail_sample(diagnostics, r.id, token == ops::kSamplerNonFiniteToken, r.generated.size(),
+                    numerical_prompt_context(prompt, r.reused, r.reuse_path, reading ? index + 1 : 0));
     }
 
     // A request failed on its own: it completes with the error, and its sequence keeps nothing
@@ -2491,7 +2563,8 @@ struct Qwen4ExpCore::Impl {
             if (token < 0 || std::uint32_t(token) >= domain) {
                 // Non-finite logits (the sampler's marker) or an id outside the vocabulary: the
                 // row's request ends where it takes the token (throw_numerical_failure).
-                out[b] = ops::kSamplerNonFiniteToken;
+                // Keep invalid IDs distinct from the sampler's non-finite marker.
+                out[b] = token == ops::kSamplerNonFiniteToken ? token : kInvalidSampleId;
                 continue;
             }
             out[b] = token;
@@ -2564,7 +2637,7 @@ struct Qwen4ExpCore::Impl {
         // overlay window does; they borrow no text weights.
         result.timings.overlay_windows           = r.streamed_items;
         result.timings.overlay_exclusive_windows = r.streamed_items;
-        result.timings.overlay_window_seconds    = r.streamed_items > 0 ? r.vision_seconds : 0.0;
+        result.timings.overlay_window_seconds    = r.streamed_seconds;
         result.timings.overlay_staged_bytes      = r.streamed_bytes;
         result.timings.prefill_seconds = seconds(r.prefill_start, r.prefill_end) - r.vision_seconds;
         result.timings.decode_seconds          = seconds(r.prefill_end, r.last_token);
@@ -2655,11 +2728,15 @@ struct Qwen4ExpCore::Impl {
                                  .control = &control.items[i]});
             }
             const auto vision_start = Clock::now();
-            const auto round = executor.set_media(r.slot, items, data.positions, data.rope_delta);
-            if (round.encoded > 0) { r.vision_seconds += seconds(vision_start, Clock::now()); }
+            const auto round =
+                executor.set_media(r.slot, items, data.positions, data.rope_delta, vision_cache);
+            const double elapsed = seconds(vision_start, Clock::now());
+            if (round.encoded || round.cached) { r.vision_seconds += elapsed; }
             if (round.streamed_bytes > 0) {
                 r.streamed_items += static_cast<std::uint32_t>(round.encoded);
                 r.streamed_bytes += round.streamed_bytes;
+                // With reuse enabled, a round may also hash, capture or restore embeddings.
+                r.streamed_seconds += vision_cache ? round.streamed_seconds : elapsed;
             }
             r.media_ready = round.ready;
         };
@@ -2985,6 +3062,7 @@ struct Qwen4ExpCore::Impl {
         runtime::RawTokenLogprob record;
         sample(std::span(&row, 1), ops::kSamplePurposePrefill, std::span(&token, 1),
                std::span(&record, 1));
+        if (token < 0) { throw_numerical_failure(r, token); }
         if (r.branch_results.empty()) {
             r.branch_token  = token;
             r.branch_record = record;
@@ -3115,7 +3193,7 @@ struct Qwen4ExpCore::Impl {
                 logits.slice(1, static_cast<std::int32_t>(at), static_cast<std::int32_t>(n));
             sample(rows, ops::kSamplePurposePrefill, sampled, records, &source);
             for (std::size_t k = 0; k < n; ++k) {
-                if (sampled[k] < 0) { throw_numerical_failure(r); }
+                if (sampled[k] < 0) { throw_numerical_failure(r, sampled[k]); }
                 if (r.branch_results.empty()) {
                     r.branch_token  = sampled[k];
                     r.branch_record = records[k];
@@ -3245,7 +3323,7 @@ struct Qwen4ExpCore::Impl {
     // record when the request asked for logprobs.
     void accept(const std::shared_ptr<Request>& request, TokenId token,
                 const runtime::RawTokenLogprob* logprob, const Draws& draws) {
-        if (token < 0) { throw_numerical_failure(*request); }
+        if (token < 0) { throw_numerical_failure(*request, token); }
         (void)accept(request, std::span<const TokenId>(&token, 1),
                      logprob != nullptr ? std::span<const runtime::RawTokenLogprob>(logprob, 1)
                                         : std::span<const runtime::RawTokenLogprob>{},
@@ -4035,11 +4113,12 @@ struct Qwen4ExpCore::Impl {
             }
             // Non-finite logits (the sampler's marker) or an id outside the vocabulary in the run:
             // this request ends, the round's other rows commit.
-            if (std::any_of(run, run + licensed_n, [&](std::int32_t token) {
-                    return token < 0 || std::uint32_t(token) >= domain;
-                })) {
+            const auto bad = std::find_if(run, run + licensed_n, [&](std::int32_t token) {
+                return token < 0 || std::uint32_t(token) >= domain;
+            });
+            if (bad != run + licensed_n) {
                 try {
-                    throw_numerical_failure(r);
+                    throw_numerical_failure(r, *bad);
                 } catch (...) { fail(request, std::current_exception()); }
                 failed[j] = 1;
                 continue;

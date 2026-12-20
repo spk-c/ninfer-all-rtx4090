@@ -577,8 +577,9 @@ round drafts shrink as requests join (same streams as above, `--spec mtp`, tok/s
 
 A request with `response_format` or another constraint of
 [Structured output](serving.md#structured-output) (with `--structured-output`) samples under its
-grammar's token mask; strict tool arguments are refused, since Gemma's tool-call markup has no
-grammar here. The mask of its next token is computed on a thread of its own from the grammar's state
+grammar's token mask; beside tools the response is the format's text or calls in Gemma's own
+markup, with declared names and free-text arguments. Strict tool arguments are refused, since that
+markup has no grammar for a schema's arguments here. The mask of its next token is computed on a thread of its own from the grammar's state
 after the last accepted token, while the GPU runs the decode step that produces the token's
 logits: the step does not wait for the mask, and a row whose mask is late keeps its logits and is
 sampled once the mask is ready, while the other requests go on. With `--spec mtp` such a request
@@ -744,7 +745,9 @@ Experts reach the GPU through the shared transport (`core/expert_delivery`):
   Between prompts the banks serve as cache slots: once two passes have run without a prompt chunk,
   a decode or verification miss that the cache does not admit enters a free slot of a lent bank,
   else the slot of its least routed expert the call does not route, and stays there for later
-  calls; the next prompt chunk reads those slots as misses and takes back the bank it fills.
+  calls. The next prompt chunk reads those slots as misses and takes back the bank it fills.
+  When a call routes every expert without CPU operands and the engine has seen the next layer
+  in an earlier pass, it also takes back the other bank to start that layer's transfers.
 - **Prompt spans.** A prompt step of host or disk experts runs up to eight chunks (16,384 tokens),
   four or two, within `--max-context`, block by block: every chunk of the span passes a block
   before any passes the next, so the block's bank is filled once for the span while the next

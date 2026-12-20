@@ -536,7 +536,11 @@ format.
 
 The native tool envelope restricts calls to declared names and emits each declared parameter at most
 once, in the declaration order shown in the prompt. A non-strict tool's parameter values are free
-text; delimiter spellings that would make Qwen XML ambiguous are excluded.
+text; delimiter spellings that would make Qwen XML ambiguous are excluded. Every family but Flint
+writes these calls in its own markup: DeepSeek-V4.1's DSML, Inkling 2's and Hy4-Flash's call
+blocks, and Gemma 4's `<|tool_call>call:NAME{...}<tool_call|>`, whose arguments are free text. When
+`tool_choice` forced a call, the turn is that call and any further calls, and the response format
+does not apply to it.
 
 A tool marked `strict: true` (Chat `function.strict`, the Responses and Anthropic tool `strict`)
 gets its arguments under its parameters' JSON Schema, in the Qwen XML form the chat template
@@ -544,14 +548,16 @@ shows (`<parameter=NAME>`, a newline, the value, a newline, `</parameter>`): a s
 text and any other value JSON, required parameters appear, undeclared ones cannot, and the schema
 rules above apply. The schema must describe an object and cannot use `uniqueItems`. This holds
 with or without a response format; without one, text around the calls stays free and only the
-calls are constrained, starting inside the opened call when `tool_choice` forced it. DeepSeek-V4.1's
+calls are constrained, starting inside the opened call when `tool_choice` forced it. With automatic
+choice, the grammar accepts Qwen's opening and closing call markers even when the tokenizer
+stores them as special tokens. DeepSeek-V4.1's
 strict calls follow the same rules in its DSML form (`<｜DSML｜ parameter name="NAME"
 string="true">` for a string value, `string="false">` and the JSON for any other). Inkling 2's
 strict calls hold the JSON its call blocks carry, `{"name":NAME,"args":{...}}` with the arguments
 under the schema; beside a response format its call blocks come before the text block that holds
-the response, or the turn holds call blocks and no text block. Gemma 4 and
-Flint refuse strict tools with HTTP 400, as their own tool-call markup has no grammar here; Flint
-also refuses a response format beside tools. Without
+the response, or the turn holds call blocks and no text block. Gemma 4, Hy4-Flash and
+Flint refuse strict tools with HTTP 400, as their own tool-call markup has no grammar for a
+schema's arguments here; Flint also refuses a response format beside tools. Without
 `--structured-output`, Chat Completions treats `strict` as the advisory flag OpenAI-compatible
 servers commonly do and runs the tool non-strict; Responses and Anthropic Messages refuse it with
 HTTP 400 `strict_tools_not_supported`, unless `--unconstrained-response-format` lets it run
@@ -1359,6 +1365,10 @@ closed, when the turn published any content, when it ended at the output limit, 
 a stop string or a cancellation, or when prose, a quoted marker or a cut call follows the last
 call; the recovery pass for broken calls does not apply to thinking. Under strict tools the grammar
 admits the stop token only after the thinking closes, so a constrained turn never ends inside it.
+Instead, a call the model opens while its thinking is open (`<tool_call>`, DeepSeek-V4.1's calls
+block) ends the thinking there: the call is constrained like any other, and only further calls or
+the end of the turn can follow it. A `response_format` beside tools does the same, also for
+Hy4-Flash's calls block.
 Gemma 4's, Flint's, DeepSeek-V4.1's and Inkling 2's tool calls are read by their own decoders and are not
 recovered from their reasoning. Instead, when the request declares tools, a call that Gemma 4, Flint
 or Inkling 2 opens while its reasoning is still open ends the reasoning there, as the close marker
@@ -1416,7 +1426,8 @@ followed by a space, punctuation or other text on the same line, stays reasoning
 the thinking is not published as the answer. A marker at the end of a decode round waits for the
 next byte; the token that confirms it is not counted as thinking, and a stop token right after it
 ends the thinking there. Under a grammar (`response_format`, strict tools) the reasoning cannot
-contain the marker, so its first `</think>` is the close whatever follows it. A chat template that
+contain the marker, so its first `</think>` is the close whatever follows it, and beside tools the
+opener of a call closes it too. A chat template that
 writes the answer right after `</think>` ([Qwen4-35B-A3B's](qwen4-35b-a3b.md#chat-template))
 makes the model's `</think>` token the close whatever follows it, as DeepSeek-V4.1's is; the same
 text spelled by other tokens stays reasoning.
@@ -2203,7 +2214,7 @@ String `input` is normalized to one user `message` with an `input_text` part. Ar
 | `refusal` | assistant-message replay part; its text enters assistant history |
 | `input_image` | user- or assistant-message part with a data-URI or ([`--media-urls`](#media-urls)) HTTP(S) `image_url`; `detail` `auto`, `high` or `low` (see [image detail](#image-detail)); requires server `--vision` |
 | `input_video` | NInfer extension with a data-URI or ([`--media-urls`](#media-urls)) HTTP(S) `video_url`; requires server `--vision` |
-| `reasoning` | raw replay Item with `reasoning_text` content (`content` itself may be omitted); summary/encrypted metadata may accompany raw text but cannot replace it |
+| `reasoning` | raw replay Item with `reasoning_text` content (`content` itself may be omitted); summary or encrypted metadata may replace raw text only with `--lenient-assistant-history`; metadata is retained but contributes no prompt tokens |
 | `function_call` | completed assistant call with optional `id` and namespace, plus required `call_id`, `name`, and JSON-object string `arguments`; `async` may only be `false` |
 | `function_call_output` | completed result with required `call_id` and optional matching name/namespace assertion; `output` may be a string or a non-empty array of `input_text`/`input_image` parts |
 
@@ -2211,7 +2222,7 @@ Contiguous assistant-owned Items form one assistant history turn: `reasoning` an
 message content, then `function_call`. Multiple message Items append their content parts, multiple
 reasoning Items join in order, before or after content (a response whose model reasoned after its
 content streams its reasoning that way), multiple calls retain declaration order, and a
-reasoning-only turn is retained. A user, system, developer, or `function_call_output` Item ends the
+reasoning-only turn is retained when it contains raw text. In lenient mode metadata alone creates no turn or separator. A user, system, developer, or `function_call_output` Item ends the
 group; content or reasoning after a call, which the turn would render before it, fails with
 `invalid_assistant_history` unless `--lenient-assistant-history` joins it. Results are validated by
 `call_id` and reordered to call declaration order before prompt rendering; unknown, duplicate, or
@@ -2228,7 +2239,7 @@ An `input_text`, `input_image`, or tool-result part may carry
 boundaries; they affect reuse opportunities, not prompt identity or output semantics. String
 message status/phase metadata is accepted but has no Qwen prompt representation.
 
-`input_file`, `input_audio`, image `file_id`, reasoning metadata without raw reasoning text,
+`input_file`, `input_audio`, image `file_id`,
 partial tool Items, and other Item/content types are not supported. HTTP media URLs
 stored in a response chain are fetched again when that chain is continued; use data URIs when the
 historical media bytes must be immutable.
@@ -2830,6 +2841,9 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--no-prefill-cublas-projections` | with `--prefill-cublas`, keep the attention and GDN input projections off that route | projections on |
 | `--no-prefill-a8` | prefill every projection on the A16 routes instead of the integer-activation ones | integer routes |
 | `--mlp-a8-decode` | integer-activation MLP gate_up at decode and verify widths | off |
+| `--ada-fp8` | Allow stored A8 permissions for registered Qwen3.5-family FP8 projections on Ada. Requires `NINFER_SM89_FP8=ON` and an sm_89 or Blackwell GPU on each rank. Other shapes use A16 on Ada. See [measurements](performance/rtx-4090-fp8-a8-2026-11.md) and [quality](maintainer/quality-trade-experiments.md#ada-fp8-activations-sm_89). | off |
+| `--fp8-fuse-rmsnorm` | Fuse attention and MLP input normalization with FP8 A8 quantization on eligible projections. | off |
+| `--fp8-fuse-gated-norm` | Fuse the GDN output norm with FP8 A8 quantization on eligible projections. | off |
 | `--lm-head-q4`, `--lm-head-q6` | store the output head as Q4 or Q6 while loading (Q4 costs +0.69% perplexity, Q6 +0.01%) | off |
 | `--embedding-q4`, `--embedding-q6` | store the token embedding as Q4 or Q6 while loading | off |
 | `--mtp-experts-q4` | Qwen3.6-35B-A3B: store the MTP layer's routed experts in the text layers' formats | off |
@@ -2843,7 +2857,7 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--unconstrained-response-format` | without `--structured-output`, generate a constrained request or strict tools unconstrained instead of refusing them | off |
 | `--no-structured-output-instruction` | keep a constrained request's messages as sent, without the format instruction; the grammar alone enforces the format (see [Structured output](#structured-output)) | instruction added |
 | `--assistant-prefill` | continue a Chat Completions request's trailing assistant message in place, as `/v1/messages` does | off |
-| `--lenient-assistant-history` | accept Responses input whose assistant message content or reasoning follows `function_call` Items in one run: it joins that run's assistant turn, as Messages flattens content blocks, and the template renders it before the calls. Without it such input fails with `invalid_assistant_history` rather than being silently reordered | off |
+| `--lenient-assistant-history` | accept Responses input whose assistant message content or reasoning follows `function_call` Items in one run: it joins that run's assistant turn, as Messages flattens content blocks, and the template renders it before the calls. Without it such input fails with `invalid_assistant_history` rather than being silently reordered. Also accepts summary-only or encrypted-content-only reasoning Items; metadata is retained but only raw reasoning text enters the prompt. | off |
 | `--lenient-image-detail` | read an OpenAI image `detail` other than `auto`, `low` or `high` as `auto` instead of failing with `image_detail_not_supported`, for clients that send values NInfer does not know (see [image detail](#image-detail)) | off |
 | `--thinking-budget-message TEXT` | message a thinking-enabled request receives at its thinking budget instead of the built-in notice; the canonical `</think>` close is appended when missing | built-in |
 | `--reasoning-loop off\|stop\|conclude` | reasoning-loop guard for thinking-enabled requests: end the reply or close the thinking when it keeps repeating itself (details under [OpenAI Chat Completions](#openai-chat-completions)) | `off` |
@@ -3654,3 +3668,7 @@ use [structured output](#structured-output).
 
 Prompt-token usage includes chat-template and expanded media tokens. Generated-token usage comes
 from accepted output token IDs, including a stop token whose decoded text may be withheld.
+
+### Vision embedding cache
+
+For Qwen4 and Flash-Next, opt in with `--vision --vision-embedding-cache` to reuse projected media embeddings in RAM across prompts. It is off by default and requires Vision. Prepared-media cache limits still apply.

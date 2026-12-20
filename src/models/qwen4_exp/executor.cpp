@@ -30,6 +30,7 @@
 #include "models/qwen4_exp/expert_stream.h"
 #include "models/qwen4_exp/ngram_table.h"
 #include "models/qwen3_5/execution/vision.h"
+#include "models/qwen3_5/program/vision_embedding_key.h"
 #include "ninfer/ops/argmax.h"
 #include "ninfer/ops/cast.h"
 #include "ninfer/ops/causal_conv1d_silu.h"
@@ -65,6 +66,8 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -1458,6 +1461,12 @@ struct Executor::Impl {
     // prompts (workspace_lend_from).
     std::optional<qwen3_5::execution::VisionParameters> vision_parameters;
     std::unique_ptr<qwen3_5::execution::VisionContext> vision_context;
+    // RAM-only: scope keys to this immutable executor instance, including
+    // its actual weights and device path. Never reuse across executor lifetimes.
+    const std::uint64_t vision_cache_instance = [] {
+        static std::atomic<std::uint64_t> next{1};
+        return next.fetch_add(1, std::memory_order_relaxed);
+    }();
     qwen3_5::execution::VisionWorkspacePlan vision_plan;
     std::size_t vision_window = 0;
     DeviceBuffer vision_backing, vision_embeddings;
@@ -2983,7 +2992,8 @@ struct Executor::Impl {
     }
 
     MediaRound set_media(std::uint32_t s, std::span<const MediaItem> items,
-                         std::vector<std::int32_t> rope_positions, std::int32_t rope_delta) {
+                         std::vector<std::int32_t> rope_positions, std::int32_t rope_delta,
+                         runtime::VisionEmbeddingCache* cache) {
         if (!has_vision()) {
             throw std::invalid_argument("the model was loaded without its Vision tower");
         }
@@ -3012,13 +3022,23 @@ struct Executor::Impl {
         const std::size_t h = config.hidden_size;
         std::size_t column  = 0;
         MediaRound round{.ready = static_cast<std::uint32_t>(tokens)};
+        runtime::VisionDigest encoder{};
+        if (cache) {
+            try {
+                const std::string identity =
+                    std::string(vision_context ? "qwen4-resident-serial-bf16-v1:"
+                                               : "qwen4-overlay-serial-bf16-v1:") +
+                    std::to_string(vision_cache_instance);
+                encoder = qwen3_5::frontend::sha256(identity);
+            } catch (...) { cache = nullptr; }
+        }
         for (const MediaItem& item : items) {
             const auto& control = *item.control;
             // An item wholly inside the prefix the sequence holds is in its state already.
             const auto& scatter = control.scatter_indices;
             if (scatter.empty() || std::uint32_t(scatter.back()) < sequence.position) { continue; }
             if (column + control.merged_count > options.vision_max_merged_tokens) {
-                if (round.encoded == 0) {
+                if (round.encoded == 0 && round.cached == 0) {
                     throw std::invalid_argument("a media item exceeds the Vision merged-token "
                                                 "limit (--vision-max-merged)");
                 }
@@ -3028,7 +3048,17 @@ struct Executor::Impl {
                 break;
             }
             void* const into = static_cast<std::byte*>(vision_embeddings.p) + column * h * 2;
-            if (vision_context) {
+            const auto key = cache ? qwen3_5::vision_embedding_key(
+                encoder, item.patches, control, h) : runtime::VisionEmbeddingKey{};
+            const auto hit = cache && key.elements() ? cache->lookup(key)
+                : runtime::VisionEmbeddingLease{};
+            const bool usable_hit = hit && hit.elements == key.elements();
+            if (usable_hit) {
+                CUDA_CHECK(cudaMemcpyAsync(into, hit.span().data(), hit.span().size_bytes(),
+                                           cudaMemcpyHostToDevice, ranks[0].stream));
+                // Keep the charged lease alive until the transfer has completed.
+                CUDA_CHECK(ninfer::wait_for_stream(ranks[0].stream));
+            } else if (vision_context) {
                 Tensor output = qwen3_5::execution::VisionContext::bind_output(
                     backing, vision_plan, control.merged_count);
                 vision_context->encode(qwen3_5::execution::VisionItemView{item.patches, &control},
@@ -3036,7 +3066,17 @@ struct Executor::Impl {
                 CUDA_CHECK(cudaMemcpyAsync(into, output.data, output.bytes(),
                                            cudaMemcpyDeviceToDevice, ranks[0].stream));
             } else {
+                const auto start = std::chrono::steady_clock::now();
                 round.streamed_bytes += encode_streamed(item, into);
+                round.streamed_seconds +=
+                    std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            }
+            if (!usable_hit && cache && key.elements()) {
+                (void)cache->capture(key, [&](std::span<std::uint16_t> output) {
+                    CUDA_CHECK(cudaMemcpyAsync(output.data(), into, output.size_bytes(),
+                                               cudaMemcpyDeviceToHost, ranks[0].stream));
+                    CUDA_CHECK(ninfer::wait_for_stream(ranks[0].stream));
+                });
             }
             for (std::size_t j = 0; j < control.scatter_indices.size(); ++j) {
                 const std::int32_t at = control.scatter_indices[j];
@@ -3046,7 +3086,11 @@ struct Executor::Impl {
                 columns[std::size_t(at)] = static_cast<std::int32_t>(column + j);
             }
             column += control.merged_count;
-            ++round.encoded;
+            if (usable_hit) {
+                ++round.cached;
+            } else {
+                ++round.encoded;
+            }
         }
         // A draft's first cell rotates at the last prompt token's position on one axis, which a
         // media token does not have: a prompt that ends in media does not draft with MTP.
@@ -7971,9 +8015,9 @@ struct Executor::Impl {
             RankBinding bind(device, model.head_rank());
             const cudaStream_t stream = ranks[model.head_rank()].stream;
             CUDA_CHECK(cudaMemcpyAsync(at.mtp[0].p, sequence.mtp.tail.p, at.mtp[0].bytes,
-                                       cudaMemcpyDeviceToDevice, stream));
+                                       cudaMemcpyDefault, stream));
             CUDA_CHECK(cudaMemcpyAsync(at.mtp[1].p, sequence.mtp_pending.p, at.mtp[1].bytes,
-                                       cudaMemcpyDeviceToDevice, stream));
+                                       cudaMemcpyDefault, stream));
         }
         synchronize_ranks();
         at.position          = position + prompt;
@@ -7998,7 +8042,7 @@ struct Executor::Impl {
         for (std::size_t k = 0; k < regions.size(); ++k) {
             if (!which[k] || regions[k].first == nullptr || kept[k].bytes == 0) { continue; }
             CUDA_CHECK(cudaMemcpyAsync(kept[k].p, regions[k].first, kept[k].bytes,
-                                       cudaMemcpyDeviceToDevice, rank.stream));
+                                       cudaMemcpyDefault, rank.stream));
         }
     }
 
@@ -8010,7 +8054,7 @@ struct Executor::Impl {
         for (std::size_t k = 0; k < regions.size(); ++k) {
             if (!which[k] || regions[k].first == nullptr || kept[k].bytes == 0) { continue; }
             CUDA_CHECK(cudaMemcpyAsync(regions[k].first, kept[k].p, kept[k].bytes,
-                                       cudaMemcpyDeviceToDevice, rank.stream));
+                                       cudaMemcpyDefault, rank.stream));
         }
     }
 
@@ -9440,8 +9484,8 @@ struct Executor::Impl {
                               RankBinding bind(device, r);
                               SequenceSnapshot::Layer layer;
                               for (const auto& [data, bytes] : recurrent_regions(state)) {
-                                  layer.buffers.push_back(data != nullptr ? DeviceBuffer(bytes)
-                                                                          : DeviceBuffer());
+                                  layer.buffers.push_back(
+                                      snapshot_buffer(data != nullptr ? bytes : 0));
                               }
                               out.layers.push_back(std::move(layer));
                           });
@@ -9449,14 +9493,88 @@ struct Executor::Impl {
         }
         if (mtp && out.mtp.empty()) {
             RankBinding bind(device, model.head_rank());
-            out.mtp.emplace_back(sequence.mtp.tail.bytes);
-            out.mtp.emplace_back(sequence.mtp_pending.bytes);
+            out.mtp.push_back(snapshot_buffer(sequence.mtp.tail.bytes));
+            out.mtp.push_back(snapshot_buffer(sequence.mtp_pending.bytes));
         }
         if (drafter && out.ring.bytes == 0) {
             RankBinding bind(device, model.head_rank());
             const auto lane = ring->slot_view(0);
-            out.ring = DeviceBuffer((lane.k_layer_bytes + lane.v_layer_bytes) * lane.layers);
+            out.ring = snapshot_buffer((lane.k_layer_bytes + lane.v_layer_bytes) * lane.layers);
         }
+    }
+
+    // A snapshot's buffer of `bytes` (none for 0): device memory on the bound device, or pinned
+    // host memory with host_snapshots.
+    [[nodiscard]] SnapshotBuffer snapshot_buffer(std::size_t bytes) const {
+        SnapshotBuffer out;
+        out.bytes = bytes;
+        if (bytes == 0) { return out; }
+        if (options.host_snapshots) {
+            out.host = std::make_unique<PinnedHostBuffer>(bytes);
+            out.p    = out.host->data();
+        } else {
+            out.device = DeviceBuffer(bytes);
+            out.p      = out.device.p;
+        }
+        return out;
+    }
+
+    // What size_snapshot gives a snapshot of sequence 0 in device memory, by rank (nothing with
+    // host_snapshots).
+    std::vector<std::uint64_t> snapshot_bytes() {
+        std::vector<std::uint64_t> bytes(device.size(), 0);
+        if (options.host_snapshots) { return bytes; }
+        const SequenceState& sequence = sequences.at(0);
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            each_part(sequence, i, [&](std::size_t r, const LayerPlan&, const LayerState& state) {
+                for (const auto& [data, size] : recurrent_regions(state)) {
+                    if (data != nullptr) { bytes.at(r) += size; }
+                }
+            });
+        }
+        if (mtp) {
+            bytes.at(model.head_rank()) += sequence.mtp.tail.bytes + sequence.mtp_pending.bytes;
+        }
+        if (drafter) {
+            const auto lane = ring->slot_view(0);
+            bytes.at(model.head_rank()) += (lane.k_layer_bytes + lane.v_layer_bytes) * lane.layers;
+        }
+        return bytes;
+    }
+
+    // What the Engine's snapshot and hold of every sequence take on `rank` (size_snapshot),
+    // which it sizes once the executor is in: room that a span or resident KV sized before them
+    // leaves free. The hold, which only the context cache and structured output take, counts
+    // always.
+    [[nodiscard]] std::uint64_t snapshot_reserve(std::size_t rank) {
+        return 2 * std::uint64_t(sequences.size()) * snapshot_bytes().at(rank);
+    }
+
+    // The device bytes of sequence 0's own state, by rank: its recurrent state, indexer keys, KV
+    // (or streamed pool and map) and MTP state, which a sequence fewer gives back.
+    std::vector<std::uint64_t> sequence_bytes() {
+        std::vector<std::uint64_t> bytes(device.size(), 0);
+        const auto add = [&](std::size_t r, const LayerState& state) {
+            for (const auto& [data, size] : recurrent_regions(state)) {
+                if (data != nullptr) { bytes.at(r) += size; }
+            }
+            bytes.at(r) += state.pooled.bytes +
+                           state.map_memory.bytes;
+            for (std::size_t i = 0; i < state.kv.size(); ++i) {
+                bytes.at(r) += (stream_slots ? 0 : state.kv[i].bytes) + state.pool[i].bytes;
+            }
+        };
+        const SequenceState& sequence = sequences.at(0);
+        for (std::size_t i = 0; i < layers.size(); ++i) {
+            each_part(sequence, i, [&](std::size_t r, const LayerPlan&, const LayerState& state) {
+                add(r, state);
+            });
+        }
+        if (mtp) {
+            add(model.head_rank(), sequence.mtp);
+            bytes.at(model.head_rank()) += sequence.mtp_pending.bytes;
+        }
+        return bytes;
     }
 
     void restore(std::uint32_t s, const SequenceSnapshot& from) {
@@ -9697,7 +9815,7 @@ struct Executor::Impl {
         for (std::size_t k = 0; k < regions.size(); ++k) {
             if (regions[k].first == nullptr || kept.buffers[k].bytes == 0) { continue; }
             CUDA_CHECK(cudaMemcpyAsync(kept.buffers[k].p, regions[k].first, kept.buffers[k].bytes,
-                                       cudaMemcpyDeviceToDevice, stream));
+                                       cudaMemcpyDefault, stream));
         }
     }
 
@@ -9707,12 +9825,12 @@ struct Executor::Impl {
         if (!mtp || snapshot.mtp.size() != 2) { return; }
         RankBinding bind(device, model.head_rank());
         const cudaStream_t stream = ranks[model.head_rank()].stream;
-        const std::array<std::pair<void*, DeviceBuffer*>, 2> pairs{
+        const std::array<std::pair<void*, SnapshotBuffer*>, 2> pairs{
             {{sequence.mtp.tail.p, &snapshot.mtp[0]}, {sequence.mtp_pending.p, &snapshot.mtp[1]}}};
         for (const auto& [live, kept] : pairs) {
             if (live == nullptr || kept->bytes == 0) { continue; }
             CUDA_CHECK(cudaMemcpyAsync(save ? kept->p : live, save ? live : kept->p, kept->bytes,
-                                       cudaMemcpyDeviceToDevice, stream));
+                                       cudaMemcpyDefault, stream));
         }
     }
 
@@ -9733,7 +9851,7 @@ struct Executor::Impl {
             }};
             for (const auto& [live, bytes] : planes) {
                 CUDA_CHECK(cudaMemcpyAsync(save ? kept : live, save ? live : kept, bytes,
-                                           cudaMemcpyDeviceToDevice, stream));
+                                           cudaMemcpyDefault, stream));
                 kept += bytes;
             }
         }
@@ -9744,10 +9862,10 @@ struct Executor::Impl {
     // a sequence only writes positions at or past its own. The MTP block's tail and kept stack
     // go with them.
     void copy_state(SequenceState& sequence, SequenceSnapshot& snapshot, bool save) {
-        const auto copy = [&](void* live, DeviceBuffer& kept, cudaStream_t stream) {
+        const auto copy = [&](void* live, SnapshotBuffer& kept, cudaStream_t stream) {
             if (live == nullptr || kept.bytes == 0) { return; }
             CUDA_CHECK(cudaMemcpyAsync(save ? kept.p : live, save ? live : kept.p, kept.bytes,
-                                       cudaMemcpyDeviceToDevice, stream));
+                                       cudaMemcpyDefault, stream));
         };
         std::size_t kept = 0;
         for (std::size_t i = 0; i < layers.size(); ++i) {
@@ -9862,6 +9980,12 @@ void Executor::size_snapshot(SequenceSnapshot& out) {
     impl_->size_snapshot(impl_->sequences.at(0), out);
 }
 
+std::vector<std::uint64_t> Executor::snapshot_bytes() const { return impl_->snapshot_bytes(); }
+
+void Executor::keep_snapshots_in_host() noexcept { impl_->options.host_snapshots = true; }
+
+std::vector<std::uint64_t> Executor::sequence_bytes() const { return impl_->sequence_bytes(); }
+
 void Executor::restore(std::uint32_t sequence, const SequenceSnapshot& from) {
     impl_->restore(sequence, from);
 }
@@ -9891,8 +10015,8 @@ void Executor::load_image(std::uint32_t sequence, const SequenceImage& image,
 
 MediaRound Executor::set_media(std::uint32_t sequence, std::span<const MediaItem> items,
                                std::vector<std::int32_t> rope_positions,
-                               std::int32_t rope_delta) {
-    return impl_->set_media(sequence, items, std::move(rope_positions), rope_delta);
+                               std::int32_t rope_delta, runtime::VisionEmbeddingCache* cache) {
+    return impl_->set_media(sequence, items, std::move(rope_positions), rope_delta, cache);
 }
 
 bool Executor::vision() const noexcept { return impl_->has_vision(); }

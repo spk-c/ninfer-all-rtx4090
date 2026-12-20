@@ -165,6 +165,9 @@ native context of 1,048,576 positions, one MTP layer and a vocabulary of 248,320
 has 27 blocks of 1152 and patches of 16, merged into 2048-wide tokens. The weights are BF16; the
 n-gram table alone holds 20.5 billion values (40.96 GB).
 
+For repeated images and videos, `ninfer-serve --vision --vision-embedding-cache` can reuse
+[projected embeddings in RAM](serving.md#vision-embedding-cache) across prompts.
+
 The tokenizer at the release's root is a tiktoken vocabulary that a remote-code `Qwen4Tokenizer`
 renders in Python. The release's `tokenizer-compat` folder holds a regular tokenizer and its chat
 template; where the root has no `tokenizer.json`, the converter takes the tokenizer, its config and
@@ -409,6 +412,14 @@ What differs at hidden 2048:
 - A KV head of the sparse attention serves eight query heads. Prompt calls of more than eight
   tokens attend on tensor cores where that measured faster than the SIMT kernel
   ([measurements](#prompt-attention-on-tensor-cores)).
+
+When the device lacks the room for every slot's snapshots beside the slots' state, the
+engine keeps them in pinned host memory instead and logs it; the startup line then reads
+`snapshots N MiB in pinned host memory`. A snapshot or a restore then crosses the bus
+(about 62 MiB for UD-IQ4_XS with MTP, a few milliseconds), and output and decode parity must be qualified on this fork. On a 24 GB RTX 3090 with Vision in overlay and INT8 KV streamed at
+16,384 resident positions, this is what lets four slots of 262,144 positions start:
+their device snapshots would take 493 MiB beside 56 MiB free. The engine stops at
+startup only when the host lacks that memory too.
 
 ## Checks on the release
 

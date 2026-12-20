@@ -131,6 +131,7 @@ struct BoundaryEncodedText {
 };
 
 class OrdinaryRunCache;
+struct TokenizerVocabulary;
 
 // The pre-tokenizer of a byte-level tokenizer: Qwen's one split, Flint's or DeepSeek's three
 // (digits in groups of up to three, CJK runs, then o200k's words or DeepSeek's), or o200k_base's
@@ -152,11 +153,9 @@ public:
     [[nodiscard]] std::string_view decode_token_bytes(int id,
                                                       bool skip_special_tokens = false) const;
 
-    [[nodiscard]] const std::vector<int>& default_stop_token_ids() const noexcept {
-        return default_stop_token_ids_;
-    }
+    [[nodiscard]] const std::vector<int>& default_stop_token_ids() const noexcept;
 
-    [[nodiscard]] std::size_t vocab_size() const noexcept { return decoded_token_bytes_.size(); }
+    [[nodiscard]] std::size_t vocab_size() const noexcept;
 
     [[nodiscard]] bool is_special_token(int id) const noexcept;
     [[nodiscard]] bool is_valid_token(int id) const noexcept;
@@ -165,27 +164,10 @@ public:
     // SentencePiece-style BPE (Gemma 4): spaces become U+2581, the whole text between added tokens
     // is one BPE word over code points, and a code point outside the vocabulary falls back to its
     // <0xXX> byte tokens. False for the byte-level Qwen tokenizer.
-    [[nodiscard]] bool sentencepiece() const noexcept { return sentencepiece_; }
+    [[nodiscard]] bool sentencepiece() const noexcept;
 
 private:
-    void load_sentencepiece(const nlohmann::json& root, const nlohmann::json& config,
-                            const nlohmann::json& model, TokenizerResources resources);
-
-    bool sentencepiece_ = false;
-    // Byte-level: whether ordinary text is NFC-normalized first, and how it splits into words.
-    bool nfc_              = true;
-    ByteLevelSplit split_ = ByteLevelSplit::Qwen;
-    // model.ignore_merges: a word the vocabulary holds whole is that token, before any merge.
-    bool whole_words_ = false;
-    std::vector<std::string> decoded_token_bytes_;
-    std::vector<bool> valid_token_ids_;
-    std::vector<bool> special_token_ids_;
-    std::unordered_map<std::string, int> vocab_token_to_id_;
-    BpeMergeTable bpe_merge_rules_;
-    std::array<int, 256> byte_token_ids_{};
-    std::vector<AddedToken> added_tokens_;
-    std::array<std::vector<std::size_t>, 256> added_token_candidates_;
-    std::vector<int> default_stop_token_ids_;
+    std::shared_ptr<const TokenizerVocabulary> vocabulary_;
     // Recently encoded runs of text between added tokens: a run equal to one of them takes its
     // tokens, and a byte-level run that starts with a long one's text encodes only from where the
     // two can differ. Copies of the tokenizer share it.
