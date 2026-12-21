@@ -1701,3 +1701,7 @@ ones (RTX 4090, the official and GSQ-RCO IQ3_S Qwen3.8-27B artifacts, with and w
 adapter).
 
 Large host buffers (64 MiB or more) may use parallel page first-touch and mapped registration where all visible devices support the host pointer; otherwise portable CUDA host allocation remains the fallback. No new RTX 4090 speed claim is made.
+
+### Experimental expert delivery options
+
+`NINFER_EXPERT_PARALLEL_READS=1` enables the experimental buffered parallel file read pool. `NINFER_EXPERT_4MIB_ROUNDS=1` enables byte-limited cache promotion rounds. Both are off by default because synthetic Windows GPU tests showed mixed performance. These options apply to the shared ExpertDelivery path, not Qwen4's separate ExpertStream.

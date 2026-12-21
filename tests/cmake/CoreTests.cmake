@@ -75,6 +75,10 @@ ninfer_add_test(ninfer_file_read_queue_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_file_read_queue.cpp"
   LIBRARIES ninfer_core)
 
+ninfer_add_test(ninfer_file_read_pool_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_file_read_pool.cpp"
+  LIBRARIES ninfer_core)
+
 ninfer_add_test(ninfer_expert_direct_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../test_expert_direct.cpp"
   LIBRARIES ninfer_core)
