@@ -6,7 +6,7 @@
 #include "core/expert_mirror.h"
 #include "core/file_read_error.h"
 #include "core/pinned_memory.h"
-#include "models/qwen4_exp/read_pool.h"
+#include "core/read_pool.h"
 
 #include <algorithm>
 #include <chrono>
