@@ -398,7 +398,8 @@ int run(std::uint32_t seed, const Yarn& yarn = {}, bool fp32_norm = false, int f
 }
 
 int selection_case(int tokens, int capacity, int first, bool ties = false, const Yarn& yarn = {},
-                   int workspace_tokens = 0, std::size_t key_bytes = 0, int format = kFp32) {
+                   int workspace_tokens = 0, std::size_t key_bytes = 0, int format = kFp32,
+                   int select_capacity = 0) {
     Sequence seq{tokens, std::vector<float>(std::size_t(tokens) * kProjection),
                  std::vector<float>(kDim), std::vector<float>(kDim)};
     fill_uniform(seq.projection, 9100 + tokens, -2.0f, 2.0f);
@@ -427,7 +428,7 @@ int selection_case(int tokens, int capacity, int first, bool ties = false, const
     Tensor projection(d_projection.data(), DType::BF16, {kProjection, tokens});
     Tensor norm(d_qn.data(), DType::BF16, {kDim});
     Tensor positions(d_first.data(), DType::I32, {1});
-    Tensor pool = key_tensor(d_pooled.data(), format, capacity);
+    Tensor pool = key_tensor(d_pooled.data(), format, select_capacity > 0 ? select_capacity : capacity);
     Tensor selected(d_selected.data(), DType::I32, {kTop, tokens});
     Tensor counts(d_counts.data(), DType::I32, {tokens});
     const ops::QsaIndexerWeights weights{&norm, nullptr};
@@ -537,6 +538,11 @@ int main() {
     failures += selection_case(129, 32768, 130970);
     failures += selection_case(512, 32768, 0);
     failures += selection_case(512, 32768, 1800);
+    // A wide prompt sees only a prefix of the allocated keys; the unused rows must never
+    // influence selection. The full-capacity arena also accommodates the shorter view.
+    failures += selection_case(128, 32768, 8000, false, {}, 0, 0, kFp32, 2034);
+    failures += selection_case(128, 32768, 8000, true, {}, 0, 0, kFp32, 2034);
+
     // Within a key budget (the executor's, short of memory: the scores of 1,024 queries over 65,537
     // blocks) a call selects at once if its scores fit, else span by span: 768 + 256 queries one
     // block past the budget; 256 + 256 + 88 and 256 + 1 (a span of one query that selects split)
@@ -569,6 +575,7 @@ int main() {
         failures += selection_case(5, 8192, 8000, false, {}, 0, 0, format);
         failures += selection_case(128, 8192, 8000, false, {}, 0, 0, format);
         failures += selection_case(5, 8192, 8000, true, {}, 0, 0, format);
+        failures += selection_case(128, 32768, 8000, false, {}, 0, 0, format, 2034);
     }
     std::cout << (failures == 0 ? "PASS" : "FAIL") << " qsa_indexer\n";
     return failures == 0 ? 0 : 1;

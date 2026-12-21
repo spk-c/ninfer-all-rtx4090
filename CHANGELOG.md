@@ -2,6 +2,16 @@
 
 Release dates and links refer to published GitHub releases. See [latest stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest); historical entries do not imply current performance or GPU qualification. See [all releases](https://github.com/spk-c/ninfer-all-rtx4090/releases).
 
+## Unreleased — RTX 4090 v0.1.25 candidate
+
+- Backport RAM n-gram row prefetch, automatically selected only for the qualified Windows RTX 4090-class Qwen4-35B-A3B host-expert INT8 KV DFlash2 profile. Explicit opt-out remains available.
+- Use the WDDM local-memory budget as an additional limit for expert delivery when available.
+- Add experimental WaveCut bounded expert groups, visible-prefix QSA selection, workspace loan accounting and fixed-address elastic KV staging/expert-cache backing. These paths remain opt-in; this is not the full upstream elastic context allocator.
+- Add regression tests and a reproducible loan-screen summarizer. The 960 MiB loan cap is an experimental Swift-specific option, not a universal preset.
+- Windows CUDA 13.4 source build: 12 selected CTests passed; Swift and GSQ-RCO matched all recorded paired output hashes and short quality screens in the final default-selection control. Initial paired performance gains varied across runs; no full-suite, cross-platform or exact-release-archive qualification is claimed.
+
+[Measurements and operating limits](docs/qwen3-8-flash-next.md) · [Windows build notes](docs/build-windows.md).
+
 ## [v0.1.22](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.22) - 2026-12-16
 
 - Integrate Q6 hybrid checkpoints with shared context images, cache lineage and session handling.

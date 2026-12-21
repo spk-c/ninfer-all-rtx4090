@@ -52,6 +52,8 @@ struct NgramReadOptions {
     // A batch's rows that the files serve are read once each however often the batch addresses
     // them (repeated n-grams, image positions); the others get copies.
     bool dedupe = true;
+    // Wide fully resident CPU gathers; callers select a measured default.
+    bool resident_prefetch = false;
 };
 
 class NgramTableReader {

@@ -5,6 +5,16 @@ ninfer_add_test(ninfer_qwen4_exp_ngram_hash_test
 ninfer_add_test(ninfer_qwen4_exp_ngram_table_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_ngram_table.cpp"
   LIBRARIES ninfer_model_loading)
+set_tests_properties(ninfer_qwen4_exp_ngram_table_test PROPERTIES
+  ENVIRONMENT_MODIFICATION "NINFER_NGRAM_RESIDENT_PREFETCH=unset:")
+add_test(NAME ninfer_qwen4_exp_ngram_table_direct_test
+  COMMAND ninfer_tests ninfer_qwen4_exp_ngram_table_test)
+set_tests_properties(ninfer_qwen4_exp_ngram_table_direct_test PROPERTIES
+  ENVIRONMENT "NINFER_NGRAM_RESIDENT_PREFETCH=0")
+add_test(NAME ninfer_qwen4_exp_ngram_table_prefetch_test
+  COMMAND ninfer_tests ninfer_qwen4_exp_ngram_table_test)
+set_tests_properties(ninfer_qwen4_exp_ngram_table_prefetch_test PROPERTIES
+  ENVIRONMENT "NINFER_NGRAM_RESIDENT_PREFETCH=1")
 
 ninfer_add_test(ninfer_qwen4_exp_ngram_component_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_ngram_component.cpp"

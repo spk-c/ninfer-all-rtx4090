@@ -186,7 +186,8 @@ int run() {
     // Fully resident batches bypass the I/O workers after startup. Empty
     // batches and rejected submissions must leave the next gather usable.
     {
-        NgramTableReader reader(split_layout, {.residency = NgramResidency::Ram, .depth = 8});
+        NgramTableReader reader(split_layout, {.residency = NgramResidency::Ram, .depth = 8,
+                                                .resident_prefetch = true});
         reader.submit({}, {});
         refused<std::logic_error>([&] { reader.submit({}, {}); }, "empty batch in flight");
         reader.wait();
@@ -198,6 +199,24 @@ int run() {
         auto stats = reader.counters();
         require(stats.batches == 2 && stats.rows == ids.size() &&
                     stats.resident_rows == ids.size(), "resident fast path counters");
+        // Exercise the distance and wide-batch cutoff, with the last row, an
+        // unaligned split row and repeated ids. Rejected future rows must not start a batch.
+        for (const std::size_t count : {1U, 12U, 13U, 16U, 65U, 511U, 512U, 513U}) {
+            std::vector<std::uint64_t> batch(count, kRows - 1);
+            batch.front() = 0;
+            if (count > 1) { batch[1] = 2500; }
+            std::vector<std::uint8_t> got(count * kRowBytes);
+            reader.read_rows(batch, got);
+            for (std::size_t i = 0; i < count; ++i) {
+                require(std::equal(got.begin() + i * kRowBytes,
+                                   got.begin() + (i + 1) * kRowBytes,
+                                   payload.begin() + batch[i] * kRowBytes),
+                        "resident prefetch boundary changed row bytes");
+            }
+            batch.back() = kRows;
+            refused<std::out_of_range>([&] { reader.submit(batch, got); },
+                                       "resident invalid future row");
+        }
     }
 
 
