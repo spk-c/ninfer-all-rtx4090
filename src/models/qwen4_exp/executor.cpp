@@ -4,6 +4,7 @@
 #include "core/cyclic_kv_cache.h"
 #include "core/decode_graph.h"
 #include "core/device_buffer.h"
+#include "core/elastic_buffer.h"
 #include "core/device_wait.h"
 #include "core/gdn_replay_records.h"
 #include "core/host_worker_pool.h"
@@ -89,6 +90,12 @@ namespace {
 
 bool streamed_history_span_enabled() {
     const char* value = std::getenv("NINFER_QWEN4_STREAMED_HISTORY_SPAN");
+    return value != nullptr && std::string_view(value) == "1";
+}
+
+// Opt-in until the original SM89 decode routes and real-model prompt parity are qualified.
+bool wavecut_feature(const char* name) {
+    const char* value = std::getenv(name);
     return value != nullptr && std::string_view(value) == "1";
 }
 
@@ -970,7 +977,7 @@ struct RankState {
     // Streamed sparse-attention layers: a prompt chunk reads one layer's whole KV from this
     // device copy (the four planes, every page), which holds `kv_staged`'s positions before
     // `kv_staged_end`; the layers of a span's attention phase keep it across the span's chunks.
-    std::array<DeviceBuffer, 4> kv_staging;
+    std::array<ElasticBuffer, 4> kv_staging;
     // Selective staging (NINFER_KV_SELECTIVE_STAGE): the pages one call reads, marked on the device.
     DeviceBuffer kv_visited;
     // The union a selective stage copied, counted on the device. Its readback lands in the next
@@ -1445,6 +1452,18 @@ struct Executor::Impl {
     // and share the already allocated text scratch between Vision and grouped MoE.
     std::uint32_t shared_device_span_tokens = 0;
     std::uint32_t span_group = 1;
+    std::uint32_t span_group_tokens = 0;
+    bool group_uses_stage = false;
+    const bool wavecut_prefill = wavecut_feature("NINFER_QWEN4_WAVECUT_PREFILL");
+    const bool wavecut_qsa = wavecut_prefill || wavecut_feature("NINFER_QWEN4_WAVECUT_QSA");
+    const bool wavecut_groups = wavecut_prefill || wavecut_feature("NINFER_QWEN4_WAVECUT_GROUPS");
+    const std::optional<std::uint64_t> wavecut_loan_limit =
+        workspace_loan_limit(std::getenv("NINFER_QWEN4_WAVECUT_LOAN_MIB"));
+    const bool wavecut_loans = wavecut_prefill || wavecut_loan_limit.has_value() ||
+                               wavecut_feature("NINFER_QWEN4_WAVECUT_LOANS");
+    const bool wavecut_elastic = wavecut_feature("NINFER_QWEN4_WAVECUT_ELASTIC_STAGE");
+    bool stage_growth_active = false;
+    std::uint64_t stage_keep_bytes = 0;
     std::size_t start_free_bytes                = 0;
     // Rank 0's workspace from here on is lent to the expert cache between prompts:
     // wide MoE groups and streamed Vision windows reclaim the tail before use.
@@ -1490,7 +1509,24 @@ struct Executor::Impl {
             throw std::invalid_argument("qwen4_exp executor: chunk must be in [1, 4096]");
         }
         if (options.ngram) {
+#if defined(_WIN32) && defined(_M_X64)
+            // Paired SM89 Windows measurements cover the 35B-A3B host-expert,
+            // INT8 KV, DFlash2, single-sequence 4096-token prompt profile.
+            options.ngram_read.resident_prefetch |=
+                device.size() == 1 && device.sm() == 89 &&
+                device.rank(0).multiprocessor_count() == 128 &&
+                config.hidden_size == 2048 && config.num_experts == 256 &&
+                model.options().experts == ExpertResidency::Host &&
+                options.ngram_read.residency == NgramResidency::Ram &&
+                options.kv_cache == KvCacheStorage::Int8Group64 && options.dflash2 &&
+                options.sequences == 1 && options.prefill_chunk == 4096;
+#endif
             table = std::make_unique<NgramTableReader>(options.ngram->layout, options.ngram_read);
+            if (std::getenv("NINFER_NGRAM_RESIDENT_PREFETCH_TRACE")) {
+                std::fprintf(stderr, "qwen4 resident n-gram prefetch=%d\n",
+                             int(table->options().resident_prefetch &&
+                                 table->options().residency == NgramResidency::Ram));
+            }
         }
         max_logit_rows = std::min<std::uint32_t>(options.prefill_chunk, 512);
         if (!std::isfinite(options.draft_min_p) || options.draft_min_p < 0 ||
@@ -3325,8 +3361,23 @@ struct Executor::Impl {
             const auto planes = kv_planes();
             for (std::size_t i = 0; i < planes.size(); ++i) {
                 if (planes[i].first == 0) { continue; }
-                rank.kv_staging[i] = DeviceBuffer(kv_plane_bytes(i, kPagedKVPageSize, pages));
-                memory.ranks[rank.rank].workspace_bytes += rank.kv_staging[i].bytes;
+                const auto bytes = kv_plane_bytes(i, kPagedKVPageSize, pages);
+                const auto id = device.rank(rank.rank).device;
+                // The first qualification is intentionally restricted to single-sequence GGUF
+                // host experts with no MTP block: the draft/verification path uses only its KV
+                // pool, while eager prompt steps use this disposable staging copy.
+                const bool eligible = wavecut_elastic && device.size() == 1 &&
+                    options.sequences == 1 && model.options().experts == ExpertResidency::Host &&
+                    options.expert_cache_bytes != 0 && !mtp && !shared_context() &&
+                    std::all_of(layers.begin(), layers.end(), [](const LayerPlan& plan) {
+                        return !plan.moe.native && !plan.moe.latent;
+                    });
+                const auto granule = eligible ? vmm::granularity(id) : 0;
+                rank.kv_staging[i] = granule && bytes >= 4 * granule
+                    ? ElasticBuffer(bytes, id) : ElasticBuffer(bytes);
+                const auto& buffer = rank.kv_staging[i];
+                memory.ranks[rank.rank].workspace_bytes += buffer.elastic()
+                    ? buffer.region().mapped_bytes() : buffer.bytes;
             }
             rank.kv_visited =
                 DeviceBuffer(ops::kv_stream_visited_bytes(static_cast<std::int32_t>(pages)));
@@ -3866,6 +3917,17 @@ struct Executor::Impl {
         const bool staged = residency == ExpertResidency::Host && !options.hybrid_experts.mapped_misses;
         if (staged) {
             for (auto& b : bytes) { b = b > kStagingBytes ? b - kStagingBytes : 0; }
+        }
+        if (wavecut_loans && !automatic && residency == ExpertResidency::Host) {
+            // Reserve room in the explicit ceiling for scratch already physically allocated.
+            // Warm-up runs without loans; they are attached only after graph preparation.
+            std::vector<ExpertBudget> budgets(device.size(), ExpertBudget{cache_limit(0)});
+            for (const auto& loan : workspace_loans()) {
+                (void)budgets.at(loan.rank).reserve_loan(loan.bytes);
+            }
+            for (std::size_t r = 0; r < bytes.size(); ++r) {
+                bytes[r] = std::min(bytes[r], budgets[r].remaining());
+            }
         }
         // The automatic cache starts at half (the disk stream's pools at least at their widest
         // call): grow_expert_cache completes it once the warm-up and the rest of startup have
@@ -5412,7 +5474,23 @@ struct Executor::Impl {
         Tensor counts(rank.counts, DType::I32, {n});
         {
             auto scope = ws.scope();
-            ops::qsa_indexer_select(index, first, iw, config.rms_norm_eps, yarn, pooled, ws,
+            // The append keeps the full backing; only eager wide prompts may restrict the
+            // score/selection launches to the rows their last query could see. Graph replays
+            // always retain their original full-capacity shape.
+            Tensor select_pool = pooled;
+            if (wavecut_qsa &&
+                std::uint32_t(n) >= std::max(64U, verify_width * speculative_rows() + 1)) {
+                cudaStreamCaptureStatus capturing = cudaStreamCaptureStatusNone;
+                CUDA_CHECK(cudaStreamIsCapturing(s, &capturing));
+                const auto active = static_cast<std::int32_t>(std::min<std::uint64_t>(
+                    pooled_slots, (std::uint64_t(in.first) + n) / config.indexer_compress_ratio + 1));
+                if (capturing == cudaStreamCaptureStatusNone &&
+                    ops::qsa_indexer_select_workspace_bytes(n, active, select_key_bytes) <=
+                        ops::qsa_indexer_select_workspace_bytes(n, pooled_slots, select_key_bytes)) {
+                    select_pool = pooled_tensor(state.pooled.p, active);
+                }
+            }
+            ops::qsa_indexer_select(index, first, iw, config.rms_norm_eps, yarn, select_pool, ws,
                                     selected, counts, s, select_key_bytes);
         }
         if (pooled_read) {
@@ -6980,6 +7058,10 @@ struct Executor::Impl {
                 throw std::invalid_argument("qwen4_exp forward: the sequence exceeds max_context");
             }
         }
+        if (stage_growth_active && std::uint32_t(t) > stream_width) {
+            resize_stage(std::uint64_t(parts.front().sequence->position) + t,
+                         parts.front().sequence->position == 0);
+        }
         settle_routes();
         // A copy queued for an earlier pass may predate the cache's last swaps.
         forget_prefetches();
@@ -7307,7 +7389,7 @@ struct Executor::Impl {
     // experts one by one, as they do without a span, so it needs no group planes or workspace. It
     // saves copies of each layer's history (stage): one per span instead of one per chunk.
     void add_history_span(std::uint64_t keep_free_bytes) {
-        if (!streamed_history_span_enabled()) { return; }
+        if (!streamed_history_span_enabled() && !wavecut_groups) { return; }
         const std::uint32_t planned = planned_span_tokens();
         if (planned == 0 || !device_groups() || stream_slots == 0 || span_tokens != 0) { return; }
         RankBinding bind(device, 0);
@@ -7317,8 +7399,37 @@ struct Executor::Impl {
             const std::uint32_t tokens = std::min(chunks * options.prefill_chunk, planned);
             if (tokens <= options.prefill_chunk) { return; }
             if (span_plane_bytes(tokens, 0) > room) { continue; }
+            std::uint32_t group = 0;
+            std::uint64_t call_bytes = 0;
+            // The first KV staging plane is a disposable device copy, not the resident pool
+            // or host KV. Attention of the entire span finishes before its expert phase.
+            const auto& stage = ranks[0].kv_staging[0];
+            bool reuse_stage = false;
+            if (wavecut_groups && gguf_experts()) {
+                for (std::uint32_t g = tokens; g >= 2 * options.prefill_chunk; g /= 2) {
+                    const auto call = group_workspace(g);
+                    const bool reuse = stage.p && call <= stage.bytes;
+                    const std::uint64_t extra = reuse ? 0 : call;
+                    if (span_plane_bytes(tokens, g) <= room &&
+                        extra <= room - span_plane_bytes(tokens, g)) {
+                        group = g;
+                        call_bytes = call;
+                        reuse_stage = reuse;
+                        break;
+                    }
+                }
+            }
             const std::uint64_t before = memory.ranks[0].workspace_bytes;
-            allocate_span_planes(tokens, 0);
+            allocate_span_planes(tokens, group);
+            if (call_bytes > 0) {
+                if (reuse_stage) {
+                    group_arena = std::make_unique<DeviceArena>(DeviceSpan{stage.p, call_bytes});
+                    group_uses_stage = true;
+                } else {
+                    group_arena = std::make_unique<DeviceArena>(call_bytes);
+                    memory.ranks[0].workspace_bytes += call_bytes;
+                }
+            }
             memory.workspace_bytes += memory.ranks[0].workspace_bytes - before;
             if (std::getenv("NINFER_QWEN4_DEVICE_SPAN_TRACE")) {
                 std::fprintf(stderr, "qwen4-device-span history=%u room=%llu\n", tokens,
@@ -7346,6 +7457,7 @@ struct Executor::Impl {
     // routes and output of an expert group of that many tokens.
     void allocate_span_planes(std::uint32_t tokens, std::uint32_t group) {
         span_tokens       = tokens;
+        span_group_tokens = group;
         const auto width  = std::size_t(config.hc_count) * config.hidden_size;
         RankBinding bind(device, 0);
         RankState& rank = ranks[0];
@@ -7414,7 +7526,11 @@ struct Executor::Impl {
             // fixed-point sums of the chunk alone in a call of any width, so a group takes any
             // run of such chunks the span holds.
             std::size_t last = first + 1;
-            while (last < chunks.size() && !lone_chunk(chunks[last].count)) { ++last; }
+            while (last < chunks.size() && !lone_chunk(chunks[last].count) &&
+                   chunks[last].at + std::size_t(chunks[last].count) - chunks[first].at <=
+                       span_group_tokens) {
+                ++last;
+            }
             return last;
         }
         if (span_group == 1 || slot_pools.empty() || slot_pools[0].slots < config.num_experts) {
@@ -7473,6 +7589,11 @@ struct Executor::Impl {
                 return;
             }
             {
+                if (group_uses_stage) {
+                    // Invalidate before any write, even if the grouped call fails.
+                    rank.kv_staged = nullptr;
+                    rank.kv_staged_end = 0;
+                }
                 auto& ws = shared_device_span_tokens ? *rank.workspace : *group_arena;
                 auto scope = ws.scope();
                 ops::moe_experts_gguf(mixed, ids, weights, with_shared, m.banks(), ws, y, st);
@@ -7616,6 +7737,10 @@ struct Executor::Impl {
                   SpanCut cut = {}) {
         for (const auto& chunk : chunks) {
             require_context(chunk.sequence->slot, std::uint64_t(chunk.first) + chunk.count);
+        }
+        if (stage_growth_active) {
+            const auto& last = chunks.back();
+            resize_stage(std::uint64_t(last.first) + last.count, chunks.front().first == 0);
         }
         const std::size_t n = chunks.back().at + std::size_t(chunks.back().count);
         if (cut.state != nullptr) {
@@ -8387,6 +8512,36 @@ struct Executor::Impl {
         warming = false;
     }
 
+    [[nodiscard]] std::vector<ExpertCache::Loan> workspace_loans() const {
+        std::vector<ExpertCache::Loan> loans;
+        for (std::size_t r = 0; r < slot_pools.size(); ++r) {
+            for (const auto& buffer : slot_pools[r].buffers) {
+                loans.push_back(
+                    {.rank = r, .base = buffer.storage.p, .bytes = buffer.storage.bytes});
+            }
+        }
+        if (span_stack.p != nullptr) {
+            loans.push_back({.rank = 0, .base = span_stack.p, .bytes = span_stack.bytes});
+        }
+        if (workspace_lend_from > 0) {
+            loans.push_back({.rank  = 0,
+                             .base  = static_cast<std::byte*>(ranks[0].workspace->base()) +
+                                      workspace_lend_from,
+                             .bytes = ranks[0].workspace->capacity() - workspace_lend_from});
+        }
+        if (wavecut_loan_limit) {
+            // Apply one ceiling consistently to startup reservation, growth and actual lending.
+            // Divide the aggregate limit across devices, just as the explicit expert-cache limit.
+            std::vector<ExpertBudget> budgets(
+                device.size(), ExpertBudget{*wavecut_loan_limit / device.size()});
+            for (auto& loan : loans) {
+                loan.bytes = budgets.at(loan.rank).reserve_loan(loan.bytes);
+            }
+            std::erase_if(loans, [](const auto& loan) { return loan.bytes == 0; });
+        }
+        return loans;
+    }
+
     [[nodiscard]] std::uint64_t cache_limit(std::size_t) const noexcept {
         return options.expert_cache_bytes == ExecutorOptions::kAutoExpertCache
                    ? ExecutorOptions::kAutoExpertCache
@@ -8408,10 +8563,84 @@ struct Executor::Impl {
         return std::min(real_room, conservative);
     }
 
+    // The staging copy is disposable: it has no ownership of host KV or index keys.
+    // Releasing its unused backing cannot remove a sequence's state.
+    void resize_stage(std::uint64_t end, bool trim) {
+        if (!stage_growth_active) { return; }
+        RankBinding bind(device, 0);
+        auto& rank = ranks[0];
+        // Amortize VMM calls over 32K positions and include the last physical page.
+        const std::uint64_t reach = std::min<std::uint64_t>(options.max_context,
+            ((end + 32767) / 32768) * 32768);
+        const auto count = (reach + kPagedKVPageSize - 1) / kPagedKVPageSize;
+        std::uint64_t need = 0;
+        bool releases = false;
+        for (auto& plane : rank.kv_staging) {
+            if (!plane.elastic()) { continue; }
+            auto& region = plane.region();
+            const auto used = plane.bytes / pages * count;
+            need += region.unmapped_bytes(0, used);
+            const auto kept = (used + region.granule() - 1) / region.granule() * region.granule();
+            releases |= trim && region.mapped_bytes() > kept;
+        }
+        if (need == 0 && !releases) { return; }
+        // No VMM mapping changes while kernels, route services or prefetches are in flight.
+        settle_routes();
+        forget_prefetches();
+        CUDA_CHECK(ninfer::wait_for_device());
+        rank.kv_staged = nullptr;
+        rank.kv_staged_end = 0;
+        const auto give = [&](std::uint64_t bytes) {
+            const auto freed = cache->shrink(0, bytes);
+            memory.ranks[0].expert_cache_bytes -= freed;
+            memory.expert_cache_bytes -= freed;
+            return freed;
+        };
+        if (need != 0) {
+            const auto room = automatic_cache_room(0, stage_keep_bytes);
+            if (need > room) { (void)give(need - room); }
+        }
+        std::uint64_t released = 0;
+        for (auto& plane : rank.kv_staging) {
+            if (!plane.elastic()) { continue; }
+            auto& region = plane.region();
+            const auto before = region.mapped_bytes();
+            const auto used = plane.bytes / pages * count;
+            while (!region.map(0, used)) {
+                if (give(std::max<std::uint64_t>(region.granule(), region.unmapped_bytes(0, used))) == 0) {
+                    throw DeviceMemoryExhausted("qwen4_exp: could not restore streamed KV staging");
+                }
+            }
+            if (trim) {
+                const auto kept = (used + region.granule() - 1) / region.granule() * region.granule();
+                region.unmap(kept, region.bytes() - kept);
+            }
+            const auto after = region.mapped_bytes();
+            memory.ranks[0].workspace_bytes = memory.ranks[0].workspace_bytes - before + after;
+            memory.workspace_bytes = memory.workspace_bytes - before + after;
+            if (before > after) { released += before - after; }
+        }
+        if (released && cache->elastic()) {
+            const ExpertBudget budget{cache_limit(0), memory.ranks[0].expert_cache_bytes};
+            const auto added = cache->expand(0, std::min({released, budget.remaining(),
+                automatic_cache_room(0, stage_keep_bytes)}), true);
+            memory.ranks[0].expert_cache_bytes += added;
+            memory.expert_cache_bytes += added;
+        }
+    }
+
     void grow_expert_cache(std::uint64_t keep) {
         if (!cache && !stream && !hybrid) { return; }
         if (hybrid && options.expert_cache_bytes != ExecutorOptions::kAutoExpertCache) { return; }
         if (options.expert_cache_bytes == 0) { return; }
+        stage_growth_active = cache && device.size() == 1 &&
+            std::any_of(ranks[0].kv_staging.begin(), ranks[0].kv_staging.end(),
+                        [](const auto& plane) { return plane.elastic(); });
+        if (stage_growth_active) {
+            stage_keep_bytes = keep;
+            resize_stage(0, true);
+            cache->make_elastic();
+        }
         std::vector<std::uint64_t> bytes(device.size(), 0);
         for (std::size_t r = 0; r < device.size(); ++r) {
             RankBinding bind(device, r);
@@ -8419,9 +8648,23 @@ struct Executor::Impl {
             const ExpertBudget budget{cache_limit(r), memory.ranks[r].expert_cache_bytes};
             bytes[r] = std::min(automatic_cache_room(r, keep), budget.remaining());
         }
-        const auto added = cache    ? cache->grow(bytes)
-                           : stream ? stream->grow(bytes)
-                                    : hybrid->grow(bytes);
+        if (cache && wavecut_loans) {
+            // Cache::grow must precede lend(), but must not consume the ceiling intended
+            // for a workspace loan. The workspace is already resident and costs no extra VRAM.
+            std::vector<ExpertBudget> budgets;
+            for (std::size_t r = 0; r < device.size(); ++r) {
+                budgets.push_back({cache_limit(r), memory.ranks[r].expert_cache_bytes});
+            }
+            for (const auto& loan : workspace_loans()) {
+                (void)budgets.at(loan.rank).reserve_loan(loan.bytes);
+            }
+            for (std::size_t r = 0; r < bytes.size(); ++r) {
+                bytes[r] = std::min(bytes[r], budgets[r].remaining());
+            }
+        }
+        const auto added = stage_growth_active
+            ? std::vector<std::uint64_t>{cache->expand(0, bytes[0], false)}
+            : cache ? cache->grow(bytes) : stream ? stream->grow(bytes) : hybrid->grow(bytes);
         for (std::size_t r = 0; r < added.size(); ++r) {
             memory.ranks[r].expert_cache_bytes += added[r];
             memory.expert_cache_bytes += added[r];
@@ -8430,22 +8673,7 @@ struct Executor::Impl {
             // The new slots take the next most routed experts of the profile, as construction's
             // did.
             if (cache_profile) { cache->seed(*cache_profile); }
-            std::vector<ExpertCache::Loan> loans;
-            for (std::size_t r = 0; r < slot_pools.size(); ++r) {
-                for (const auto& buffer : slot_pools[r].buffers) {
-                    loans.push_back(
-                        {.rank = r, .base = buffer.storage.p, .bytes = buffer.storage.bytes});
-                }
-            }
-            if (span_stack.p != nullptr) {
-                loans.push_back({.rank = 0, .base = span_stack.p, .bytes = span_stack.bytes});
-            }
-            if (workspace_lend_from > 0) {
-                loans.push_back({.rank  = 0,
-                                 .base  = static_cast<std::byte*>(ranks[0].workspace->base()) +
-                                          workspace_lend_from,
-                                 .bytes = ranks[0].workspace->capacity() - workspace_lend_from});
-            }
+            auto loans = workspace_loans();
             // The configured limit is in total across ranks, including borrowed workspace.
             std::vector<ExpertBudget> budgets;
             for (std::size_t r = 0; r < device.size(); ++r) {

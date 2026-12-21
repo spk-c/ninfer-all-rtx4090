@@ -1370,3 +1370,32 @@ interpret a local measurement.
 
 Raw reports and profiler captures remain local under `profiles/bench`, `profiles/ncu`, and
 `profiles/nsys`.
+
+### Qwen4 workspace-loan screening
+
+For paired long-context HTTP JSONL runs with the same server arguments and
+independently selected workspace-loan limits, use
+`python bench/summarize_wavecut_loans.py baseline.jsonl loan512.jsonl loan1024.jsonl loan2048.jsonl`.
+The input records contain startup GPU readings, per-request usage, server timings, response
+hashes, sampled GPU memory and three separate quality requests. The script excludes warmups,
+rejects missing repetitions, mismatched token counts, prompt-cache hits and failed runs, and
+reports per-context median server prefill/decode throughput, sampled GPU peak memory and
+minimum free GPU memory for both runs. For throughput-only tests such as resident prefetch,
+use `--ignore-memory-saving`; `--minimum-free-mib 512` optionally rejects a screening result
+when either run experienced sampled free VRAM below 512 MiB. This is a guard against
+memory pressure, not proof that no other process interfered.
+The default screening gate requires matching measured response hashes and all three quality-task
+outputs, at least 1024 MiB lower
+sampled peak, and no context with more than 3% slower median prefill or decode. These are screening
+criteria, not a guarantee of peak memory or full numerical/quality qualification.
+
+
+### Resident PLE/Engram row-gather probe
+
+The CPU-only `ninfer_ngram_ram_gather_probe TABLE_FILE [ROW_BYTES]` target accepts a
+synthetic or real raw row table (default 72 bytes/row); the byte count must be a positive
+multiple of the stride. It measures the actual RAM reader at 1, 8, 12, 13, 16, 32, 128,
+256, 512, 1024, 4096 and 16384 rows per batch with a fixed seed, one warmup, five timed
+trials and per-process medians. Compare the same executable in A/B/B/A order with
+`NINFER_NGRAM_RESIDENT_PREFETCH=0` and `=1`. The output checksums must match.
+This microbenchmark isolates CPU gather latency; it does not measure model inference.

@@ -3,8 +3,12 @@
 #include "core/host_memory.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
+#include <limits>
 #include <optional>
+#include <stdexcept>
+#include <string_view>
 
 namespace ninfer::models::qwen4_exp {
 
@@ -15,9 +19,7 @@ struct ExpertMemoryRoom {
     std::optional<LocalVideoMemory> local;
 
     [[nodiscard]] std::uint64_t available() const {
-        if (!local) { return cuda_free; }
-        return std::min(cuda_free,
-                        local->budget_bytes - std::min(local->usage_bytes, local->budget_bytes));
+        return budgeted_free_bytes(cuda_free, local);
     }
 
     [[nodiscard]] std::uint64_t deficit(std::uint64_t keep) const {
@@ -27,6 +29,20 @@ struct ExpertMemoryRoom {
         return debt + (keep - std::min(available(), keep));
     }
 };
+
+// A missing setting preserves the existing unlimited workspace-loan policy.
+inline std::optional<std::uint64_t> workspace_loan_limit(const char* value) {
+    if (!value) { return std::nullopt; }
+    const std::string_view input(value);
+    std::uint64_t mib = 0;
+    const auto parsed = std::from_chars(input.data(), input.data() + input.size(), mib);
+    constexpr std::uint64_t unit = 1ULL << 20;
+    if (parsed.ec != std::errc{} || parsed.ptr != input.data() + input.size() ||
+        mib > std::numeric_limits<std::uint64_t>::max() / unit) {
+        throw std::invalid_argument("NINFER_QWEN4_WAVECUT_LOAN_MIB requires a nonnegative integer MiB");
+    }
+    return mib * unit;
+}
 
 // Fixed includes slots lent by workspace even while a prompt has reclaimed them.
 // Elastic is the actual mapped size, including granule padding, on this pass.

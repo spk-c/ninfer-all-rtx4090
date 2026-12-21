@@ -543,7 +543,68 @@ PLE layer waited 0 to 4 microseconds per request for its rows with buffered or d
 row cache stays off by default: with a 4 GiB cache the first requests took 10-11% longer, and
 repeated requests that hit every row generated no faster.
 
-Fully resident tables copy rows in request order and prefetch later rows on supported host CPUs; disk and hot-row cache modes retain their existing paths.
+Fully resident tables copy rows in request order without the I/O worker and cache bookkeeping.
+The resident prefetch path also asks supported CPUs to fetch
+the cache lines of the row 12 places ahead when available (upstream `28915723f`). This executes
+in the resident fast path. Batches below 512 rows use direct copies: an initial CPU sweep
+found little reproducible benefit for narrow batches, but lower latency for wide gathers.
+Disk and hot-row cache modes retain their existing paths. It is enabled automatically for the
+qualified Windows x64, single-device RTX 4090-class SM89 (128 SMs) Qwen4-35B-A3B profile with host experts, RAM tables,
+INT8 KV, DFlash2, one sequence and a 4096-token prompt chunk. Other profiles retain the direct
+copy default. Set `NINFER_NGRAM_RESIDENT_PREFETCH=0` to disable or `=1` to opt in elsewhere.
+The cutoff may differ by host CPU.
+
+The initial cutoff sweep used the production RAM reader on a Linux AMD EPYC 9V74
+test environment, GCC `-O3`, random synthetic tables of 1,048,576 rows, five timed
+trials per process in A/B/B/A order (two process medians averaged). The original
+12-row lookahead was enabled for every batch larger than 12 rows during this sweep.
+
+| Bytes/row | Rows/batch | Direct (µs) | Prefetch (µs) | Latency reduction |
+| ---: | ---: | ---: | ---: | ---: |
+| 72 | 4096 | 72.18 | 45.32 | 37.2% |
+| 72 | 16384 | 329.71 | 228.05 | 30.8% |
+| 162 | 512 | 5.76 | 3.52 | 38.9% |
+| 162 | 1024 | 21.58 | 8.80 | 59.2% |
+| 162 | 4096 | 146.04 | 97.92 | 32.9% |
+| 162 | 16384 | 676.17 | 425.09 | 37.1% |
+
+The wide-batch speedup is a CPU microbenchmark result, not an RTX 4090 inference
+measurement. The same row checksums were observed in every run.
+
+Separate paired Windows CUDA 13.4 RTX 4090 / Ryzen 9 9950X3D real-model measurements
+used two measured repetitions at each context after a warmup, with identical arguments
+apart from the prefetch switch, 256 output tokens, and a 512-row cutoff:
+
+| Model | Context | Prefill direct → prefetch (tok/s) | Decode direct → prefetch (tok/s) |
+| --- | ---: | ---: | ---: |
+| Swift UD-Q4_K_XL | 17730 | 7964 → 8659 (+8.7%) | 233 → 249 (+6.7%) |
+| Swift UD-Q4_K_XL | 68050 | 7681 → 8506 (+10.7%) | 220 → 251 (+13.9%) |
+| Swift UD-Q4_K_XL | 204050 | 8109 → 8400 (+3.6%) | 265 → 267 (+0.9%) |
+| GSQ-RCO IQ3_S | 17730 | 9131 → 9413 (+3.1%) | 331 → 340 (+2.9%) |
+| GSQ-RCO IQ3_S | 68050 | 9180 → 9296 (+1.3%) | 319 → 331 (+3.7%) |
+| GSQ-RCO IQ3_S | 204050 | 8791 → 8897 (+1.2%) | 260 → 264 (+1.5%) |
+
+Both models matched six long-context response hashes and three short quality-task
+responses; the minimum sampled free VRAM was 1716 MiB (Swift) and 3474 MiB (GSQ-RCO)
+with prefetch. These are observed end-to-end deltas, not an attribution of decode
+speedup to the CPU prefetch alone. Other model families and platforms remain unqualified.
+
+A final Windows CUDA 13.4 build checked the actual automatic selection (environment override
+unset) against explicit opt-out, including the server trace `qwen4 resident n-gram prefetch=1`
+and `=0`, respectively. At 17,730 input tokens, two measured repetitions after warmup
+gave:
+
+| Model | Default prefill (tok/s) | Default decode (tok/s) | Sampled peak VRAM, off → default (MiB) |
+| --- | ---: | ---: | ---: |
+| Swift UD-Q4_K_XL | 9174.4 (+0.05%) | 270.1 (+1.12%) | 22020 → 22018 |
+| GSQ-RCO IQ3_S | 9506.3 (−0.06%) | 342.4 (+0.51%) | 20710 → 20680 |
+
+All four paired response hashes and six paired short quality-task responses matched;
+all 12 selected CTests passed (102.24 s). The final short-context control did not
+reproduce the earlier large gains, but showed no material regression within this
+screen. The deltas are relative to the same candidate with prefetch disabled, not
+to a different upstream release. This is a focused Windows source-build qualification,
+not a full test-suite, perplexity, coding benchmark or release-archive qualification.
 
 `--ngram-residency ram` reads the whole table into RAM at startup (2 MiB pages where Linux offers
 them), and `ram-hot` reads only the rows a hot-row profile ranks most used, as many as
@@ -1158,6 +1219,68 @@ not.
   does not fit, startup selects the widest supported span whose planes fit the remaining device
   budget after the normal growth reserve. Each chunk runs its experts separately. The experiment
   uses the OS device budget where available and is off by default.
+  The separate experimental `NINFER_QWEN4_WAVECUT_PREFILL=1` path also enables bounded expert
+  groups in that history span and reuses the disposable K staging plane if its size permits
+  (upstream `62bc04bf1`, `d6355f5ed`). Wide eager QSA prompt calls restrict selection to their
+  visible prefix (adapted from `5e7f708fa`); captured graphs keep the full shape. Host experts
+  reserve space for existing workspace loans before filling a numerical cache ceiling or
+  growing the cache. Loans are accounted inside the requested limit, not as additional device
+  allocations. This mode is off by default pending paired real-model throughput, perplexity and
+  output parity on SM89. To isolate performance effects, the same paths can be enabled separately
+  with `NINFER_QWEN4_WAVECUT_QSA=1`, `NINFER_QWEN4_WAVECUT_GROUPS=1` and
+  `NINFER_QWEN4_WAVECUT_LOANS=1`. A bounded alternative is
+  `NINFER_QWEN4_WAVECUT_LOAN_MIB=1024`: this enables loan-first accounting and
+  limits borrowed workspace to 1024 MiB total, divided across device ranks, including
+  partial buffers. A value of zero disables workspace lending for this executor;
+  leaving it unset preserves the previous lending policy. Lower limits favor persistent
+  expert slots across prompt passes rather than reclaimable slots. The limit does not
+  change the configured total expert-cache ceiling.
+
+  Initial RTX 4090 screening (Swift Qwen4 35B UD-Q4_K_XL, DFlash2, host experts,
+  9500 MiB cache, INT8 KV, 4096-token chunks, 2 measured repetitions at each context)
+  gave the following results relative to the unchanged path, with no output differences
+  in six measured requests and three short quality tasks per configuration:
+
+  | Loan ceiling (MiB) | Sampled peak GPU memory (MiB) | Prefill delta at 17K / 68K / 204K | Decode delta at 17K / 68K / 204K |
+  | ---: | ---: | --- | --- |
+  | Unchanged | 21630 | reference | reference |
+  | 512 | 20959 | +9.7% / +10.6% / +1.3% | +13.7% / +7.5% / −2.2% |
+  | 1024 | 20515 | +9.4% / +10.5% / +1.2% | +11.9% / +5.6% / −4.4% |
+  | 2048 | 19477 | +9.4% / +9.8% / +1.1% | +7.9% / +1.5% / −8.3% |
+
+  The sampled peaks are whole-GPU readings, not guaranteed maximum process allocations.
+  None of these configurations meets both the 1024 MiB peak-saving and 3% throughput-loss
+  screening goals at every measured context. The 512 MiB setting is an experimental
+  lower-memory alternative, not a new default. The limited output sample does not
+  establish full perplexity or coding-quality parity.
+
+  A second Swift sweep (same profile, fresh reference peak 22003 MiB) found:
+
+  | Loan ceiling (MiB) | Sampled peak saving (MiB) | Prefill delta at 17K / 68K / 204K | Decode delta at 17K / 68K / 204K |
+  | ---: | ---: | --- | --- |
+  | 768 | 877 | +0.6% / −7.2% / +0.6% | +1.4% / −13.6% / −2.7% |
+  | 896 | 1146 | +4.5% / −2.4% / −3.3% | +3.2% / −4.8% / −9.0% |
+  | 960 | 1113 | −1.9% / −0.7% / +1.1% | −1.6% / −0.9% / −2.7% |
+  | 1024 | 1209 | −8.3% / −10.6% / +1.2% | −8.2% / −14.1% / −3.3% |
+
+  Only 960 MiB passed both screening thresholds on Swift. The same 960 MiB on the
+  GSQ-RCO IQ3_S hybrid profile saved 975 MiB peak but lost 5.7% prefill and 9.2% decode
+  at 204K. All five candidates matched six measured responses and three short quality
+  responses against their respective references. Thus 960 MiB is an opt-in Swift
+  candidate, not a general default; the other model keeps the unchanged policy.
+
+  Separately, `NINFER_QWEN4_WAVECUT_ELASTIC_STAGE=1` ports the fixed-address VMM expert cache
+  from upstream `4caedcfa0` and trades the unused device KV staging copy for elastic expert
+  slots. Startup first backs the full stage; afterward it releases its physical backing and
+  maps the required prefix in 32K-position increments for eager prompt steps. The expert cache
+  yields elastic slots if memory is needed, and grows within the original configured cache
+  ceiling when a new prompt trims the staging prefix. The host KV and pooled index keys are
+  unchanged. This first mode is restricted to single-device, single-sequence GGUF host experts
+  with streamed KV, a nonzero cache, VMM support and no MTP block. Both modes are experimental
+  and off by default. This is not the full upstream elastic context allocator: shared context,
+  recurrent states, pooled keys, pool pages, disk experts and snapshots still use their
+  existing allocation strategy.
+
 - A prompt chunk whose rows produce no logits (each chunk before the prompt's last, and a scoring
   call's chunks before its first scored position) runs the last layer, a sparse attention layer,
   only up to its key/value and indexer-key appends. In a span, the last layer's expert calls run

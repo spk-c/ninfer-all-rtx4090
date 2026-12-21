@@ -12,6 +12,20 @@ int main() {
         if (!ok) { throw std::runtime_error(message); }
     };
     constexpr std::uint64_t mib = 1ULL << 20;
+    check(!workspace_loan_limit(nullptr), "unset loan ceiling");
+    check(workspace_loan_limit("0") == 0, "zero disables lending");
+    check(workspace_loan_limit("1024") == 1024 * mib, "MiB ceiling");
+    for (const char* invalid : {"", "-1", "+1", "1.5", "1024MiB", " 12", "17592186044416",
+                                "18446744073709551616"}) {
+        bool rejected = false;
+        try { (void)workspace_loan_limit(invalid); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        check(rejected, "reject malformed or overflowing loan ceiling");
+    }
+    ExpertBudget loans{*workspace_loan_limit("1024") / 2};
+    check(loans.reserve_loan(384 * mib) == 384 * mib &&
+              loans.reserve_loan(384 * mib) == 128 * mib && loans.reserve_loan(mib) == 0,
+          "aggregate rank ceiling across multiple buffers");
     const ExpertMemoryRoom initial{6280 * mib, {}};
     const ExpertMemoryRoom warm{4780 * mib, LocalVideoMemory{7600 * mib, 11200 * mib}};
     for (const auto cap : {5200, 5800, 16384}) {
@@ -28,6 +42,11 @@ int main() {
         check(budget.fixed + kept + extra <= budget.limit, "regrowth after a reset");
         if (cap == 5200) { check(extra == 512 * mib, "restore only what the context took"); }
     }
+    check(budgeted_free_bytes(100, std::nullopt) == 100, "native CUDA room");
+    check(budgeted_free_bytes(100, LocalVideoMemory{40, 100}) == 60, "WDDM tighter");
+    check(budgeted_free_bytes(20, LocalVideoMemory{40, 100}) == 20, "CUDA tighter");
+    check(budgeted_free_bytes(100, LocalVideoMemory{100, 100}) == 0, "budget exhausted");
+    check(budgeted_free_bytes(100, LocalVideoMemory{110, 100}) == 0, "budget exceeded");
     const ExpertBudget automatic{std::numeric_limits<std::uint64_t>::max()};
     check(automatic.growth(initial, 384 * mib) == 5896 * mib, "no OS sample");
     check(automatic.growth({300 * mib, warm.local}, 384 * mib) == 0, "CUDA tighter");

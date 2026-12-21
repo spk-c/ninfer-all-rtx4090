@@ -49,6 +49,17 @@ struct LocalVideoMemory {
 };
 [[nodiscard]] std::optional<LocalVideoMemory> local_video_memory_bytes(const void* luid) noexcept;
 
+// CUDA's free memory capped by the remaining WDDM local budget. A missing sample
+// leaves CUDA's figure unchanged; an over-budget process has no room to grow.
+[[nodiscard]] inline constexpr std::uint64_t
+budgeted_free_bytes(std::uint64_t cuda_free, const std::optional<LocalVideoMemory>& local) noexcept {
+    if (!local) { return cuda_free; }
+    const auto left = local->budget_bytes -
+                      (local->usage_bytes < local->budget_bytes ? local->usage_bytes
+                                                               : local->budget_bytes);
+    return cuda_free < left ? cuda_free : left;
+}
+
 // The tightest memory limit (not the remainder) any cgroup level above the process sets.
 [[nodiscard]] std::optional<std::uint64_t>
 cgroup_limit_bytes(const std::filesystem::path& cgroup_root, std::string_view proc_self_cgroup);

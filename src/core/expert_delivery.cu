@@ -12,6 +12,7 @@
 #include "core/file_read_pool.h"
 #include "core/file_read_queue.h"
 #include "core/growable_region.h"
+#include "core/host_memory.h"
 #include "core/mapped_host_copy.h"
 #include "core/pinned_memory.h"
 #include "core/vmm.h"
@@ -653,8 +654,7 @@ struct ExpertDelivery::Impl {
             return checked_add(bytes, granule - 1) / granule * granule;
         };
         const auto available = [&] {
-            std::size_t free = 0, total = 0;
-            CUDA_CHECK(cudaMemGetInfo(&free, &total));
+            const std::uint64_t free = device_free();
             return free > options.keep_free_bytes ? free - options.keep_free_bytes : 0;
         };
         // Banks before the cache: every miss lands in one. A second bank is dropped before the
@@ -2219,13 +2219,19 @@ struct ExpertDelivery::Impl {
         return before - cache.growable.mapped_bytes();
     }
 
+    // Each bound rank observes its own local budget. Native Linux returns no sample.
+    [[nodiscard]] std::uint64_t device_free() const {
+        std::size_t free = 0, total = 0;
+        CUDA_CHECK(cudaMemGetInfo(&free, &total));
+        return budgeted_free_bytes(free, local_video_memory_bytes(rank.props.luid));
+    }
+
     // An elastic cache, quiesced and locked: empty slots in the free device memory beyond
     // keep_free_bytes, up to every expert (or an explicit cache size), as much of it as the device
     // supplies, to the pools whose layers hold the fewest each (fill_pools).
     std::uint64_t grow() {
         const std::uint64_t before = cache.growable.mapped_bytes();
-        std::size_t free = 0, total = 0;
-        CUDA_CHECK(cudaMemGetInfo(&free, &total));
+        const std::uint64_t free = device_free();
         const std::uint64_t g    = cache.growable.granule();
         const std::uint64_t room = free > options.keep_free_bytes
                                        ? (free - options.keep_free_bytes) / g * g : 0;

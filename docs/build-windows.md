@@ -277,3 +277,8 @@ from `backends/cuda12/` and `backends/cuda13/`. Use `--cuda-backend auto|12|13` 
 `--help` and `--version` need no driver. See the [release process](maintainer/release-process.md)
 for selection, cache and verification details. A successful startup check does not establish GPU
 correctness or throughput.
+
+
+Expert delivery sizes its shared device banks and cache growth against the lesser of CUDA's free
+memory and the remaining per-adapter WDDM local budget, when the driver supplies one. A missing
+budget sample leaves the CUDA limit in force. This backports WaveCut's `709fd551d`.

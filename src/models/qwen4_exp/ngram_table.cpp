@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <bit>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <iterator>
@@ -42,8 +43,18 @@ namespace {
 // A fully resident table has no misses to sort. Request the cache lines of a later row
 // while copying the current one. Every id has already passed the batch bounds check.
 void gather_resident(const std::uint8_t* base, std::size_t stride,
-                     std::span<const std::uint64_t> ids, std::uint8_t* out) {
+                     std::span<const std::uint64_t> ids, std::uint8_t* out,
+                     bool prefetch_enabled) {
     constexpr std::size_t ahead = 12;
+    // Small resident batches often already fit in CPU cache; issuing extra hints
+    // can cost more than it saves. Keep the wide-batch experiment separate.
+    constexpr std::size_t min_prefetch_rows = 512;
+    if (!prefetch_enabled || ids.size() < min_prefetch_rows) {
+        for (std::size_t i = 0; i < ids.size(); ++i) {
+            std::memcpy(out + i * stride, base + ids[i] * stride, stride);
+        }
+        return;
+    }
     for (std::size_t i = 0; i < ids.size(); ++i) {
         if (i + ahead < ids.size()) {
             const auto* row = base + ids[i + ahead] * stride;
@@ -716,6 +727,10 @@ private:
 
 NgramTableReader::NgramTableReader(NgramTableLayout layout, const NgramReadOptions& options)
     : layout_(std::move(layout)), options_(options) {
+    // Preserve an explicit override for A/B measurement and unqualified callers.
+    if (const char* value = std::getenv("NINFER_NGRAM_RESIDENT_PREFETCH")) {
+        options_.resident_prefetch = std::strcmp(value, "1") == 0;
+    }
     if (layout_.row_bytes == 0 || layout_.rows == 0 || layout_.segments.empty()) {
         throw std::invalid_argument("n-gram table: empty layout");
     }
@@ -943,10 +958,7 @@ void NgramTableReader::submit(std::span<const std::uint64_t> row_ids, std::span<
     if (options_.residency == NgramResidency::Ram) {
         // Fully resident PLE is an indexed gather, not an I/O job. Avoid cache
         // bookkeeping and the read-pool mutex on every autoregressive step.
-        const auto* base = resident_->data();
-        for (std::size_t i = 0; i < row_ids.size(); ++i) {
-            std::memcpy(out.data() + i * rb, base + row_ids[i] * rb, rb);
-        }
+        gather_resident(resident_->data(), rb, row_ids, out.data(), options_.resident_prefetch);
         rows_.fetch_add(row_ids.size(), std::memory_order_relaxed);
         resident_hits_.fetch_add(row_ids.size(), std::memory_order_relaxed);
         batch_ids_ = row_ids;
@@ -958,10 +970,7 @@ void NgramTableReader::submit(std::span<const std::uint64_t> row_ids, std::span<
     admissions_.clear();
     copies_.clear();
     std::uint64_t hits = 0;
-    if (options_.residency == NgramResidency::Ram) {
-        gather_resident(resident_->data(), rb, row_ids, out.data());
-        hits = row_ids.size();
-    } else {
+    {
         std::unique_lock cache_lock(cache_mutex_, std::defer_lock);
         if (cache_) { cache_lock.lock(); }
         for (std::size_t i = 0; i < row_ids.size(); ++i) {
