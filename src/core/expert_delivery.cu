@@ -10,6 +10,7 @@
 #include "core/expert_mirror.h"
 #include "core/expert_split.h"
 #include "core/file_read_pool.h"
+#include "core/file_read_queue.h"
 #include "core/growable_region.h"
 #include "core/mapped_host_copy.h"
 #include "core/pinned_memory.h"
@@ -22,9 +23,12 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <fstream>
+#include <cstdlib>
 #include <limits>
 #include <mutex>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -403,6 +407,8 @@ struct ExpertDelivery::Impl {
     std::vector<StagedCopy> batch_copies;
     std::vector<FileRead>* share_reads = nullptr;
     double share_read_us = -1;
+    std::vector<std::ifstream> legacy_files;
+    std::unique_ptr<FileReadQueue> legacy_queue;
     std::unique_ptr<FileReadPool> files; // the artifact's, then a drive mirror's
     std::size_t artifact_files = 0; // with a drive mirror, the artifact's file count
     std::vector<FileRead> striped_reads;
@@ -607,7 +613,16 @@ struct ExpertDelivery::Impl {
             artifact_files    = mirror.empty() ? 0 : paths.size();
             std::vector<std::filesystem::path> all = paths;
             all.insert(all.end(), mirror.begin(), mirror.end());
-            files = std::make_unique<FileReadPool>(all);
+            const char* parallel = std::getenv("NINFER_EXPERT_PARALLEL_READS");
+            if (parallel && std::string_view(parallel) == "1") {
+                files = std::make_unique<FileReadPool>(all);
+            } else {
+                for (const auto& path : all) {
+                    legacy_files.emplace_back(path, std::ios::binary);
+                    if (!legacy_files.back()) { throw std::runtime_error("expert delivery: cannot open " + path.string()); }
+                }
+                legacy_queue = FileReadQueue::open(all, false, 16);
+            }
             // Direct reads fill halves of whole blocks and a round area that holds the largest
             // expert's covers; host staging is then unused.
             const std::uint64_t direct_half =
@@ -1204,7 +1219,22 @@ struct ExpertDelivery::Impl {
             }
             reads = striped_reads;
         }
-        files->read(reads, landed);
+        if (files) { files->read(reads, landed); return; }
+        if (legacy_queue) {
+            std::vector<QueuedFileRead> batch;
+            batch.reserve(reads.size());
+            for (const auto& read : reads) { batch.push_back({read.file, read.offset, read.destination}); }
+            legacy_queue->read(batch);
+        } else {
+            for (const auto& read : reads) {
+                auto& file = legacy_files.at(read.file);
+                file.clear();
+                file.seekg(std::streamoff(read.offset));
+                file.read(reinterpret_cast<char*>(read.destination.data()), std::streamsize(read.destination.size()));
+                if (!file) { throw std::runtime_error("expert delivery: incomplete file read"); }
+            }
+        }
+        if (landed) { for (std::size_t i = 0; i < reads.size(); ++i) { landed(i); } }
     }
 
     // The window file a direct read of `file` at `offset` goes to: with a drive mirror, the
@@ -1316,7 +1346,7 @@ struct ExpertDelivery::Impl {
             }
             delta.copied_bytes += piece.bytes;
         }
-        flush_reads(direct ? nullptr : share_reads);
+        flush_reads(direct || !files ? nullptr : share_reads);
         for (const auto& [target, bytes] : zeroes) { zero(copies, target, bytes); }
         launch(copies); // the CPU's products and file reads that follow overlap the copies
         pieces.clear();
@@ -1485,7 +1515,11 @@ struct ExpertDelivery::Impl {
                     file_bytes += direct_cover(extent.offset, extent.bytes);
                 }
             }
-            if (issued != 0 && round_bytes + bytes > kRoundBytes) { break; }
+            static const bool byte_rounds = [] {
+                const char* value = std::getenv("NINFER_EXPERT_4MIB_ROUNDS");
+                return value && std::string_view(value) == "1";
+            }();
+            if (issued != 0 && (byte_rounds ? round_bytes + bytes > kRoundBytes : issued >= 8)) { break; }
             if (file_bytes != 0 && staged != 0 &&
                 (staged + file_bytes > room || staged + file_bytes > kRoundFileBytes)) {
                 break;
