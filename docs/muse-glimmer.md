@@ -1,6 +1,23 @@
 # Muse Glimmer 1.5
 
-> **Integration branch:** The converter and v4 container support are under development in this fork. The runtime examples and performance figures below describe the WaveCut upstream, not the current stable RTX 4090 fork. Native unified-runtime support and qualification remain pending.
+**Native support: [NInfer RTX 4090 v0.1.26 Stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26)**. Muse and Qwen4 use the same executable. The RTX 4090 fork has qualified an IQ4_XS v4 artifact derived from the [HauhauCS checkpoint](https://huggingface.co/HauhauCS/Muse-Glimmer-1.5-30B-Uncensored-HauhauCS-Aggressive) with a vision tower and attached DFlash2 drafter. The linked upstream artifacts, settings and measurements below describe WaveCut unless explicitly labeled as RTX 4090 fork results; they are not independent qualifications of every checkpoint or mode in this fork.
+
+## Tested RTX 4090 setup
+
+Use a compatible converted v4 artifact with attached vision and DFlash2 components. The source checkpoint is not itself a ready-to-run NInfer artifact. Example (replace the file name with your converted artifact):
+
+    ninfer-serve "models/Muse-Glimmer-IQ4_XS-v4.ninfer" --model-id muse-glimmer --host 127.0.0.1 --port 8080 --max-context 204800 --max-concurrency 1 --prefill-chunk 1024 --kv-dtype int8 --embedding-residency host --spec dflash2 --draft-tokens 7 --lookup-ngram 8 --structured-output --vision --vision-residency overlay
+
+| Qualification | Result |
+| --- | --- |
+| Source build (Windows CUDA 13.4, RTX 4090) | 199,651 uncached input tokens, 16 output tokens; both retrieval markers correct |
+| Source build long-context rates | 2,900 tok/s prefill, 86.7 tok/s decode, TTFT 68.9 s, DFlash2 12/28 accepted |
+| Source build features | Image recognition, structured tool call with thinking disabled, SSE stream passed |
+| Exact v0.1.26 Windows CUDA 13.4 archive | Muse at 204,800 configured context and Qwen4 at 32,768: short arithmetic prompts passed on one EXE |
+| Hosted builds | All four Windows/Linux CUDA 12.9/13.4 archives passed build, packaging, loader and checksum verification |
+
+The long-context test is a single retrieval smoke test, not a broad accuracy benchmark or a measurement of every artifact. Linux GPU inference, video, multi-GPU and sustained workloads were not independently qualified here. See [integration evidence](https://github.com/spk-c/ninfer-all-rtx4090/pull/128) and [release notes](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26).
+
 
 [Muse Glimmer 1.5 30B](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B) is Meta's dense
 30-billion-parameter model that reads text, images and video (`MuseGlimmerForConditionalGeneration`,

@@ -1,6 +1,6 @@
-# NInfer-all RTX 4090 — Qwen4 & local LLM inference
+# NInfer-all RTX 4090 — Qwen4, Muse-Glimmer & local LLM inference
 
-Native C++/CUDA inference for **Qwen4-35B-A3B on NVIDIA RTX 4090 (24 GB)**.
+Native C++/CUDA inference for **Qwen4-35B-A3B and Muse-Glimmer-1.5-30B on NVIDIA RTX 4090 (24 GB)**.
 Windows and Linux, SM89 CUDA 12.9/13.4, DFlash2, MTP, vision, quantized KV cache,
 long-context serving and an OpenAI-compatible local API. An independently maintained
 fork of [NInfer-all](https://github.com/iamwavecut/ninfer-all), with reproducible
@@ -9,6 +9,7 @@ benchmarks and model-specific numerical validation.
 [![Latest stable release](https://img.shields.io/github/v/release/spk-c/ninfer-all-rtx4090?label=stable%20release)](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)
 [![Windows release pipeline](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/rtx4090-auto-release.yml/badge.svg)](https://github.com/spk-c/ninfer-all-rtx4090/actions/workflows/rtx4090-auto-release.yml)
 [![Qwen4](https://img.shields.io/badge/Qwen4-35B--A3B-615fff)](docs/qwen4-35b-a3b.md)
+[![Muse-Glimmer](https://img.shields.io/badge/Muse--Glimmer-1.5--30B-615fff)](docs/muse-glimmer.md)
 [![CUDA 12.9](https://img.shields.io/badge/CUDA-12.9-76B900)](docs/rtx4090-linux-release.md)
 [![CUDA 13.4](https://img.shields.io/badge/CUDA-13.4-76B900)](docs/rtx4090.md)
 [![Ada SM89](https://img.shields.io/badge/RTX%204090-SM89-76B900)](docs/rtx4090.md)
@@ -19,12 +20,12 @@ benchmarks and model-specific numerical validation.
 **[Download latest stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)** ·
 [Website](https://spk-c.github.io/ninfer-all-rtx4090/) ·
 [Hugging Face collection](https://huggingface.co/collections/SPK1337/ninfer-rtx-4090-qwen4-and-local-llm-models-6b0aa2a573427605f5acb6f8) ·
-[Install](#install-with-your-package-manager) · [Qwen4 setup](#quick-start) ·
+[Install](#install-with-your-package-manager) · [Qwen4 setup](#quick-start) · [Muse-Glimmer](#muse-glimmer-15-30b--native-support) ·
 [GPU Unlock](#rtx-4090-gpu-unlock-optional) · [Benchmarks](#rtx-4090-benchmarks) · [Documentation](docs/README.md)
 
-**[Latest stable runtime](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)** - Windows/Linux CUDA 12.9/13.4. [Download matrix and verification scope](https://spk-c.github.io/ninfer-all-rtx4090/#current-release-matrix) | [v0.1.22 changes](docs/releases/rtx4090-v0.1.22.md).
+**[Latest stable runtime](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)** - Windows/Linux CUDA 12.9/13.4. [Download matrix and verification scope](https://spk-c.github.io/ninfer-all-rtx4090/#current-release-matrix) | [v0.1.26 release notes](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26).
 
-**New in v0.1.22:** Q6 hybrid checkpoints and context-cache sharing, SM89 GGUF kernel improvements and updated Windows CI dependencies. Four native archives passed hosted build and package verification; exact-archive GPU inference and new performance claims are not qualified.
+**New in v0.1.26:** Native Muse-Glimmer 1.5 30B support in the same NInfer executable as Qwen4, including INT8 KV cache, DFlash2, image input, streaming and tool calling. [Muse setup and qualification](docs/muse-glimmer.md).
 
 **Stock RTX 4090 supported — no GPU unlock required.** Standard optimized CUDA
 kernels are used by default on both stock and hardware-unlocked cards. All eight
@@ -35,6 +36,22 @@ applicable; all other operations retain standard routing. Experimental tuning
 has not been fully qualified on locked cards.
 
 [Changelog](CHANGELOG.md) · [Latest release](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)
+
+## Muse-Glimmer 1.5 30B — native support
+
+Available from **[v0.1.26 Stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26)**. The same native NInfer server runs Qwen4 and Muse-Glimmer; no separate runtime is needed. Muse uses native v4 artifacts, its ATEM chat frontend, DFlash2 with a compatible attached drafter, quantized KV cache and image input.
+
+| RTX 4090 qualification | Result |
+| --- | ---: |
+| Configured context | 204,800 tokens |
+| Actual long-context prompt (source build) | 199,651 tokens |
+| Long-context prefill / decode | 2,900 / 86.7 tok/s |
+| Retrieved markers at both ends | Passed |
+| Official Windows CUDA 13.4 archive | Muse and Qwen4 inference passed |
+
+The long-context result is one retrieval smoke test on an IQ4_XS Muse artifact with DFlash2, not a general quality or performance benchmark. Four Windows/Linux release variants passed hosted verification; real GPU smoke tests used the Windows CUDA 13.4 archive. Model weights are separate.
+
+[Source checkpoint](https://huggingface.co/HauhauCS/Muse-Glimmer-1.5-30B-Uncensored-HauhauCS-Aggressive) (HauhauCS, conversion required) · [Muse model guide and tested launch options](docs/muse-glimmer.md) · [Downloads](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26).
 
 ## Fastest measured Qwen4 model — GSQ-RCO IQ3_S
 
@@ -239,7 +256,7 @@ different fixtures and must not be interpreted as current performance.
 
 Model-specific compatibility and memory requirements vary. The engine includes
 Qwen3.5/3.6/3.8, Qwen4 and Flash-Next, Ternary Bonsai 2/2.5, Gemma 4, Flint,
-DeepSeek-V4.1-Flash, Hy4-Flash, Edge0 and Inkling 2. Not all models fit in 24 GB
+DeepSeek-V4.1-Flash, Hy4-Flash, Edge0, Inkling 2 and Muse-Glimmer 1.5. Not all models fit in 24 GB
 or have been tested by this fork. Use supported converted native artifacts.
 
 [All model artifacts and upstream details](docs/archive/README-2026-12-05.md#supported-models) ·

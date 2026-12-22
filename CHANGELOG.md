@@ -2,7 +2,14 @@
 
 Release dates and links refer to published GitHub releases. See [latest stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest); historical entries do not imply current performance or GPU qualification. See [all releases](https://github.com/spk-c/ninfer-all-rtx4090/releases).
 
-## Unreleased — RTX 4090 v0.1.25 candidate
+## [v0.1.26](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26) - 2026-12-23
+
+- Native Muse-Glimmer 1.5 30B in the same executable as Qwen4; DFlash2, vision, INT8 KV, streaming and tool calling with compatible artifacts.
+- Real 199,651-token retrieval smoke test on the source build; official Windows CUDA 13.4 archive passed both Muse and Qwen4 short inference tests. Four release variants verified by hosted CI.
+
+[Model guide and qualification](docs/muse-glimmer.md).
+
+## v0.1.25 development notes
 
 - Backport RAM n-gram row prefetch, automatically selected only for the qualified Windows RTX 4090-class Qwen4-35B-A3B host-expert INT8 KV DFlash2 profile. Explicit opt-out remains available.
 - Use the WDDM local-memory budget as an additional limit for expert delivery when available.

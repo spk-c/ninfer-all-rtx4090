@@ -4,7 +4,7 @@ Start with the [project README](../README.md) to download an artifact and run th
 the Docker image or from a build. The executables' `--help` output is the exact source for option
 spelling and defaults.
 
-[Latest stable download](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) | [v0.1.22 release scope](releases/rtx4090-v0.1.22.md) | [Changelog](../CHANGELOG.md) · [Measured v0.1.20 RTX 4090 profile](performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md) · [Benchmark index](../BENCHMARKS.md).
+[Latest stable download](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest) | [v0.1.26 release scope](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26) | [Changelog](../CHANGELOG.md) · [Measured v0.1.20 RTX 4090 profile](performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md) · [Benchmark index](../BENCHMARKS.md).
 
 ## RTX 4090 practical guides
 
@@ -33,6 +33,7 @@ spelling and defaults.
 | [Native Flash-Next with DFlash2](flash-next-native-dflash2.md) | GGUF text and NVIDIA FP8 PLE sources, explicit operand-preservation choices, Q8PLE and DFlash2 attachment |
 | [Edge0](edge0.md) | Edge0-145B and Edge0-120B, latent-MoE models on the Flash-Next skeleton: converting the release folders, placements, tensor parallelism by groups, what differs from Flash-Next |
 | [Qwen4-35B-A3B](qwen4-35b-a3b.md) | the Flash-Next architecture at hidden 2048 with 256 experts of width 512: the published conversions of Unsloth's GGUFs and their n-gram tables, the release's geometry, converting from GGUF or safetensors, running, what differs from Flash-Next, the checks on the release and on a synthetic checkpoint, the tensor-core gate for eight query heads a KV head |
+| [Muse-Glimmer 1.5 30B](muse-glimmer.md) | native v4 artifacts, DFlash2, vision, 204,800 context and RTX 4090 qualification |
 | [Dense Qwen4](qwen4-dense.md) | `Qwen4ForCausalLM`, the Flash-Next blocks with a SwiGLU MLP: the geometry it accepts, converting a safetensors checkpoint, one GPU, pipeline stages and tensor parallelism, and the checks on a synthetic checkpoint (no release is public) |
 | [Gemma 4 26B-A4B and 31B](gemma4.md) | converting Google's QAT GGUF releases with their MTP assistants and vision tower, what runs, speculative decoding, images and video, the defaults, measurements against llama.cpp and the numerical checks |
 | [Flint](flint.md) | converting a GGUF of Recursive's Flint, what runs, reasoning and GLM-4.7 tool calls, expert residency, measurements against llama.cpp and the numerical checks |
