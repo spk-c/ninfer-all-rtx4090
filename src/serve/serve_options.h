@@ -74,6 +74,8 @@ struct ServeOptions {
     std::uint32_t prefill_stall_budget_ms   = 0;
     // `--prefill-stall-budget-ms round`; unset follows the request count (EngineOptions).
     std::optional<bool> prefill_stall_round_budget;
+    bool fast_prefill = false;
+    std::uint32_t kv_page_budget_mib = 0;
     bool fast_prefill_kernel           = false;
     std::filesystem::path context_cost_presets;
     std::string device_profile = "auto";

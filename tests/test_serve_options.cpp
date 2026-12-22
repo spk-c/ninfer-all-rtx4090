@@ -2544,6 +2544,23 @@ int main() {
         failures += check(resolve_prompt_semantics(request, defaults).lora->empty(),
                           "an empty lora list was refused on a server without adapters");
     }
+    {
+        const auto muse = parse({"ninfer-serve", "model.ninfer", "--spec", "dflash2",
+            "--draft-tokens", "7", "--kv-dtype", "sk4v2", "--kv-page-budget", "4096",
+            "--no-draft-probes", "--draft-min-joint-p", "0.5", "--fast-prefill"});
+        const auto engine = make_engine_options(muse);
+        failures += check(engine.kv_cache == ninfer::KvCacheStorage::SealedK4V2 &&
+            engine.kv_page_budget_mib == 4096 && engine.fast_prefill &&
+            !engine.speculative.draft_probes &&
+            engine.speculative.draft_min_joint_p == 0.5F,
+            "Muse server options did not reach the engine");
+        bool rejected = false;
+        try {
+            (void)parse({"ninfer-serve", "model.ninfer", "--spec", "dflash2",
+                "--draft-tokens", "7", "--draft-tree", "16", "--draft-min-p", "0.5"});
+        } catch (const std::invalid_argument&) { rejected = true; }
+        failures += check(rejected, "Muse tree accepted a mutually exclusive probability floor");
+    }
     failures += launch_configuration_tests();
 
     return failures == 0 ? 0 : 1;

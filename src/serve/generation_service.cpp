@@ -309,6 +309,8 @@ ninfer::EngineOptions make_engine_options(const ServeOptions& options) {
     engine_options.decode_rounds_per_prefill = options.decode_rounds_per_prefill;
     engine_options.prefill_stall_budget_ms   = options.prefill_stall_budget_ms;
     engine_options.prefill_stall_round_budget = options.prefill_stall_round_budget;
+    engine_options.fast_prefill = options.fast_prefill;
+    engine_options.kv_page_budget_mib = options.kv_page_budget_mib;
     engine_options.fast_prefill_kernel      = options.fast_prefill_kernel;
     engine_options.kv_cache                 = options.kv_cache;
     engine_options.kv_cache_automatic       = options.kv_cache_automatic;

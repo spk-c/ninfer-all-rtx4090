@@ -266,7 +266,7 @@ bool parse_muse_calls(std::string_view body, std::string_view forced,
             at = end + kMuseParameterClose.size();
         }
         for (std::size_t i = 0; i < keys.size(); ++i) { arguments[i].first = keys[i]; }
-        calls.push_back(normalize_untyped_tool_call(name, arguments, contract, diagnostics));
+        calls.push_back(normalize_untyped_tool_call(declared_tool_name(name, contract), arguments, contract, diagnostics));
     }
     if (calls.empty()) { return false; }
     for (auto& call : calls) { out.push_back(std::move(call)); }

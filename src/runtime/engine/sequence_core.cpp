@@ -417,7 +417,7 @@ struct SequenceCore<Instance>::Impl {
                 Instance::family, i.model->info().artifact_id, kv_cache, executor->image_bytes(0),
                 executor->image_bytes(1),
                 i.draft_identity(),
-                cache.host_cache_sharing.value());
+                cache.host_cache_sharing);
             store.configure(
                 context_image_store_options(cache, budget, budget, profile, device,
                                             [executor](std::uint32_t position) {

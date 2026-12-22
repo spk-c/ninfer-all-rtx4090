@@ -174,8 +174,17 @@ EngineOptions with_family_attention(EngineOptions options) {
                                        runtime::is_hy4_flash_artifact(options.artifact_path))) {
         options.kv_cache = KvCacheStorage::BFloat16;
     }
-    if (options.kv_cache == KvCacheStorage::Mxfp8 && !inkling2) {
-        throw std::invalid_argument("--kv-dtype mxfp8 applies to Inkling2ForCausalLM artifacts");
+    const bool muse = runtime::is_muse_glimmer_artifact(options.artifact_path);
+    if (!muse && (options.fast_prefill || options.kv_page_budget_mib ||
+        options.speculative.draft_tree || options.speculative.draft_gemv_order ||
+        !options.speculative.draft_probes || options.speculative.draft_min_joint_p ||
+        options.kv_cache == KvCacheStorage::SealedK4V4 ||
+        options.kv_cache == KvCacheStorage::SealedK4V2 ||
+        options.kv_cache == KvCacheStorage::SealedK2V2)) {
+        throw std::invalid_argument("Muse-specific prefill, draft and sealed KV options require a Muse Glimmer artifact");
+    }
+    if (options.kv_cache == KvCacheStorage::Mxfp8 && !inkling2 && !muse) {
+        throw std::invalid_argument("--kv-dtype mxfp8 applies to Inkling2ForCausalLM and Muse Glimmer artifacts");
     }
     // Only Inkling 2 runs layers more than once a token.
     if (options.loop_kv != LoopKvCache::PerPass && !inkling2) {
@@ -850,8 +859,8 @@ public:
         auto constructed  = runtime::construct_model(options, device);
         // construct_model returns the resolved options for this instance. Anything the model had
         // to derive (the single host RAM budget's Host split and long-anchor count) is only known
-        // after planning, so the Engine adopts the resolved copy here — before the core that
-        // sizes its admission capacity from it exists — and reports it through options().
+        // after planning, so the Engine adopts the resolved copy here Ã¢â‚¬â€ before the core that
+        // sizes its admission capacity from it exists Ã¢â‚¬â€ and reports it through options().
         options             = std::move(constructed.options);
         active            = std::move(constructed.instance);
         load              = std::move(constructed.load);

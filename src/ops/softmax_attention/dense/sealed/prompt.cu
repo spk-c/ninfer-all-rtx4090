@@ -537,9 +537,6 @@ void with_stages(Body&& body) {
     if constexpr (kBuildTuring) {
         if (tier == DeviceTier::Turing) { return body.template operator()<1>(); }
     }
-    if constexpr (kBuildPascal) {
-        if (tier == DeviceTier::Pascal) { return body.template operator()<0>(); }
-    }
     body.template operator()<2>();
 }
 

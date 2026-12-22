@@ -33,3 +33,10 @@ Remaining:
 
 Local logs: work/muse-native-compile4.log, muse-native-compile5.log,
 muse-native-full.log.
+
+## Follow-up native patch
+
+- Targeted fix6: 11/11 steps incl. all 9 failed translation units, no compiler errors.
+- Added Muse-specific server CLI options and validation, avoiding silent use on other families.
+- Added Muse kernel, vision, frontend and artifact geometry tests; not run yet.
+- Logs: work/muse-native-fix6.log and muse-native-full2.log.

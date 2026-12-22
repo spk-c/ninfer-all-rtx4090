@@ -913,6 +913,17 @@ void recover_tool_calls(std::string_view region, std::size_t max_name_length,
 
 } // namespace
 
+std::string_view declared_tool_name(std::string_view name, const ToolCallOutputContract& contract) {
+    if (find_tool_contract(contract, name) != nullptr) { return name; }
+    const std::size_t first = name.find('.');
+    if (first == std::string_view::npos) { return name; }
+    const Contract::Tool* head = find_tool_contract(contract, name.substr(0, first));
+    const Contract::Tool* tail = find_tool_contract(contract, name.substr(name.rfind('.') + 1));
+    if (head != nullptr && tail != nullptr && head != tail) { return name; }
+    const Contract::Tool* tool = tail != nullptr ? tail : head;
+    return tool != nullptr ? std::string_view(tool->name) : name;
+}
+
 GeneratedToolCall normalize_untyped_tool_call(
     std::string_view name, std::span<const std::pair<std::string_view, std::string_view>> arguments,
     const ToolCallOutputContract& contract, ToolCallParseDiagnostics& diagnostics) {
