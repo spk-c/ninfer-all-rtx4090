@@ -37,3 +37,12 @@ muse-native-full.log.
 - Added Muse-specific server CLI options and validation, avoiding silent use on other families.
 - Added Muse kernel, vision, frontend and artifact geometry tests; not run yet.
 - Logs: work/muse-native-fix6.log and muse-native-full2.log.
+
+## Shared frontend and NVFP4 follow-up
+
+- Full native build 2 reached the final server link; the missing symbols were Muse media-cell geometry and NVFP4 row decode. The Muse frontend test also exposed an absent Muse chat dialect.
+- Ported Muse ATEM chat/rendering, tokenization, output routing, image/video processing and prompt layout, retaining existing Inkling and Qwen branches; added grouped video sampling and optional per-frame transform.
+- Ported NVFP4 row decode while retaining the existing Ampere/Ada linear dispatch. The targeted NVFP4 CUDA object, Muse frontend test object, chat template, output session, frontend and tokenizer compiled.
+- Fixed five remaining source-level integration issues in media preprocessing and layout. The full3 build compiled the formerly failing processor, prompt layout and decoder objects; final executable and runtime tests pending.
+- Both converted IQ4_XS Muse v4 artifacts are on the RTX 4090 test host. Do not mark the port stable until actual inference and Qwen4 regression qualification.
+- Current build log: work/muse-native-full3.log (427 incremental steps including ninfer_tests).
