@@ -835,7 +835,7 @@ struct KeyedCodec {
         return true;
     }
 
-    static ContextImageIdentity identity(const KeyedHeader& header) { return {header.key, 0}; }
+    static ninfer::runtime::ContextImageIdentity identity(const KeyedHeader& header) { return {header.key, 0}; }
 };
 
 using KeyedStore = ContextImageStore<KeyedHeader, KeyedCodec>;
