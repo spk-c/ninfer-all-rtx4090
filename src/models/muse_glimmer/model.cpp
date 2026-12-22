@@ -21,7 +21,12 @@ namespace {
 
 using qwen3_5::loading::Bindings;
 using qwen3_5::loading::ParameterPiece;
-using qwen3_5::stored_as_gguf;
+bool stored_as_gguf(const artifact::Reader& reader, const std::string& name) {
+    const auto& bindings = reader.directory().bindings;
+    const auto found = bindings.find(name);
+    return found != bindings.end() && !found->second.parts.empty() &&
+           is_gguf(reader.geometry(found->second.parts.front().object).format);
+}
 using Range = std::pair<std::uint64_t, std::uint64_t>;
 
 ParameterPiece rows_of(std::vector<Range> ranges) {

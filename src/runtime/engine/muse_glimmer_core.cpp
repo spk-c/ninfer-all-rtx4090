@@ -12,7 +12,7 @@
 #include "runtime/engine/cuda_graph_mode.h"
 #include "runtime/engine/diagnostics.h"
 #include "runtime/engine/model_instance.h"
-#include "runtime/engine/weight_values.h"
+
 
 #include <algorithm>
 #include <chrono>
@@ -67,7 +67,7 @@ ConstructedMuseGlimmer construct_muse_glimmer(const EngineOptions& options, Devi
         options.expert_placement != ExpertPlacement::Contiguous || hybrid.dma_share ||
         hybrid.cpu_threads != 0 || !hybrid.routing_profile.empty() ||
         !hybrid.record_profile.empty() || hybrid.mapped_misses || hybrid.tail_skip_rank != 0 ||
-        hybrid.prefill_buffers != 0 || hybrid.adaptive_cache || hybrid.experts_per_token ||
+        hybrid.prefill_buffers != 0 || hybrid.adaptive_cache ||
         hybrid.route_bias != 0 || options.expert_cache_bytes.has_value()) {
         throw std::invalid_argument("Muse Glimmer is dense: it takes no expert options");
     }
@@ -124,7 +124,7 @@ ConstructedMuseGlimmer construct_muse_glimmer(const EngineOptions& options, Devi
         throw std::invalid_argument("--draft-tree requires one GPU and unsealed F16 KV");
     }
     StartupPhaseScope inspect(options.startup_observer, StartupPhase::ArtifactInspect);
-    const artifact::Reader reader(options.artifact_path, {}, weight_values(options));
+    const artifact::Reader reader(options.artifact_path);
     inspect.complete();
     if (!options.lora_adapters.empty() && mg::has_ablation(reader)) {
         throw std::invalid_argument(
@@ -242,7 +242,7 @@ ConstructedMuseGlimmer construct_muse_glimmer(const EngineOptions& options, Devi
         instance->default_lora_key =
             models::qwen3_5::lora_identity(*steering, instance->default_lora);
     }
-    executor.image_blocks  = options.context_cache.host_cache_sharing.value();
+    executor.image_blocks  = options.context_cache.host_cache_sharing;
     executor.max_context   = options.max_context;
     executor.sequences     = std::clamp<std::uint32_t>(options.max_concurrency, 1, kMaximumConcurrency);
     executor.cuda_graphs   = resolve_cuda_graphs(options, false);

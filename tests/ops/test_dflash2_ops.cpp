@@ -523,6 +523,8 @@ int main() {
         failures += run_topk(248320, 248077, 56, false, 502U, true);
         failures += run_topk(248320, 248077, 7, false, 504U, true, true);
         failures += run_topk(16, 16, 3, true, 503U, true);
+        // Muse Glimmer: padded output rows must never become selected token IDs.
+        failures += run_topk(202112, 202048, 15, true, 505U, false);
         failures += run_gguf_drafter_projections(5);
         failures += run_gguf_drafter_projections(12);
         for (const int steps : {3, 7}) {

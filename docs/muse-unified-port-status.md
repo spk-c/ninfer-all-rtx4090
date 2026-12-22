@@ -1,24 +1,35 @@
 # Unified Muse runtime port - work in progress
 
-This branch is NOT a release candidate. It contains the upstream Muse model and
-SequenceCore implementation, connected to the existing engine dispatch without
-replacing Qwen4's executor. CMake configuration succeeds; the native objects do
-not yet compile. The converter-only parent passed 571 Python tests (2 skipped).
+Not a release candidate. The existing stable tag and production worktree remain
+untouched. The goal is the existing ninfer-serve.exe, not a second runtime.
 
-Source upstream: e660560525a74ac04f491202f208b58a817c48e3.
-Local compiler diagnostics: work/muse-native-compile.log.
+Upstream reference: e660560525a74ac04f491202f208b58a817c48e3.
 
-Remaining compatibility work:
-- Port DFlash2 head padding (including all geometry and allocation consumers).
-- Add GGUF format detection and row-block numeric layouts to the C++ schema,
-  keeping existing v3/v4 model semantics.
-- Reconcile VisionEmbeddings and Muse ATEM frontend/processor without removing
-  fork-specific reasoning-loop logic.
-- Reconcile SequenceCore context-image, LoRA, sealed-KV and paged-cache APIs
-  with the fork's existing cache, memory and scheduling behavior.
-- Compile and link the existing ninfer-serve target, NOT a second server.
-- Run smoke tests on Muse and existing Qwen4 artifacts, vision, streaming,
-  tool calls, DFlash2, 204800-token configuration; then measure regressions.
-- Only after qualification, merge and create the next stable release.
+Verified so far:
+- Converter parent: 571 Python tests passed, 2 skipped.
+- v4 prerequisite branch: complete Windows ninfer-serve.exe build (1355 steps).
+- Native MSVC object compilation: Muse config, model, executor, KV format,
+  MuseGlimmerCore, engine dispatch, DFlash2 drafter and DSpine runtime.
+- Native SequenceCore initially failed on missing context store APIs; those
+  APIs were added and a full native build is running. Final link unverified.
+- Added unexecuted tests for padded DFlash2 logits and context image identity.
 
-The existing stable tag and production worktree are unaffected.
+Ported dependencies: DFlash2 padded heads and opt-in proposal trees; coupled
+candidate selection while leaving fork-specific tiled top-k untouched; Muse
+vision cache identity; sealed KV kernels; GGUF sliding attention span; shared
+context-cache identity and session record integration. All need runtime and
+regression qualification.
+
+Remaining:
+- Finish full build, address CUDA and link errors.
+- Complete fractional Q4/RowBlocks artifact and linear kernel support; QType
+  IDs are reserved only, not registered in the C++ artifact parser. Do not
+  advertise fractional Q4 as supported yet. First target is the IQ4_XS file.
+- Review context-cache sharing/LoRA isolation and run added regressions.
+- Integrate/verify server CLI and ATEM frontend, test actual Muse v4 artifact
+  including DFlash2, streaming, tool calls, vision and 204800-token config.
+- Run same build on existing Qwen4 model and measure regression.
+- Merge and release only after successful qualification.
+
+Local logs: work/muse-native-compile4.log, muse-native-compile5.log,
+muse-native-full.log.

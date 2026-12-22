@@ -27,6 +27,9 @@ struct FlashAttentionArgs {
     std::int64_t row_bytes   = 0;
     std::int64_t head_bytes  = 0;
     int slots                = 0; // a whole number of 256
+    // -1 preserves the pre-existing callers' full-cache mask semantics.
+    int first_position = -1;
+    int window = 0;
     // F16 [tokens][mask_row_halves]: added to the scores, -inf where a slot is not visible.
     const void* mask             = nullptr;
     std::int64_t mask_row_halves = 0;

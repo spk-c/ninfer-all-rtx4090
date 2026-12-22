@@ -66,6 +66,9 @@ enum class QType : std::uint16_t {
     // OCP MXFP8 (RowSplit): E4M3FN codes (one byte per element) with one E8M0 exponent scale byte
     // per 32 columns.
     MXFP8 = 35,
+    // Reserved Muse format IDs; artifact binding must explicitly register these formats.
+    FRACTIONAL_Q4_G256 = 38,
+    FRACTIONAL_Q4_G256_MMA = 39,
 };
 
 [[nodiscard]] constexpr bool is_gguf(QType format) {

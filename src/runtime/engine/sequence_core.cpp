@@ -45,7 +45,7 @@
 #include "runtime/engine/score_window.h"
 #include "runtime/engine/cuda_graph_mode.h"
 #include "runtime/engine/model_instance.h"
-#include "runtime/engine/weight_values.h"
+
 #include "text/structured_output.h"
 
 #include <cuda_bf16.h>
@@ -1039,7 +1039,7 @@ struct SequenceCore<Instance>::Impl {
             [&](std::span<std::byte* const> pages, std::size_t page_bytes, std::size_t first) {
                 return executor.save_image(s, at, pages, page_bytes, first);
             },
-            ImageAdmission::BestEffort, state_identity(s, at));
+            state_identity(s, at));
         if (!bytes) { return; }
         std::lock_guard lock(stats_mutex);
         stats.state_d2h_count += 1;
@@ -3363,10 +3363,6 @@ SequenceCore<Instance>::make_request(GroupMember& member, std::optional<std::uin
     if (!options.execution.bad_words.empty() && !impl_->structured_output) {
         throw std::invalid_argument("bad_words require an Engine started with structured_output");
     }
-    if (!options.execution.banned_scripts.empty() && !impl_->structured_output) {
-        throw std::invalid_argument(
-            "banned_scripts require an Engine started with structured_output");
-    }
     if (pending_deadline == Clock::time_point{}) {
         pending_deadline = submitted + impl_->pending_timeout;
     }
@@ -3475,8 +3471,7 @@ SequenceCore<Instance>::make_request(GroupMember& member, std::optional<std::uin
         impl_->instance.frontend.thinking_control_token_count());
     request->output = impl_->instance.frontend.make_output_session(
         prompt, options.stop, options.output, options.execution.thinking,
-        options.execution.structured_output, options.execution.bad_words,
-        options.execution.banned_scripts);
+        options.execution.structured_output, options.execution.bad_words);
     // Strict tool arguments bring a grammar without a structured final format.
     if (request->output.grammar_state() && !impl_->structured_output) {
         throw std::invalid_argument(
@@ -3600,7 +3595,7 @@ MemorySummary SequenceCore<Instance>::memory_summary() const {
     // A DSpine drafter's weights load beside the model's on its first device.
     const std::uint64_t drafter_weights = impl_->instance.draft_bytes();
     const auto device_memory = [&](std::size_t rank, const auto& local) {
-        const auto weights = stats.device_bytes(rank) + (rank == 0 ? drafter_weights : 0);
+        const auto weights = (rank < stats.device_capacity_by_rank.size() ? stats.device_capacity_by_rank[rank] : (rank == 0 ? stats.device_capacity_bytes : 0)) + (rank == 0 ? drafter_weights : 0);
         return DeviceMemorySummary{
             .device = impl_->device.rank(rank).device,
             .weights = arena(weights),

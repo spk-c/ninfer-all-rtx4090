@@ -221,6 +221,10 @@ SessionSlotRecord save_slot_record(Impl& impl, std::uint32_t slot, std::string_v
     // The session's images in the store: its checkpoint (the anchor) and its end.
     impl.retire(slot);
     const std::vector<ContextMediaMark> media = session_slots::media_of(held);
+    ContextImageIdentity identity{};
+    if constexpr (requires { impl.state_identity(slot, nullptr); }) {
+        identity = impl.state_identity(slot, nullptr);
+    }
     impl.store.trim(impl.lineages[slot], executor.take_image_floor(slot));
     (void)impl.store.put(
         held.fed, media, PrefixReusePath::PrivateEndpoint, executor.position(slot),
@@ -231,17 +235,21 @@ SessionSlotRecord save_slot_record(Impl& impl, std::uint32_t slot, std::string_v
             } else {
                 return executor.save_image(slot, nullptr, pages, page_bytes, first);
             }
-        });
+        }, identity);
     SessionSlotRecord out;
     const auto& anchor = held.anchor;
     if (!anchor.empty() && anchor.size() < held.fed.size() &&
         std::equal(anchor.begin(), anchor.end(), held.fed.begin())) {
         const std::vector<ContextMediaMark> anchor_media = session_slots::anchor_media_of(held);
-        if (impl.store.index(anchor, anchor_media)) {
-            out.bytes = impl.store.record(anchor, anchor_media);
+        auto anchor_identity = identity;
+        if constexpr (requires { impl.state_identity(slot, &held.snapshot); }) {
+            anchor_identity = impl.state_identity(slot, &held.snapshot);
+        }
+        if (impl.store.index(anchor, anchor_media, anchor_identity)) {
+            out.bytes = impl.store.record(anchor, anchor_media, anchor_identity);
         }
     }
-    const std::vector<std::uint8_t> end = impl.store.record(held.fed, media);
+    const std::vector<std::uint8_t> end = impl.store.record(held.fed, media, identity);
     out.bytes.insert(out.bytes.end(), end.begin(), end.end());
     out.tokens         = static_cast<std::uint32_t>(held.fed.size());
     out.session_digest = session_digest(held.fed);
@@ -264,7 +272,14 @@ std::pair<std::uint32_t, std::string> restore_slot_record(Impl& impl, std::uint3
         const std::size_t at = impl.store.adopt(record);
         tokens               = impl.store.images()[at].tokens;
         media                = impl.store.images()[at].media;
-        if (!impl.resume_stored(slot, tokens, media)) {
+        bool resumed;
+        if constexpr (requires { impl.resume_stored(slot, tokens, media, ContextImageIdentity{}); }) {
+            resumed = impl.resume_stored(slot, tokens, media,
+                impl.store.identity_of(impl.store.images()[at].header));
+        } else {
+            resumed = impl.resume_stored(slot, tokens, media);
+        }
+        if (!resumed) {
             throw std::invalid_argument("the context cache could not load the session");
         }
     } catch (...) {
@@ -287,6 +302,22 @@ std::uint32_t erase_slot_session(Impl& impl, std::uint32_t slot, std::string_vie
     impl.clear_session(slot);
     publish_slot_states(impl);
     return tokens;
+}
+
+// Forgets every earlier prompt: the sequences' sessions and the store's images, their files too; on
+// the worker.
+template <class Impl>
+void clear_context_cache(Impl& impl) {
+    const auto count = static_cast<std::uint32_t>(impl.slots.size());
+    for (std::uint32_t slot = 0; slot < count; ++slot) {
+        if (impl.slots[slot].request) {
+            throw RequestError(RequestErrorKind::Overloaded,
+                               "the context cache is in use by a running request");
+        }
+    }
+    for (std::uint32_t slot = 0; slot < count; ++slot) { impl.clear_session(slot); }
+    impl.store.drop_if([](const auto&) { return true; });
+    publish_slot_states(impl);
 }
 
 } // namespace ninfer::runtime
