@@ -46,3 +46,13 @@ muse-native-full.log.
 - Fixed five remaining source-level integration issues in media preprocessing and layout. The full3 build compiled the formerly failing processor, prompt layout and decoder objects; final executable and runtime tests pending.
 - Both converted IQ4_XS Muse v4 artifacts are on the RTX 4090 test host. Do not mark the port stable until actual inference and Qwen4 regression qualification.
 - Current build log: work/muse-native-full3.log (427 incremental steps including ninfer_tests).
+
+## Windows RTX 4090 integration qualification (2026-12-22)
+
+- Unified server and test bundle fully linked (MSVC 14.44 / CUDA 13.4, sm89).
+- Six focused tests passed: artifact reader, context image store, serve options, Muse frontend, Muse CUDA kernels and Muse vision kernels.
+- Fixed Jinja sameas/unique and ATEM grammar; FP8 row scales now allocate storage at head dimension 128. Existing nine C++ frontend/config tests passed, and the Python chat-template comparison passed on Python 3.11 (six tests).
+- Host embedding placement enabled for Muse, including automatic host selection by the existing model suitability check.
+- Muse real load reached 19.3 GiB of weights, then failed on the old packed vision attention geometry. Packed dense attention now supports 64, 72, 96 and 128 dimensions; the independent FP64 oracle suite reports PASS (including Muse interleaved/windowed shape).
+- Real-model smoke tests are queued: Muse 32K, Swift Qwen4 32K, Muse configured 204800. No stable release until verified.
+- Test logs under work: muse-native-full8.log, muse-native-ctest8.log, muse-frontend-regression.log, muse-template-python311.log, muse-packed-oracle.log.
