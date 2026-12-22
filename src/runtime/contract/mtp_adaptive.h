@@ -917,4 +917,217 @@ private:
     double plain_seconds_  = 0.0;
 };
 
+class MuseSpeculationGate final {
+public:
+    void reset() noexcept { *this = MuseSpeculationGate{}; }
+
+    // Whether the next step runs a round (else a plain decode step).
+    [[nodiscard]] bool speculates() const noexcept { return speculating_ != probing_; }
+
+    // A finished step of the mode speculates() named: the tokens it committed and its seconds.
+    void observe(std::uint32_t tokens, double seconds) noexcept {
+        if (!(seconds > 0.0)) { return; }
+        observed_ = true;
+        if (!probing_) {
+            if (steps_ >= kWarmSteps) {
+                run_tokens_  = run_tokens_ * (1.0 - kAlpha) + tokens;
+                run_seconds_ = run_seconds_ * (1.0 - kAlpha) + seconds;
+            }
+            if (++steps_ >= run_steps_ && run_seconds_ > 0.0) {
+                if (confirming_) {
+                    confirming_ = false;
+                    steps_      = kWarmSteps;
+                    run_steps_  = kRunSteps;
+                    if (plain_tokens_ / plain_seconds_ >
+                        run_tokens_ / run_seconds_ * (1.0 + kMargin)) {
+                        speculating_ = false;
+                        ++switches_;
+                        run_tokens_  = plain_tokens_;
+                        run_seconds_ = plain_seconds_;
+                    }
+                    return;
+                }
+                if (speculating_ && plain_seconds_ > 0.0 &&
+                    run_tokens_ / run_seconds_ >
+                        plain_tokens_ / plain_seconds_ * (1.0 + kLead)) {
+                    steps_ = kWarmSteps;
+                    return;
+                }
+                probing_       = true;
+                steps_         = 0;
+                probe_tokens_  = 0.0;
+                probe_seconds_ = 0.0;
+            }
+            return;
+        }
+        if (steps_ >= kWarmSteps) {
+            probe_tokens_ += tokens;
+            probe_seconds_ += seconds;
+        }
+        const std::uint32_t probe = speculating_ ? kPlainProbe : kRoundProbe;
+        if (++steps_ < kWarmSteps + probe) { return; }
+        probing_ = false;
+        steps_   = 0;
+        // The plain rate: the probe's while speculating, else the plain run's.
+        plain_tokens_  = speculating_ ? probe_tokens_ : run_tokens_;
+        plain_seconds_ = speculating_ ? probe_seconds_ : run_seconds_;
+        if (probe_tokens_ / probe_seconds_ > run_tokens_ / run_seconds_ * (1.0 + kMargin)) {
+            if (speculating_ &&
+                probe_tokens_ / probe_seconds_ < run_tokens_ / run_seconds_ * (1.0 + kFar)) {
+                // Plain steps beat the run's rounds narrowly: rounds timed afresh decide.
+                confirming_  = true;
+                run_tokens_  = 0.0;
+                run_seconds_ = 0.0;
+                run_steps_   = kWarmSteps + kRoundProbe;
+                return;
+            }
+            speculating_ = !speculating_;
+            ++switches_;
+            // The probe measured the mode that now runs, so its first steps count.
+            run_tokens_  = probe_tokens_;
+            run_seconds_ = probe_seconds_;
+            steps_       = kWarmSteps;
+            run_steps_   = kRunSteps;
+        } else if (probe_tokens_ / probe_seconds_ < run_tokens_ / run_seconds_ * (1.0 - kFar)) {
+            run_steps_ = std::min(4U * run_steps_, kLongestFarRun);
+        } else {
+            run_steps_ = std::min(2U * run_steps_, kLongestRun);
+        }
+    }
+
+    [[nodiscard]] std::uint32_t switches() const noexcept { return switches_; }
+
+    // Whether no step has been observed yet.
+    [[nodiscard]] bool fresh() const noexcept { return !observed_; }
+
+    // The mode its runs take, apart from probes.
+    [[nodiscard]] bool runs_rounds() const noexcept { return speculating_; }
+
+    // A gate no step has reached starts in the mode `rounds` names, probing the other one after a
+    // first run, of kRunSteps steps where the mode is `sure`.
+    void start(bool rounds, bool sure) noexcept {
+        if (observed_) { return; }
+        speculating_ = rounds;
+        run_steps_   = sure ? kRunSteps : kFirstRunSteps;
+    }
+
+    // Other text from here on: rounds run again, timed afresh, and probe plain steps after a run of
+    // kRunSteps steps, since a text's first rounds may keep fewer drafts than its later ones. The
+    // plain rate last measured stands, a plain run under way giving it; a probe under way ends.
+    void renew() noexcept {
+        if (!observed_) { return; }
+        if (!speculating_ && !probing_ && run_seconds_ > 0.0) {
+            plain_tokens_  = run_tokens_;
+            plain_seconds_ = run_seconds_;
+        }
+        speculating_ = true;
+        probing_     = false;
+        confirming_  = false;
+        steps_       = 0;
+        run_steps_   = kRunSteps;
+        run_tokens_  = 0.0;
+        run_seconds_ = 0.0;
+    }
+
+private:
+    static constexpr std::uint32_t kWarmSteps  = 1;
+    static constexpr std::uint32_t kFirstRunSteps = 16;
+    static constexpr std::uint32_t kRunSteps   = 64;
+    static constexpr std::uint32_t kLongestRun = 1024;
+    static constexpr std::uint32_t kLongestFarRun = 4096;
+    static constexpr std::uint32_t kPlainProbe = 4;
+    static constexpr std::uint32_t kRoundProbe = 8;
+    static constexpr double kAlpha             = 1.0 / 16.0;
+    static constexpr double kMargin            = 0.03;
+    static constexpr double kLead              = 0.10;
+    static constexpr double kFar               = 0.25;
+
+    bool speculating_      = true;
+    bool probing_          = false;
+    bool confirming_       = false; // rounds timed afresh after a plain probe that won
+    bool observed_         = false;
+    std::uint32_t steps_   = 0;
+    std::uint32_t switches_ = 0;
+    std::uint32_t run_steps_ = kFirstRunSteps;
+    double run_tokens_     = 0.0;
+    double run_seconds_    = 0.0;
+    double probe_tokens_   = 0.0;
+    double probe_seconds_  = 0.0;
+    double plain_tokens_   = 0.0;
+    double plain_seconds_  = 0.0;
+};
+
+// Whether a step of `rows` decoding requests (1 to kMaximumRows) runs a speculative
+// round or a plain batched step: a MuseSpeculationGate for each count of requests, timed only on steps
+// that ran every one of those requests and nothing else. Each row's drafts cost a verification
+// column, and how a card's rounds grow with columns sets the count from which plain steps commit
+// tokens faster; the gates find it on the card that runs. Their measurements outlive requests. A
+// round gains less over plain steps the more rows it verifies, so a count no step has reached yet
+// starts in plain steps where a smaller count runs them and in rounds where a larger count runs
+// them, sure of either; else in the mode of the nearest count that has run (the smaller of two as
+// near), else in rounds. A lone request's rounds gain on plain steps by how far its own drafts
+// survive, which its text decides, so another lone request starts the gate of one request in
+// rounds again (MuseSpeculationGate::renew); counts of several requests average their texts and keep
+// their runs.
+class BatchSpeculationGate final {
+public:
+    static constexpr std::size_t kMaximumRows = 32;
+
+    // The request that a step of one request runs, by an identity no later request repeats; call it
+    // before speculates(1).
+    void lone(std::uint64_t request) noexcept {
+        if (request == lone_) { return; }
+        lone_ = request;
+        gates_[0].renew();
+    }
+
+    [[nodiscard]] bool speculates(std::size_t rows) const noexcept {
+        if (rows == 0 || rows > gates_.size()) { return true; }
+        const MuseSpeculationGate& gate = gates_[rows - 1U];
+        return gate.fresh() ? prior(rows).rounds : gate.speculates();
+    }
+
+    // A step that ran exactly `rows` requests in the mode speculates(rows) named.
+    void observe(std::size_t rows, std::uint32_t tokens, double seconds) noexcept {
+        if (rows == 0 || rows > gates_.size()) { return; }
+        MuseSpeculationGate& gate = gates_[rows - 1U];
+        if (gate.fresh()) {
+            const Prior start = prior(rows);
+            gate.start(start.rounds, start.sure);
+        }
+        gate.observe(tokens, seconds);
+    }
+
+    [[nodiscard]] std::uint32_t switches(std::size_t rows) const noexcept {
+        return rows != 0 && rows <= gates_.size() ? gates_[rows - 1U].switches() : 0U;
+    }
+
+private:
+    struct Prior {
+        bool rounds = true;
+        bool sure   = false;
+    };
+
+    // The mode a count no step has reached starts in (see the class comment).
+    [[nodiscard]] Prior prior(std::size_t rows) const noexcept {
+        const std::size_t at = rows - 1U;
+        for (std::size_t r = 0; r < at; ++r) {
+            if (!gates_[r].fresh() && !gates_[r].runs_rounds()) { return {false, true}; }
+        }
+        for (std::size_t r = at + 1U; r < gates_.size(); ++r) {
+            if (!gates_[r].fresh() && gates_[r].runs_rounds()) { return {true, true}; }
+        }
+        for (std::size_t d = 1; d < gates_.size(); ++d) {
+            if (at >= d && !gates_[at - d].fresh()) { return {gates_[at - d].runs_rounds(), false}; }
+            if (at + d < gates_.size() && !gates_[at + d].fresh()) {
+                return {gates_[at + d].runs_rounds(), false};
+            }
+        }
+        return {};
+    }
+
+    std::array<MuseSpeculationGate, kMaximumRows> gates_{};
+    std::uint64_t lone_ = UINT64_MAX;
+};
+
 } // namespace ninfer::runtime

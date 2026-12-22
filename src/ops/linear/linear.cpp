@@ -8,6 +8,7 @@
 #include "ops/linear/gguf/gguf_linear.h"
 #include "ops/linear/nvfp4/nvfp4_dispatch.h"
 #include "ops/linear/q4/q4_dispatch.h"
+#include "ops/linear/q4/fractional.h"
 #include "ops/linear/q5/q5_dispatch.h"
 #include "ops/linear/q6/q6_dispatch.h"
 #include "ops/linear/q8/q8_dispatch.h"
@@ -98,6 +99,10 @@ bool sm70_route(const Tensor& x, const Weight& w, LinearPolicy policy,
 void dispatch_linear(const Tensor& x, const Weight& w, Tensor& out, LinearPolicy policy,
                      WorkspaceArena* workspace, cudaStream_t stream,
                      const void* vector_input = nullptr) {
+    if (is_fractional_q4(w.qtype)) {
+        detail::fractional_q4(x, w, out, policy, stream);
+        return;
+    }
     if (sm70_route(x, w, policy, workspace)) {
         detail::sm70::Destination all{nullptr, w.n, 0, 0, w.n, false};
         if (out.dtype == DType::FP32) {
@@ -213,6 +218,10 @@ std::size_t linear_workspace_capacity_bytes(QType qtype, std::int32_t output_row
         throw std::invalid_argument("linear workspace: invalid token interval");
     }
 
+    if (is_fractional_q4(qtype)) {
+        detail::validate_fractional_q4(output_rows, input_rows, policy);
+        return 0;
+    }
     if (is_gguf(qtype)) {
         const detail::GgufShape shape{qtype, output_rows, input_rows};
         return detail::gguf_project_workspace_bytes({&shape, 1}, min_tokens, max_tokens);
@@ -288,6 +297,8 @@ bool linear_writes_fp32(QType format) noexcept {
     case QType::T2_G128_FP16:
     case QType::FP8_E4M3FN_ROW_BF16:
     case QType::NVFP4:
+    case QType::FRACTIONAL_Q4_G256:
+    case QType::FRACTIONAL_Q4_G256_MMA:
         return true;
     default:
         return is_gguf(format);
@@ -311,6 +322,9 @@ LinearShareUnits linear_share_units(QType format) noexcept {
         return {32, detail::kT2RuntimeShapeK};
     case QType::FP8_E4M3FN_ROW_BF16:
         return detail::kFp8ShareUnits;
+    case QType::FRACTIONAL_Q4_G256:
+    case QType::FRACTIONAL_Q4_G256_MMA:
+        return {16, 256};
     case QType::NVFP4:
         return detail::kNvfp4ShareUnits;
     default:

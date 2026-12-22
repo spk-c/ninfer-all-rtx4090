@@ -66,7 +66,14 @@ enum class QType : std::uint16_t {
     // OCP MXFP8 (RowSplit): E4M3FN codes (one byte per element) with one E8M0 exponent scale byte
     // per 32 columns.
     MXFP8 = 35,
+    // Muse fractional Q4 blocks: 128 code bytes plus FP16 scale and offset.
+    FRACTIONAL_Q4_G256 = 38,
+    FRACTIONAL_Q4_G256_MMA = 39,
 };
+
+[[nodiscard]] constexpr bool is_fractional_q4(QType q) {
+    return q == QType::FRACTIONAL_Q4_G256 || q == QType::FRACTIONAL_Q4_G256_MMA;
+}
 
 [[nodiscard]] constexpr bool is_gguf(QType format) {
     return (format >= QType::GGUF_Q8_0 && format <= QType::GGUF_Q2_0) ||

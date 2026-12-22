@@ -25,7 +25,7 @@ inline constexpr const char* kHybridExpertHelp =
     "  --expert-cpu-threads N        CPU workers, 1..256 (default: one per physical core, at\n"
     "                                most half the CPUs)\n"
     "  --expert-profile FILE         fill the expert cache from recorded counts (default: the\n"
-    "                                built-in profile of the model family, where one exists)\n"
+    "                                embedded v4 counts, then the family profile if available)\n"
     "  --expert-profile-out FILE     record expert counts for this artifact after requests\n"
     "  --expert-mirror DIR           disk experts: DIR on a second drive holds copies of the\n"
     "                                artifact's files; reads alternate by 1 MiB stripe\n"

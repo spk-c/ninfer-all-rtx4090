@@ -471,6 +471,26 @@ std::vector<int> sample_indices(int total, double source_fps, double target_fps,
         }
         return indices;
     }
+    if (spacing == FrameSpacing::Groups) {
+        std::vector<int> indices;
+        if (total <= min_frames) {
+            for (int i = 0; i < total; ++i) { indices.push_back(i); }
+            return indices;
+        }
+        int count = static_cast<int>(static_cast<double>(total) * target_fps / source_fps);
+        count     = std::min({std::max(count, min_frames), max_frames, total});
+        count     = std::max(min_frames, count / min_frames * min_frames);
+        if (count == 1) { return {0}; }
+        // torch.linspace in float64: the first half from the start, the rest back from the end.
+        const double end  = static_cast<double>(total - 1);
+        const double step = end / static_cast<double>(count - 1);
+        indices.resize(static_cast<std::size_t>(count));
+        for (int i = 0; i < count; ++i) {
+            const double value = i < count / 2 ? step * i : end - step * (count - i - 1);
+            indices[static_cast<std::size_t>(i)] = static_cast<int>(value);
+        }
+        return indices;
+    }
     int count = static_cast<int>(static_cast<double>(total) / source_fps * target_fps);
     count     = std::min({std::max(count, min_frames), max_frames, total});
     std::vector<int> indices(static_cast<std::size_t>(count));
@@ -684,11 +704,12 @@ ImageInfo inspect_image(std::span<const std::uint8_t> bytes, const Policy& polic
 }
 
 VideoInfo inspect_video(std::span<const std::uint8_t> bytes, const Policy& policy,
-                        double target_fps, int min_frames, int max_frames, FrameSpacing spacing) {
+                        double target_fps, int min_frames, int max_frames, FrameSpacing spacing, int* planned_samples) {
     validate_input(bytes, policy);
     if (policy.checkpoint) { policy.checkpoint(); }
     VideoPlan plan =
         make_video_plan(bytes, policy, target_fps, min_frames, max_frames, spacing);
+    if (planned_samples) { *planned_samples = static_cast<int>(plan.indices.size()); }
     const VideoScan scan = scan_video(bytes, policy, plan, [](Decoder&, const AVFrame*, int) {});
     VideoInfo out;
     out.width          = scan.first_frame.width;
@@ -731,10 +752,11 @@ Image decode_image(std::span<const std::uint8_t> bytes, const Policy& policy) {
 }
 
 Video decode_video(std::span<const std::uint8_t> bytes, const Policy& policy, double target_fps,
-                   int min_frames, int max_frames, FrameSpacing spacing) {
+                   int min_frames, int max_frames, FrameSpacing spacing, const std::function<void(Image&)>& transform, int* planned_samples) {
     validate_input(bytes, policy);
     if (policy.checkpoint) { policy.checkpoint(); }
     VideoPlan plan = make_video_plan(bytes, policy, target_fps, min_frames, max_frames, spacing);
+    if (planned_samples) { *planned_samples = static_cast<int>(plan.indices.size()); }
     Video out;
     out.total_frames = plan.total_frames;
     out.fps          = plan.fps;
@@ -743,7 +765,9 @@ Video decode_video(std::span<const std::uint8_t> bytes, const Policy& policy, do
     out.frames.reserve(plan.indices.size());
     const VideoScan scan = scan_video(
         bytes, policy, plan, [&](Decoder& decoder, const AVFrame* frame, int orientation) {
-            out.frames.push_back(decoder.rgb(frame, orientation, true));
+            Image image = decoder.rgb(frame, orientation, true);
+            if (transform) { transform(image); }
+            out.frames.push_back(std::move(image));
         });
     out.width   = scan.first_frame.width;
     out.height  = scan.first_frame.height;

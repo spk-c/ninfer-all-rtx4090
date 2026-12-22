@@ -1,4 +1,4 @@
-"""Complete conversion from a configured logical model to a v3 file collection."""
+"""Complete conversion from a configured logical model to a NInfer file collection."""
 
 from __future__ import annotations
 
@@ -34,6 +34,7 @@ def convert(
     device: str = "cuda",
     rows_per_chunk: int = 512,
     max_file_bytes: int | None = None,
+    artifact_version: int = 3,
     progress: Callable[[int, int, WeightJob], None] | None = None,
 ) -> dict:
     path = Path(output)
@@ -103,6 +104,7 @@ def convert(
         metadata=metadata,
         provenance=provenance,
         max_file_bytes=max_file_bytes,
+        version=artifact_version,
     ) as writer:
         for object_id, data in model.resources.items():
             writer.write_object(object_id, data)
@@ -118,6 +120,7 @@ def convert(
                 ) from error
         for spec, data in prepared.auxiliaries:
             writer.write_object(spec.id, data)
+        report["artifact_version"] = writer.version
         report["artifact_id"] = writer.artifact_id.hex()
         report["files"] = [
             {

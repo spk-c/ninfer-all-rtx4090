@@ -16,6 +16,7 @@ from typing import Callable, Mapping
 import torch
 
 from tools.artifact.formats import (
+    ROW_BLOCK_FORMATS,
     GGUF_FORMATS,
     DirectFormat,
     QuantFormat,
@@ -332,6 +333,7 @@ def import_encoded(request: PrepareRequest) -> PreparedMethod:
         request.target.format not in ("nvfp4", "fp8_e4m3fn_row_bf16", "fp8_e4m3fn_row_fp16",
                                       "t2_g128_fp16", "q2_g64_fp16", "q8_g32_fp16", "mxfp8")
         and request.target.format not in GGUF_FORMATS
+        and request.target.format not in ROW_BLOCK_FORMATS
     ) or len(request.target.shape) != 2:
         raise ValueError("import_encoded requires a known encoded matrix target")
     _preflight(request, values=False)

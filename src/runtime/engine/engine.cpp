@@ -20,6 +20,7 @@
 #include "runtime/engine/model_instance.h"
 #include "runtime/engine/deepseek_v41_core.h"
 #include "runtime/engine/flint_core.h"
+#include "runtime/engine/muse_glimmer_core.h"
 #include "runtime/engine/hy4_flash_core.h"
 #include "runtime/engine/inkling2_core.h"
 #include "runtime/engine/gemma4_core.h"
@@ -53,7 +54,7 @@ namespace {
 // Gemma 4, Flint, DeepSeek-V4.1, Hy4-Flash, Inkling 2 and Flash-Next: families with a core of their
 // own, not the Qwen3.5 load and Program.
 bool own_family_artifact(const std::filesystem::path& path) {
-    return runtime::is_gemma4_artifact(path) || runtime::is_flint_artifact(path) ||
+    return runtime::is_gemma4_artifact(path) || runtime::is_flint_artifact(path) || runtime::is_muse_glimmer_artifact(path) ||
            runtime::is_deepseek_v41_artifact(path) || runtime::is_hy4_flash_artifact(path) ||
            runtime::is_inkling2_artifact(path) || runtime::is_qwen4_exp_artifact(path);
 }
@@ -92,7 +93,7 @@ EngineOptions with_family_context_cache(EngineOptions options) {
     return options;
 }
 
-// The host token embedding is a load placement of Qwen3.5 and of Flash-Next's family; the other
+// The host token embedding is a load placement of Qwen3.5, Flash-Next and Muse Glimmer; the other
 // families bind their own tables on the device, which `auto` selects for them and for Flash-Next.
 EngineOptions with_family_embedding(EngineOptions options) {
     if (options.embedding_residency == EmbeddingResidency::Device ||
@@ -100,13 +101,15 @@ EngineOptions with_family_embedding(EngineOptions options) {
         return options;
     }
     const bool flash_next = runtime::is_qwen4_exp_artifact(options.artifact_path);
+    const bool muse = runtime::is_muse_glimmer_artifact(options.artifact_path);
     if (options.embedding_residency == EmbeddingResidency::Host) {
-        if (flash_next) { return options; }
+        if (flash_next || muse) { return options; }
         throw std::invalid_argument(
             "--embedding-residency host applies to Qwen3_5ForCausalLM, Qwen3_5MoeForCausalLM "
-            "and Qwen3.8-Flash-Next's family");
+            "Qwen3.8-Flash-Next's family and Muse Glimmer");
     }
-    options.embedding_residency = EmbeddingResidency::Device;
+    options.embedding_residency = muse && runtime::muse_glimmer_host_embedding(options.artifact_path)
+                                      ? EmbeddingResidency::Host : EmbeddingResidency::Device;
     return options;
 }
 
@@ -168,12 +171,22 @@ EngineOptions with_family_attention(EngineOptions options) {
         options.kv_cache = KvCacheStorage::Mxfp8;
     }
     if (options.kv_cache_automatic && (runtime::is_flint_artifact(options.artifact_path) ||
+                                       runtime::is_muse_glimmer_artifact(options.artifact_path) ||
                                        runtime::is_deepseek_v41_artifact(options.artifact_path) ||
                                        runtime::is_hy4_flash_artifact(options.artifact_path))) {
         options.kv_cache = KvCacheStorage::BFloat16;
     }
-    if (options.kv_cache == KvCacheStorage::Mxfp8 && !inkling2) {
-        throw std::invalid_argument("--kv-dtype mxfp8 applies to Inkling2ForCausalLM artifacts");
+    const bool muse = runtime::is_muse_glimmer_artifact(options.artifact_path);
+    if (!muse && (options.fast_prefill || options.kv_page_budget_mib ||
+        options.speculative.draft_tree || options.speculative.draft_gemv_order ||
+        !options.speculative.draft_probes || options.speculative.draft_min_joint_p ||
+        options.kv_cache == KvCacheStorage::SealedK4V4 ||
+        options.kv_cache == KvCacheStorage::SealedK4V2 ||
+        options.kv_cache == KvCacheStorage::SealedK2V2)) {
+        throw std::invalid_argument("Muse-specific prefill, draft and sealed KV options require a Muse Glimmer artifact");
+    }
+    if (options.kv_cache == KvCacheStorage::Mxfp8 && !inkling2 && !muse) {
+        throw std::invalid_argument("--kv-dtype mxfp8 applies to Inkling2ForCausalLM and Muse Glimmer artifacts");
     }
     // Only Inkling 2 runs layers more than once a token.
     if (options.loop_kv != LoopKvCache::PerPass && !inkling2) {
@@ -285,6 +298,23 @@ EngineOptions with_family_speculation(EngineOptions options) {
         // proposes only where the sequence repeats itself.
         if (options.max_concurrency == 1 && speculative.lookup_ngram == 0) {
             speculative.lookup_ngram = SpeculativeOptions::kAutomaticLookupNgram;
+        }
+        return options;
+    }
+    if (runtime::is_muse_glimmer_artifact(options.artifact_path)) {
+        // Muse Glimmer drafts with the DFlash2 drafter its artifact carries while it serves one
+        // request at a time, and verifies a context lookup beside it; without the drafter it drafts
+        // by context lookup alone.
+        if (options.max_concurrency != 1) { return options; }
+        if (speculative.lookup_ngram == 0) {
+            speculative.lookup_ngram = SpeculativeOptions::kAutomaticLookupNgram;
+        }
+        if (artifact::Reader(options.artifact_path).directory().components.contains("dflash2")) {
+            speculative.backend      = SpeculativeBackend::DFlash2;
+            speculative.draft_tokens = SpeculativeOptions::kAutomaticDFlash2Tokens;
+            if (!speculative.draft_min_p) {
+                speculative.draft_min_p = SpeculativeOptions::kAutomaticDFlash2MinP;
+            }
         }
         return options;
     }
@@ -659,13 +689,14 @@ public:
     using Gemma4Core = runtime::Gemma4Core;
     // Flint: likewise.
     using FlintCore = runtime::FlintCore;
+    using MuseGlimmerCore = runtime::MuseGlimmerCore;
     using DeepSeekV41Core = runtime::DeepSeekV41Core;
     using Hy4FlashCore    = runtime::Hy4FlashCore;
     using Inkling2Core    = runtime::Inkling2Core;
     using Core = std::variant<std::monostate, std::unique_ptr<GenerationCore>,
                               std::unique_ptr<HybridGenerationCore>, std::unique_ptr<ScoringCore>,
                               std::unique_ptr<Qwen4ExpCore>, std::unique_ptr<Gemma4Core>,
-                              std::unique_ptr<FlintCore>, std::unique_ptr<DeepSeekV41Core>,
+                              std::unique_ptr<FlintCore>, std::unique_ptr<MuseGlimmerCore>, std::unique_ptr<DeepSeekV41Core>,
                               std::unique_ptr<Hy4FlashCore>, std::unique_ptr<Inkling2Core>>;
 
     explicit Impl(EngineOptions engine_options)
@@ -694,6 +725,23 @@ public:
             StartupPhaseScope finalize_phase(options.startup_observer,
                                              StartupPhase::EngineFinalize);
             core = std::make_unique<Gemma4Core>(*gemma, device, options);
+            finalize_phase.complete();
+            return;
+        }
+        if (runtime::is_muse_glimmer_artifact(options.artifact_path)) {
+            require_own_core_concurrency(options, "Muse Glimmer", kMaximumConcurrency);
+            auto constructed    = runtime::construct_muse_glimmer(options, device);
+            muse                = std::move(constructed.instance);
+            load                = std::move(constructed.load);
+            load.cuda_sync_mode = device.sync_mode();
+            load.driver_model   = driver_model_description();
+            model_metadata      = std::move(constructed.model_metadata);
+            sampling_defaults   = muse->frontend.sampling_defaults();
+            options.cuda_graph_mode =
+                runtime::resolved_cuda_graph_mode(muse->executor->options().cuda_graphs);
+            StartupPhaseScope finalize_phase(options.startup_observer,
+                                             StartupPhase::EngineFinalize);
+            core = std::make_unique<MuseGlimmerCore>(*muse, device, options);
             finalize_phase.complete();
             return;
         }
@@ -813,8 +861,8 @@ public:
         auto constructed  = runtime::construct_model(options, device);
         // construct_model returns the resolved options for this instance. Anything the model had
         // to derive (the single host RAM budget's Host split and long-anchor count) is only known
-        // after planning, so the Engine adopts the resolved copy here — before the core that
-        // sizes its admission capacity from it exists — and reports it through options().
+        // after planning, so the Engine adopts the resolved copy here Ã¢â‚¬â€ before the core that
+        // sizes its admission capacity from it exists Ã¢â‚¬â€ and reports it through options().
         options             = std::move(constructed.options);
         active            = std::move(constructed.instance);
         load              = std::move(constructed.load);
@@ -941,6 +989,7 @@ public:
                 if constexpr (std::is_same_v<CoreState, std::unique_ptr<Qwen4ExpCore>> ||
                               std::is_same_v<CoreState, std::unique_ptr<Gemma4Core>> ||
                               std::is_same_v<CoreState, std::unique_ptr<FlintCore>> ||
+                              std::is_same_v<CoreState, std::unique_ptr<MuseGlimmerCore>> ||
                               std::is_same_v<CoreState, std::unique_ptr<DeepSeekV41Core>> ||
                               std::is_same_v<CoreState, std::unique_ptr<Hy4FlashCore>> ||
                               std::is_same_v<CoreState, std::unique_ptr<Inkling2Core>>) {
@@ -972,6 +1021,7 @@ public:
     // The model's frontend and prompt capacity, whichever family it is.
     [[nodiscard]] const models::qwen3_5::Frontend& frontend() const {
         return gemma      ? gemma->frontend
+               : muse     ? muse->frontend
                : flint    ? flint->frontend
                : deepseek ? deepseek->frontend
                : hy4      ? hy4->frontend
@@ -982,6 +1032,7 @@ public:
 
     [[nodiscard]] std::uint32_t capacity() const {
         return gemma      ? gemma->capacity
+               : muse     ? muse->capacity
                : flint    ? flint->capacity
                : deepseek ? deepseek->capacity
                : hy4      ? hy4->capacity
@@ -1003,6 +1054,7 @@ public:
     std::unique_ptr<runtime::Qwen4ExpInstance> flash;
     std::unique_ptr<runtime::Gemma4Instance> gemma;
     std::unique_ptr<runtime::FlintInstance> flint;
+    std::unique_ptr<runtime::MuseGlimmerInstance> muse;
     std::unique_ptr<runtime::DeepSeekV41Instance> deepseek;
     std::unique_ptr<runtime::Hy4FlashInstance> hy4;
     std::unique_ptr<runtime::Inkling2Instance> inkling;
@@ -1263,6 +1315,7 @@ std::vector<float> Engine::score_tokens(std::vector<TokenId> tokens, std::uint32
                           std::is_same_v<CoreState, std::unique_ptr<Impl::Qwen4ExpCore>> ||
                           std::is_same_v<CoreState, std::unique_ptr<Impl::Gemma4Core>> ||
                           std::is_same_v<CoreState, std::unique_ptr<Impl::FlintCore>> ||
+                          std::is_same_v<CoreState, std::unique_ptr<Impl::MuseGlimmerCore>> ||
                           std::is_same_v<CoreState, std::unique_ptr<Impl::DeepSeekV41Core>> ||
                           std::is_same_v<CoreState, std::unique_ptr<Impl::Hy4FlashCore>> ||
                           std::is_same_v<CoreState, std::unique_ptr<Impl::Inkling2Core>>) {
@@ -1536,7 +1589,7 @@ GenerationHandle Engine::submit_branches(std::vector<GenerationBranch> branches,
 bool Engine::runs_branches() const {
     if (impl_ == nullptr) { throw std::logic_error("Engine is moved from"); }
     if (impl_->options.purpose != EnginePurpose::Generation) { return false; }
-    if (impl_->flash || impl_->gemma || impl_->flint || impl_->deepseek || impl_->hy4 ||
+    if (impl_->flash || impl_->gemma || impl_->flint || impl_->muse || impl_->deepseek || impl_->hy4 ||
         impl_->inkling) {
         return true;
     }
@@ -1546,7 +1599,7 @@ bool Engine::runs_branches() const {
 bool Engine::read_endpoints_need_drafting() const {
     if (impl_ == nullptr) { throw std::logic_error("Engine is moved from"); }
     if (impl_->options.purpose != EnginePurpose::Generation || impl_->flash || impl_->gemma ||
-        impl_->flint || impl_->deepseek || impl_->hy4 || impl_->inkling) {
+        impl_->flint || impl_->muse || impl_->deepseek || impl_->hy4 || impl_->inkling) {
         return false;
     }
     return impl_->options.speculative.backend != SpeculativeBackend::None;
@@ -1554,7 +1607,7 @@ bool Engine::read_endpoints_need_drafting() const {
 
 std::uint32_t Engine::branch_token_limit() const {
     if (!runs_branches()) { return 0; }
-    if (impl_->flash || impl_->gemma || impl_->flint || impl_->deepseek || impl_->hy4 ||
+    if (impl_->flash || impl_->gemma || impl_->flint || impl_->muse || impl_->deepseek || impl_->hy4 ||
         impl_->inkling) {
         return std::numeric_limits<std::uint32_t>::max();
     }
@@ -1590,7 +1643,7 @@ std::uint32_t Engine::concurrent_output_budget(const PreparedPrompt& prompt) con
         throw std::logic_error("concurrent_output_budget requires a Generation Engine");
     }
     if (prompt.impl_ == nullptr) { throw std::invalid_argument("PreparedPrompt is empty"); }
-    if (impl_->flash || impl_->gemma || impl_->flint || impl_->deepseek || impl_->hy4 ||
+    if (impl_->flash || impl_->gemma || impl_->flint || impl_->muse || impl_->deepseek || impl_->hy4 ||
         impl_->inkling) {
         // One sequence at a time: the whole window past the prompt.
         const std::uint32_t prompt_tokens = prompt.impl_->summary.prompt_tokens;

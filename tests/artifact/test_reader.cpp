@@ -115,6 +115,21 @@ void geometry_and_views() {
                 q2.qhigh == nullptr && q2.padded_shape[1] == 128 && q2.group_size == 64,
             "Q2 row view lost its offset-code or scale plane");
 
+    std::array<std::byte, 528> fractional_bytes{};
+    WeightParent fractional_parent{weight_geometry(QType::FRACTIONAL_Q4_G256_MMA,
+        QuantLayout::RowBlocks, std::array<std::uint64_t, 2>{2, 512}),
+        fractional_bytes.data()};
+    const WeightView fractional_row{{1, 512}, {{&fractional_parent, 512, 1024}}};
+    const auto fractional = native_weight(fractional_row);
+    require(fractional_parent.geometry.bytes == fractional_bytes.size() &&
+        fractional.qdata == fractional_bytes.data() + 264 &&
+        fractional.group_size == 256 && fractional.scales == nullptr,
+        "fractional Q4 row view has incorrect block geometry");
+    rejects<std::invalid_argument>([&] {
+        (void)weight_geometry(QType::FRACTIONAL_Q4_G256, QuantLayout::RowBlocks,
+            std::array<std::uint64_t, 2>{2, 255});
+    }, "fractional Q4 accepted an incomplete block");
+
     std::vector<std::byte> fp8(16896);
     WeightParent fp8_parent{weight_geometry(QType::FP8_E4M3FN_ROW_BF16, QuantLayout::RowScale,
                                             std::array<std::uint64_t, 2>{256, 64}),

@@ -721,6 +721,7 @@ struct GenerationResult {
     std::vector<TokenId> generated_token_ids;
     // One record per content token, in generation order, when the request enabled logprobs.
     std::vector<TokenLogprob> content_logprobs;
+    std::vector<TokenLogprob> prompt_logprobs;
     std::string content;
     std::string reasoning;
     std::vector<GeneratedToolCall> tool_calls;

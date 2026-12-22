@@ -141,6 +141,9 @@ KvCacheStorage parse_kv_dtype(const char* text) {
     // bf16p: BF16 rows packed losslessly into 392 bytes (bf16p_codec.cuh). Opt-in.
     if (value == "bf16p") { return KvCacheStorage::Bf16Packed; }
     // mxfp8: E4M3 values over a power-of-two scale per 32 (Inkling 2, its default).
+    if (value == "sk4v4") { return KvCacheStorage::SealedK4V4; }
+    if (value == "sk4v2") { return KvCacheStorage::SealedK4V2; }
+    if (value == "sk2v2") { return KvCacheStorage::SealedK2V2; }
     if (value == "mxfp8") { return KvCacheStorage::Mxfp8; }
     throw std::invalid_argument("invalid kv-dtype: " + value);
 }
@@ -400,7 +403,9 @@ std::string serve_usage_text(const char* argv0) {
            "  --kv-dtype T                  KV storage: bf16 (default), int8, fp8, rk8v4,\n"
            "                                rk4v4, rk4v4-e8, rk2v4-e8, nvfp4, k8v4 or bf16p;\n"
            "                                fp16: Flash-Next, Gemma 4 and Flint; mxfp8:\n"
-           "                                Inkling 2 (its default)\n" +
+           "                                Inkling 2 (its default), Muse Glimmer; Muse also\n"
+           "                                supports sk4v4, sk4v2 and sk2v2 (sealed KV).\n"
+           "  --kv-page-budget N           Muse paged KV budget in MiB (0 = automatic)\n" +
            std::string(product::kKvResidentHelp) + std::string(product::kLoopKvHelp) +
            std::string(product::kLoopDepthHelp) +
            "\n"
@@ -563,6 +568,11 @@ std::string serve_usage_text(const char* argv0) {
            "                                Inkling 2; Gemma 4 dflash and dspark: 1..7;\n"
            "                                dspine: up to its block less one, 7 for Gemma 4,\n"
            "                                Flint and DeepSeek-V4.1)\n"
+           "  --draft-tree N               Muse greedy DFlash2 tree, 1..31 nodes\n"
+           "  --draft-gemv-order           Muse DFlash2 GEMV arithmetic order\n"
+           "  --no-draft-probes            Muse fixed DFlash2 without adaptive probes\n"
+           "  --draft-min-joint-p P        Muse cumulative draft probability floor\n"
+           "  --fast-prefill               Muse NVFP4 INT8 prompt route where supported\n"
            "  --draft-min-p P               confidence floor 0..1 of Flash-Next MTP, DFlash2\n"
            "                                or DSpine, of DSpine on Gemma 4, Flint or\n"
            "                                DeepSeek-V4.1, of DSpark on Gemma 4 and of\n"
@@ -904,6 +914,11 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
             options.qsa_indexer_dtype = *dtype;
             continue;
         }
+        if (arg == "--kv-page-budget") {
+            options.kv_page_budget_mib = static_cast<std::uint32_t>(
+                parse_nonnegative_int(require_value("--kv-page-budget"), "kv-page-budget"));
+            continue;
+        }
         if (arg == "--kv-capacity") {
             options.kv_capacity  = parse_kv_capacity(require_value("--kv-capacity"));
             kv_capacity_explicit = true;
@@ -978,6 +993,10 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
                 throw std::invalid_argument("--prefill-stall-budget-ms must be in [0,60000] or round");
             }
             options.prefill_stall_round_budget = false;
+            continue;
+        }
+        if (product::switch_option(arg, "fast-prefill",
+                                   [&](bool on) { options.fast_prefill = on; })) {
             continue;
         }
         if (product::switch_option(arg, "fast-prefill-kernel",
@@ -1478,6 +1497,27 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
         if (arg == "--draft-tokens") {
             options.speculative.draft_tokens = static_cast<std::uint32_t>(
                 parse_nonnegative_int(require_value("--draft-tokens"), "draft-tokens"));
+            continue;
+        }
+        if (arg == "--draft-tree") {
+            options.speculative.draft_tree = static_cast<std::uint32_t>(
+                parse_nonnegative_int(require_value("--draft-tree"), "draft-tree"));
+            if (!options.speculative.draft_tree) { throw std::invalid_argument("--draft-tree needs 1..31 nodes"); }
+            continue;
+        }
+        if (product::switch_option(arg, "draft-gemv-order", [&](bool on) {
+                options.speculative.draft_gemv_order = on;
+            })) {
+            continue;
+        }
+        if (product::switch_option(arg, "draft-probes", [&](bool on) {
+                options.speculative.draft_probes = on;
+            })) {
+            continue;
+        }
+        if (arg == "--draft-min-joint-p") {
+            options.speculative.draft_min_joint_p =
+                parse_float_in(require_value("--draft-min-joint-p"), "draft-min-joint-p", 0.0F, 1.0F);
             continue;
         }
         if (arg == "--draft-min-p") {

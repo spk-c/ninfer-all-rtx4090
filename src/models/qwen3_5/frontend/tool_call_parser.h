@@ -104,6 +104,8 @@ build_tool_call_output_contract(std::span<const std::string> tool_jsons, bool en
 // A call whose arguments came as untyped text, (name, value) pairs in order (Qwen's syntax and
 // Flint's), with each value read by its declared parameter's types; a mismatch or an undeclared
 // parameter is counted in `diagnostics` and kept.
+[[nodiscard]] std::string_view declared_tool_name(std::string_view name, const ToolCallOutputContract& contract);
+
 [[nodiscard]] GeneratedToolCall normalize_untyped_tool_call(
     std::string_view name, std::span<const std::pair<std::string_view, std::string_view>> arguments,
     const ToolCallOutputContract& contract, ToolCallParseDiagnostics& diagnostics);

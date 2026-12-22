@@ -2816,7 +2816,7 @@ struct Executor::Impl {
         }
         const std::uint64_t plane =
             std::max<std::uint64_t>({width, 6144, middle}); // widest BF16 plane rows
-        const std::uint64_t row_b = options.ngram ? options.ngram->layout.row_bytes : 0;
+        const std::uint64_t row_b = options.ngram ? options.ngram->layout.staged_row_bytes() : 0;
         if (tensor()) {
             RankBinding bind(device, 0);
             const std::size_t room = workspace_bytes(0) - (16U << 20);
@@ -3877,11 +3877,13 @@ struct Executor::Impl {
                 }
                 host_layers.push_back(std::move(layer));
             }
-            if (!options.hybrid_experts.routing_profile.empty()) {
+            if (!options.hybrid_experts.routing_profile.empty() ||
+                !model.info().expert_counts.empty()) {
                 std::vector<std::size_t> widths;
                 for (const auto& layer : host_layers) { widths.push_back(layer.experts.size()); }
-                auto counts = read_expert_profile(options.hybrid_experts.routing_profile,
-                                                  model.info().artifact_id, widths);
+                auto counts = *expert_profile(options.hybrid_experts.routing_profile,
+                                              model.info().artifact_id, kExpertProfileFamily,
+                                              widths, model.info().expert_counts);
                 for (std::size_t layer = 0; layer < host_layers.size(); ++layer) {
                     host_layers[layer].route_counts = std::move(counts[layer]);
                 }
@@ -3985,13 +3987,9 @@ struct Executor::Impl {
         std::vector<std::size_t> widths;
         for (const auto& [plan, moe] : expert) { widths.push_back(plan->moe.gate.pointers.size()); }
         auto& profile = cache_profile;
-        if (!options.hybrid_experts.routing_profile.empty()) {
-            profile = read_expert_profile(options.hybrid_experts.routing_profile,
-                                          model.info().artifact_id, widths);
-        } else {
-            profile = builtin_expert_profile(
-                config.latent_moe ? kLatentProfileFamily : kExpertProfileFamily, widths);
-        }
+        profile = expert_profile(options.hybrid_experts.routing_profile, model.info().artifact_id,
+                                 config.latent_moe ? kLatentProfileFamily : kExpertProfileFamily,
+                                 widths, model.info().expert_counts);
         cache = std::make_unique<ExpertCache>(device, std::move(cache_layers), bytes,
                                               profile ? &*profile : nullptr,
                                               expert.size() > text_experts());
@@ -4525,7 +4523,7 @@ struct Executor::Impl {
         const std::size_t heads = config.ngram_heads();
         if (table) {
             row_ids.resize(tokens.size() * heads);
-            row_b = options.ngram->layout.row_bytes;
+            row_b = options.ngram->layout.staged_row_bytes();
         }
         media_runs.clear();
         mrope = false;
@@ -4637,7 +4635,7 @@ struct Executor::Impl {
     // reading, uploaded to the rank once read. The pass's first upload waits for the read between
     // a pair of stall events.
     void stage_rows(RankState& rank) {
-        const std::size_t bytes = row_ids.size() * options.ngram->layout.row_bytes;
+        const std::size_t bytes = row_ids.size() * options.ngram->layout.staged_row_bytes();
         RankState& reader       = ranks[rows_rank];
         await_rows(reader);
         std::span<std::uint8_t> rows = staged_rows(reader, bytes);
@@ -5644,7 +5642,7 @@ struct Executor::Impl {
         const auto heads     = static_cast<std::int32_t>(config.ngram_heads());
         const auto h         = static_cast<std::int32_t>(config.hidden_size);
         const auto width     = static_cast<std::int32_t>(config.hc_count * config.hidden_size);
-        const auto row_b = static_cast<std::int32_t>(options.ngram->layout.row_bytes);
+        const auto row_b = static_cast<std::int32_t>(options.ngram->layout.staged_row_bytes());
         const Tensor rows(columns(rank.rows, row_b * heads, part.column, 1), DType::U8,
                           {row_b, heads * t});
         Tensor stack(rank.stack + std::size_t(width) * std::size_t(part.column), DType::FP32,
@@ -7445,9 +7443,7 @@ struct Executor::Impl {
         std::uint64_t bytes   = t * (std::uint64_t(config.hc_count) * config.hidden_size * 4 + 4 +
                                    4 + std::uint64_t(config.hidden_size) * 2 + config.hc_count * 4);
         if (has_vision()) { bytes += t * 3 * 4; }
-        if (table) {
-            bytes += t * config.ngram_heads() * options.ngram->layout.row_bytes;
-        }
+        if (table) { bytes += t * config.ngram_heads() * options.ngram->layout.staged_row_bytes(); }
         bytes += std::uint64_t(group) *
                  (2 * std::uint64_t(config.num_experts_per_tok) * 4 + 4 + config.hidden_size * 4);
         return bytes + loop_plane_bytes(t);
@@ -7477,7 +7473,7 @@ struct Executor::Impl {
         }
         if (table) {
             span_row_bytes = std::size_t(config.ngram_heads()) *
-                             options.ngram->layout.row_bytes;
+                             options.ngram->layout.staged_row_bytes();
             span_rows.allocate(std::size_t(tokens) * span_row_bytes);
             span_host_rows = std::make_unique<PinnedHostBuffer>(span_rows.bytes);
             bytes += span_rows.bytes;

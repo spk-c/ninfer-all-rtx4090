@@ -287,3 +287,9 @@ if(NINFER_ARCH_BLACKWELL)
   target_sources(ninfer_ops PRIVATE
     "${CMAKE_CURRENT_LIST_DIR}/dense/causal_cache/nvfp4/prompt_fast.cu")
 endif()
+
+target_sources(ninfer_ops PRIVATE
+  "${CMAKE_CURRENT_LIST_DIR}/dense/sealed/sealed_attention.cpp"
+  "${CMAKE_CURRENT_LIST_DIR}/dense/sealed/small.cu"
+  "${CMAKE_CURRENT_LIST_DIR}/dense/sealed/prompt.cu"
+)

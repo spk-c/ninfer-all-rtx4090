@@ -41,6 +41,10 @@ enum class KvCacheStorage : std::uint8_t {
     // group's absolute maximum over 448 rounded up to a power of two (the release's MXFP8 rule),
     // the format Inkling 2's release trained its KV with and that family's default.
     Mxfp8,
+    // Muse sealed-KV formats; preserve the numeric IDs of every existing format.
+    SealedK4V4,
+    SealedK4V2,
+    SealedK2V2,
 };
 
 } // namespace ninfer
