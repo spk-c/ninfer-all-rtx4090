@@ -309,9 +309,23 @@ EngineOptions with_family_speculation(EngineOptions options) {
         if (speculative.lookup_ngram == 0) {
             speculative.lookup_ngram = SpeculativeOptions::kAutomaticLookupNgram;
         }
-        if (artifact::Reader(options.artifact_path).directory().components.contains("dflash2")) {
+        const artifact::Reader reader(options.artifact_path);
+        const auto& components = reader.directory().components;
+        if (const auto it = components.find("dflash2"); it != components.end()) {
+            auto width = SpeculativeOptions::kAutomaticDFlash2Tokens;
+            if (speculative.draft_tokens == 0 && options.devices.size() <= 1 &&
+                !options.tensor_parallel && models::muse_glimmer::has_gguf_text(reader)) {
+                cudaDeviceProp property{};
+                const int device = options.devices.empty() ? options.device : options.devices.front();
+                if (cudaGetDeviceProperties(&property, device) == cudaSuccess && property.major >= 8) {
+                    width = SpeculativeOptions::kAutomaticGgufAdaptiveDFlash2Tokens;
+                    speculative.mtp_policy = MtpDraftPolicy::Adaptive;
+                }
+            }
+            if (speculative.draft_tokens != 0) { width = speculative.draft_tokens; }
+            const auto block = it->second.config.value("block_size", 0U);
             speculative.backend      = SpeculativeBackend::DFlash2;
-            speculative.draft_tokens = SpeculativeOptions::kAutomaticDFlash2Tokens;
+            speculative.draft_tokens = block > 1 ? std::min(width, block - 1) : width;
             if (!speculative.draft_min_p) {
                 speculative.draft_min_p = SpeculativeOptions::kAutomaticDFlash2MinP;
             }

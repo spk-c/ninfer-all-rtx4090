@@ -133,6 +133,7 @@ struct SpeculativeOptions {
     static constexpr std::uint32_t kAutomaticDeviceDraftTokens = 2;
     static constexpr float kAutomaticDraftMinP                 = 0.5F;
     static constexpr std::uint32_t kAutomaticDFlash2Tokens     = 4;
+    static constexpr std::uint32_t kAutomaticGgufAdaptiveDFlash2Tokens = 15;
     static constexpr float kAutomaticDFlash2MinP               = 0.7F;
     static constexpr std::uint32_t kAutomaticDSparkTokens      = 3;
     static constexpr float kAutomaticDSparkMinP                = 0.5F;

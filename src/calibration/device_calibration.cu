@@ -900,7 +900,6 @@ void calibrate_gguf_moe_vector(ops::DeviceRouteProfile& profile, Timer& timer,
     const std::array<std::int32_t, pairs> ids = {2, 0, 1, 2, 1, 0, 2, 1,
                                                  0, 2, 1, 0, 2, 1, 0, 2};
     for (const auto& format : {std::pair{QType::GGUF_Q4_K, std::string("q4_k")},
-                               std::pair{QType::GGUF_Q5_K, std::string("q5_k")},
                                std::pair{QType::GGUF_Q6_K, std::string("q6_k")}}) {
         const std::string key = "gguf_moe_vector/" + format.second;
         if (!options.only.empty() && key.rfind(options.only, 0) != 0) { continue; }
@@ -1008,7 +1007,6 @@ void calibrate_gguf_moe_up(ops::DeviceRouteProfile& profile, Timer& timer,
     const std::vector<std::int32_t> chunks = {1, 2, 4};
     const std::array<std::int32_t, slots> ids = {2, 0, 1, 2, 1, 0, 2, 1};
     for (const auto& format : {std::pair{QType::GGUF_Q4_K, std::string("q4_k")},
-                               std::pair{QType::GGUF_Q5_K, std::string("q5_k")},
                                std::pair{QType::GGUF_Q6_K, std::string("q6_k")}}) {
         const std::string key = "gguf_moe_up/" + format.second;
         if (!options.only.empty() && key.rfind(options.only, 0) != 0) { continue; }
