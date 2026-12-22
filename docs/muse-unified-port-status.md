@@ -56,3 +56,14 @@ muse-native-full.log.
 - Muse real load reached 19.3 GiB of weights, then failed on the old packed vision attention geometry. Packed dense attention now supports 64, 72, 96 and 128 dimensions; the independent FP64 oracle suite reports PASS (including Muse interleaved/windowed shape).
 - Real-model smoke tests are queued: Muse 32K, Swift Qwen4 32K, Muse configured 204800. No stable release until verified.
 - Test logs under work: muse-native-full8.log, muse-native-ctest8.log, muse-frontend-regression.log, muse-template-python311.log, muse-packed-oracle.log.
+
+### Hardware smoke tests - passed
+
+Exact executable: rtx4090-v0.1.25-12-g3f26fa446, CUDA 13.4.92, sm89.
+Same ninfer-serve.exe, RTX 4090, INT8 KV, DFlash2 K7:
+- Muse IQ4_XS, 32768 configured context: correct Python answer, 215.8 tok/s decode, TTFT 209 ms, 96/168 draft acceptance.
+- Swift Qwen4 UD-Q4_K_XL (Engram + SwiftAgent drafter), 32768 configured context: correct Python answer, 260.8 tok/s decode, TTFT 131 ms, 66/98 draft acceptance.
+- Muse IQ4_XS, 204800 configured context: correct Python answer, 192.5 tok/s decode, 3.49 GiB free GPU memory after startup.
+- Muse 204800 configuration: forced get_weather(city=Berlin) returned one structured tool call; 224x224 red image was recognized as Red; SSE returned hello and [DONE].
+- All 6 focused native CTests and packed attention oracle passed. 9 additional C++ frontend/config tests passed; the tenth Python template test passed separately with Python 3.11 (6 subtests).
+- These are short correctness smoke tests, not comparative performance qualification or a full 204800-token input test. Video inference, sustained load and formal release matrix are not yet qualified. Stable promotion requires the release matrix and its approval policy.
