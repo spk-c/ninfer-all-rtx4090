@@ -148,7 +148,7 @@ MatrixLaunch select_matrix_launch(int rows, int columns,
             if (forced_tile) {
                 const auto config = ggml_cuda_mmq_get_config(type, forced_tile, false, device.cc);
                 if (config.type == GGML_TYPE_COUNT ||
-                    mmq_get_nbytes_shared(config, device.cc) > device.shared_per_block_optin)
+                    mmq_get_nbytes_shared(config, device.cc, false, true) > device.shared_per_block_optin)
                     { forced_tile = 0; tuned = false; }
             }
         }
@@ -409,12 +409,14 @@ __launch_bounds__(ggml_cuda_mmq_get_nthreads(type, J, false, prec),
             if (j0 + nwarps * warp_size > J && j >= J) { break; }
             ids_dst_shared[j] = jt * J + j < col_diff ? sorted[col_low + jt * J + j] : 0;
         }
+        ggml_cuda_mmq_fill_grid<type, J, false, true>(
+            ids_dst_shared + J + GGML_PAD(J * MMQ_TILE_Y_K, nwarps * warp_size));
         __syncthreads();
         const int offset_y     = (col_low + jt * J) * int(sizeof(block_q8_1_mmq) / sizeof(int));
         const int tile_x_max_i = rows - it * I - 1;
         const int tile_y_max_j = col_diff - jt * J - 1;
         mul_mat_q_process_tile<type, J, false, false, prec, float, false, async,
-                               kMoePartialTiles<type, J>>(
+                               kMoePartialTiles<type, J>, true>(
             static_cast<const char*>(experts[expert]), it * I * stride_row_x, y + offset_y,
             ids_dst_shared, dst + it * I, nullptr,
             prec == GGML_PREC_Q4 ? y_scale + col_low + jt * J : nullptr, stride_row_x, ncols_y,
@@ -478,13 +480,13 @@ MatrixLaunch select_moe_launch(int rows, int k, int columns, bool tail, int copy
         const bool steps =
             k % config.K_vram == 0 || (tail && tail_step && k % qk == 0 && k % 32 == 0);
         return rows % config.I == 0 && steps &&
-               mmq_get_nbytes_shared(config, device.cc) <= device.shared_per_block_optin;
+               mmq_get_nbytes_shared(config, device.cc, false, true) <= device.shared_per_block_optin;
     };
     MatrixLaunch best;
     const auto async_bytes = [&](int J) -> std::size_t {
         const auto config = ggml_cuda_mmq_get_config(type, J, false, device.cc, prec);
         return ggml_cuda_mmq_async_tiles_supported(type, J, false) && fits(config)
-                   ? mmq_get_nbytes_shared(config, device.cc, true)
+                   ? mmq_get_nbytes_shared(config, device.cc, true, true)
                    : std::numeric_limits<std::size_t>::max();
     };
     bool async = false;
@@ -527,7 +529,7 @@ MatrixLaunch select_moe_launch(int rows, int k, int columns, bool tail, int copy
                     rows % config.I != 0 ||
                     (k % config.K_vram != 0 &&
                      !(tail && config.K_vram == MMQ_ITER_K && k % qk == 0 && k % 32 == 0)) ||
-                    mmq_get_nbytes_shared(config, device.cc) > device.shared_per_block_optin)
+                    mmq_get_nbytes_shared(config, device.cc, false, true) > device.shared_per_block_optin)
                     forced_tile = 0;
             }
         }
@@ -536,12 +538,8 @@ MatrixLaunch select_moe_launch(int rows, int k, int columns, bool tail, int copy
         if (forced_tile && J != forced_tile) continue;
         const ggml_cuda_mmq_config config =
             ggml_cuda_mmq_get_config(type, J, false, device.cc, prec);
-        const bool tail_step = config.K_vram == MMQ_ITER_K || prec == GGML_PREC_Q4;
-        const bool steps =
-            k % config.K_vram == 0 || (tail && tail_step && k % qk == 0 && k % 32 == 0);
-        if (config.type == GGML_TYPE_COUNT || rows % config.I != 0 || !steps) { continue; }
-        const std::size_t shared = mmq_get_nbytes_shared(config, device.cc);
-        if (shared > device.shared_per_block_optin) { continue; }
+        if (!fits(config)) { continue; }
+        const std::size_t shared = mmq_get_nbytes_shared(config, device.cc, false, true);
         if (async && !forced_tile && async_bytes(J) > device.shared_per_block_optin) { continue; }
         if (!even && !forced_tile && J == 64 &&
             fits(ggml_cuda_mmq_get_config(type, 128, false, device.cc, prec))) {
