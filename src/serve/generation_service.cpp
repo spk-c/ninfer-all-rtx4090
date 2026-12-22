@@ -771,6 +771,9 @@ StagedRequest GenerationService::stage_impl(const GenerationRequest& incoming,
                 protocol_allows_engine_automatic;
             input.context_cache.allow_engine_prefix_grid =
                 input.context_cache.allow_engine_prefix_grid || options_.auto_prefix_grid;
+            // A request outside the cache takes the tokenizer's tokens, whatever ran before it.
+            input.context_cache.keep_sampled_tokens =
+                cache_participation == CacheParticipation::ReadWrite;
             if (options_.derive_session_keys && !input.context_cache.session_key &&
                 cache_participation == CacheParticipation::ReadWrite) {
                 input.context_cache.session_key = derived_session_key(request);

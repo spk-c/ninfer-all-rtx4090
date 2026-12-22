@@ -668,6 +668,39 @@ RunTokenizer run_tokenizer(bool sentencepiece) {
                 nlohmann::json{{"added_tokens_decoder", nlohmann::json::object()}}.dump()};
 }
 
+// A run a model sampled in other tokens than the tokenizer's stands in for them in both kinds of
+// vocabulary: a leading space, a joined space and letter, a newline and bytes of one character.
+int test_sampled_runs() {
+    int failures = 0;
+    for (const bool sentencepiece : {false, true}) {
+        const RunTokenizer fixture = run_tokenizer(sentencepiece);
+        const fi::Tokenizer tokenizer(fixture.resources());
+        const std::string text = " the one\n\n \xd0\xb6 1.\n";
+        std::vector<int> apart;
+        for (const char byte : text) {
+            if (static_cast<unsigned char>(byte) >= 0x80) { continue; }
+            const auto piece = tokenizer.encode(std::string_view(&byte, 1));
+            apart.insert(apart.end(), piece.begin(), piece.end());
+        }
+        const auto wide = tokenizer.encode("\xd0\xb6");
+        const auto at   = static_cast<std::ptrdiff_t>(std::string_view(" the one\n\n ").size());
+        apart.insert(apart.begin() + at, wide.begin(), wide.end());
+        const auto joined = tokenizer.encode(text);
+        fi::SampledRuns runs;
+        fi::remember_reply(tokenizer, runs, {}, {}, apart);
+        const std::string next = text + "<|im_start|>" + text;
+        auto expected          = apart;
+        expected.push_back(1000);
+        expected.insert(expected.end(), joined.begin(), joined.end());
+        failures += check(apart != joined && tokenizer.decode(apart) == text &&
+                              tokenizer.encode(next, {.sampled = &runs}) == expected,
+                          "a sampled run did not stand in for the tokenizer's");
+        fi::remember_reply(tokenizer, runs, {}, {}, joined);
+        failures += check(runs.size() == 0, "a run in the tokenizer's tokens was kept");
+    }
+    return failures;
+}
+
 // Random text of at least `bytes` bytes: letters, whitespace runs, newlines, apostrophe suffixes,
 // digits, punctuation, composed and decomposed accents, no-break and ideographic spaces, CJK.
 std::string run_text(std::mt19937& rng, std::size_t bytes) {
@@ -5711,6 +5744,7 @@ int main() {
     failures += test_tokenizer_config_merge();
     failures += test_bpe_merge_order();
     failures += test_boundary_aware_tokenization();
+    failures += test_sampled_runs();
     failures += test_tokenizer_run_reuse();
     failures += test_tokenizer_run_memo();
     failures += test_shared_vocabulary();
