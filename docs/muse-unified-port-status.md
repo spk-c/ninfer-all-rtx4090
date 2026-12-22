@@ -10,8 +10,7 @@ Verified so far:
 - v4 prerequisite branch: complete Windows ninfer-serve.exe build (1355 steps).
 - Native MSVC object compilation: Muse config, model, executor, KV format,
   MuseGlimmerCore, engine dispatch, DFlash2 drafter and DSpine runtime.
-- Native SequenceCore initially failed on missing context store APIs; those
-  APIs were added and a full native build is running. Final link unverified.
+- Full native build 1 attempted; nine translation units failed. All nine then compiled in the targeted fix6 build. Full incremental build 2 running; final link unverified.
 - Added unexecuted tests for padded DFlash2 logits and context image identity.
 
 Ported dependencies: DFlash2 padded heads and opt-in proposal trees; coupled
@@ -22,11 +21,9 @@ regression qualification.
 
 Remaining:
 - Finish full build, address CUDA and link errors.
-- Complete fractional Q4/RowBlocks artifact and linear kernel support; QType
-  IDs are reserved only, not registered in the C++ artifact parser. Do not
-  advertise fractional Q4 as supported yet. First target is the IQ4_XS file.
+- Fractional Q4/RowBlocks parser, geometry and CUDA linear dispatch are now wired. Compilation and oracle tests are pending; first actual model target is the IQ4_XS file.
 - Review context-cache sharing/LoRA isolation and run added regressions.
-- Integrate/verify server CLI and ATEM frontend, test actual Muse v4 artifact
+- Verify server CLI and ATEM frontend, test actual Muse v4 artifact
   including DFlash2, streaming, tool calls, vision and 204800-token config.
 - Run same build on existing Qwen4 model and measure regression.
 - Merge and release only after successful qualification.
