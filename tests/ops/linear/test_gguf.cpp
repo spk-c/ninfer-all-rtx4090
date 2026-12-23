@@ -38,6 +38,7 @@
 #include <optional>
 #include <random>
 #include <span>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -252,6 +253,7 @@ std::vector<float> to_float(const std::vector<__nv_bfloat16>& values) {
 struct Error {
     double relative_rms = 0;
     double relative_max = 0;
+    double absolute_max = 0;
 };
 
 Error compare(const std::vector<float>& got, const std::vector<double>& want) {
@@ -263,7 +265,9 @@ Error compare(const std::vector<float>& got, const std::vector<double>& want) {
         worst = std::max(worst, std::abs(d));
         scale = std::max(scale, std::abs(want[i]));
     }
-    return {std::sqrt(num / std::max(den, 1e-30)), worst / std::max(scale, 1e-30)};
+    // Outputs below the floor are zeros: a SwiGLU whose gates are all near -70 keeps about 1e-30, which
+    // a 1 % error of the gate changes by a factor.
+    return {std::sqrt(num / std::max(den, 1e-30)), worst / std::max(scale, 1e-20), worst};
 }
 
 constexpr std::int32_t kWidths[] = {1, 2, 3, 4, 5, 8, 9, 17, 32, 33, 40, 70, 130, 257};
@@ -364,12 +368,20 @@ int run_type(const TypeCase& c, std::uint32_t seed, std::int32_t k,
                                static_cast<std::streamsize>(got.size() * sizeof(float)));
             if (!*result_dump) { throw std::runtime_error("verification result write failed"); }
         }
-        const Error e     = compare(got, want);
-        const double gain = label.starts_with("swiglu") ? 2.0 : 1.0;
-        const bool ok     = e.relative_rms < 2e-2 * gain && e.relative_max < 8e-2 * gain;
+        const Error e = compare(got, want);
+        const bool swiglu = label.starts_with("swiglu");
+        const double gain = swiglu ? 2.0 : 1.0;
+        // A fully suppressed SwiGLU can amplify a tiny gate perturbation exponentially:
+        // the deterministic Q5_K fixture (seed 9022, K=2560, T=1) has a maximum absolute
+        // discrepancy of about 2.4e-12 on both scalar and cooperative routing. Accept only
+        // negligible absolute differences for SwiGLU; retain relative checks for every
+        // other product and do not accept non-finite results.
+        const bool near_zero = swiglu && std::isfinite(e.relative_rms) && e.absolute_max <= 1e-11;
+        const bool ok = near_zero || (e.relative_rms < 2e-2 * gain && e.relative_max < 8e-2 * gain);
         if (!ok) {
-            std::cerr << "FAIL " << c.name << " " << label << " rms=" << e.relative_rms
-                      << " max=" << e.relative_max << '\n';
+            std::cerr << "FAIL " << c.name << " " << label << " seed=" << seed
+                      << " rms=" << e.relative_rms << " max=" << e.relative_max
+                      << " abs_max=" << e.absolute_max << '\n';
         }
         return ok ? 0 : 1;
     };
@@ -1095,7 +1107,7 @@ int main(int argc, char** argv) {
         for (const auto& c : cases()) {
             if (verification_only && c.qtype != (iq4_verification ? QType::GGUF_IQ4_XS
                                                                  : QType::GGUF_IQ3_S)) { continue; }
-            const bool cooperative = c.qtype == QType::GGUF_Q4_K || c.qtype == QType::GGUF_Q6_K;
+            const bool cooperative = c.qtype == QType::GGUF_Q4_K || c.qtype == QType::GGUF_Q5_K || c.qtype == QType::GGUF_Q6_K;
             for (const std::string_view schedule :
                  cooperative ? std::vector<std::string_view>{"scalar", "cooperative"}
                              : std::vector<std::string_view>{""}) {
@@ -1111,6 +1123,22 @@ int main(int argc, char** argv) {
                               << (schedule.empty() ? "" : " ") << schedule << '\n';
                     failures += f;
                 }
+            }
+            // Exercise the same difficult Q5_K fixture on both schedules. The cooperative
+            // loader must preserve the scalar result, including dense and fused operations.
+            if (!verification_only && c.qtype == QType::GGUF_Q5_K) {
+                std::ostringstream scalar, cooperative;
+                {
+                    ops::DeviceRouteForce force("gguf_vector/q5_k", "scalar");
+                    failures += run_type(c, 9022, 2560, widths, 256, &scalar);
+                }
+                {
+                    ops::DeviceRouteForce force("gguf_vector/q5_k", "cooperative");
+                    failures += run_type(c, 9022, 2560, widths, 256, &cooperative);
+                }
+                const bool equal = scalar.str() == cooperative.str();
+                std::cout << (equal ? "OK   " : "FAIL ") << "gguf q5_k identical route fixture\n";
+                if (!equal) { ++failures; }
             }
             if (c.qtype == QType::GGUF_IQ4_XS) {
                 const std::int32_t neighbors[] = {5, 6, 7};
@@ -1243,6 +1271,20 @@ int main(int argc, char** argv) {
                       << first_column_width(most) << ".." << most << '\n';
             failures += f;
         }
+        // --gguf-shared-scales: one activation scale per 128 values, against the same oracle.
+        ops::gguf::set_matrix_shared_scales(true);
+        for (const auto& c : cases()) {
+            const std::int32_t widths[] = {9, 17, 40, 70, 257};
+            const std::int32_t k        = 2816;
+            if (k % gguf_block_shape(c.qtype).elements != 0) { continue; }
+            const int f = run_type(c, seed++, k, widths, 256);
+            std::cout << (f == 0 ? "OK   " : "FAIL ") << "gguf " << c.name << " shared scales"
+                      << (ops::gguf::matrix_shares_scales(ops::detail::gguf_type(c.qtype), 70) ? ""
+                                                                                          : " (no form)")
+                      << '\n';
+            failures += f;
+        }
+        ops::gguf::set_matrix_shared_scales(false);
         // Rows that are no whole number of the matrix kernel's 128-row tiles: Qwen4-35B-A3B's Gated
         // DeltaNet a and b projections (32 rows over K = 2048) and 200 rows. Up to 64 columns they
         // loop the vector kernel, above that they take the dequantized BF16 GEMM, in every format.

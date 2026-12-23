@@ -66,7 +66,7 @@ void costs_are_measured_then_scaled() {
     const float shape_one   = costs.cost(1, 1);
     const float shape_three = costs.cost(1, 3);
     require(shape_three > shape_one, "the relative shape grows with the width");
-    for (int round = 0; round < 8; ++round) { costs.observe(1, 3, 0.030); }
+    for (int round = 0; round < 8; ++round) { costs.observe(1, 3, round < 2 ? 0.150 : 0.030); }
     require(std::abs(costs.cost(1, 3) - 0.030F) < 1e-6F, "a measured width reports its seconds");
     require(std::abs(costs.cost(1, 1) - 0.030F * shape_one / shape_three) < 1e-6F,
             "an unmeasured width scales from the measured one");
@@ -89,8 +89,10 @@ struct Simulation {
 // round at a width, `seconds` its cost.
 template <typename Accept, typename Seconds>
 Simulation simulate(std::uint32_t maximum, Accept accept, Seconds seconds,
-                    std::uint32_t floor = 3) {
+                    std::uint32_t floor = 3, std::uint32_t avoid_first = 1,
+                    std::uint32_t avoid_last = 0) {
     MtpAdaptiveBatchController controller;
+    controller.avoid(avoid_first, avoid_last);
     controller.reset(maximum, floor);
     MtpAdaptiveSignal signal;
     Simulation out;
@@ -100,6 +102,7 @@ Simulation simulate(std::uint32_t maximum, Accept accept, Seconds seconds,
     for (int round = 0; round < 300; ++round) {
         const std::uint32_t window = controller.select(signals, available, room, 7);
         require(window >= 1 && window <= maximum, "the selected width is outside the range");
+        require(window < avoid_first || window > avoid_last, "the controller chose an avoided width");
         controller.observe_execution(1, window, seconds(window));
         signal.observe(window, accept(window));
         out.widest       = std::max(out.widest, window);
@@ -131,6 +134,17 @@ void the_controller_widens_and_narrows() {
         7, [](std::uint32_t window) { return window < 2 ? window : 2U; }, stepped, 1);
     require(partial.final_window >= 2 && partial.final_window <= 3,
             "two surviving drafts did not settle at two or three");
+    // Five to seven drafts cost more a round than eight (a GGUF text model's vector kernels before
+    // Ada): the controller steps over them where drafts survive and stays below where they do not.
+    const auto ridge = [](std::uint32_t window) {
+        return window >= 8 ? 0.038 : 0.014 + 0.0045 * window;
+    };
+    const Simulation over = simulate(
+        15, [](std::uint32_t window) { return window; }, ridge, 1, 5, 7);
+    require(over.final_window >= 12, "full acceptance did not cross the costly widths");
+    const Simulation below = simulate(
+        15, [](std::uint32_t window) { return std::min(window, 1U); }, ridge, 1, 5, 7);
+    require(below.final_window <= 2, "one surviving draft did not settle below the costly widths");
 }
 
 // Rounds of `rows` rows under the masked drafters' controller (widths 15 and 7). `draw` gives the

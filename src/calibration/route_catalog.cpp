@@ -29,6 +29,7 @@ std::vector<RouteCatalogEntry> build_catalog(ops::DeviceTier tier) {
     };
 
     add("gguf_vector/q4_k", {"scalar", "cooperative"});
+    add("gguf_vector/q5_k", {"scalar", "cooperative"});
     add("gguf_vector/q6_k", {"scalar", "cooperative"});
     add("gguf_moe_vector/q4_k", {"scalar", "cooperative"});
     add("gguf_moe_vector/q6_k", {"scalar", "cooperative"});

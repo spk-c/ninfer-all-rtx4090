@@ -352,6 +352,8 @@ ninfer::EngineOptions make_engine_options(const ServeOptions& options) {
     engine_options.nvfp4_w4a8_int           = options.nvfp4_w4a8_int;
     engine_options.nvfp4_w4a16              = options.nvfp4_w4a16;
     engine_options.prefill_cublas           = options.prefill_cublas;
+    engine_options.int4_w4a8                = options.int4_w4a8;
+    engine_options.gguf_shared_scales       = options.gguf_shared_scales;
     engine_options.prefill_cublas_projections = options.prefill_cublas_projections;
     engine_options.speculative              = options.speculative;
     engine_options.gumbel_sampling          = options.gumbel_sampling;
@@ -769,6 +771,9 @@ StagedRequest GenerationService::stage_impl(const GenerationRequest& incoming,
                 protocol_allows_engine_automatic;
             input.context_cache.allow_engine_prefix_grid =
                 input.context_cache.allow_engine_prefix_grid || options_.auto_prefix_grid;
+            // A request outside the cache takes the tokenizer's tokens, whatever ran before it.
+            input.context_cache.keep_sampled_tokens =
+                cache_participation == CacheParticipation::ReadWrite;
             if (options_.derive_session_keys && !input.context_cache.session_key &&
                 cache_participation == CacheParticipation::ReadWrite) {
                 input.context_cache.session_key = derived_session_key(request);

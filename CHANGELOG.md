@@ -2,6 +2,14 @@
 
 Release dates and links refer to published GitHub releases. See [latest stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest); historical entries do not imply current performance or GPU qualification. See [all releases](https://github.com/spk-c/ninfer-all-rtx4090/releases).
 
+## v0.1.27 development notes
+
+- Port 12 selected WaveCut upstream changes: Muse BF16 checkpoint and GGUF drafter conversion, packed INT4 prompt staging, sampled-token reuse, expert-cache miss ranking, partial GGUF tiles, joined expert sums, grid-sign optimization, adaptive draft costs, optional Q5_K cooperative loads and shared activation scales, and JSON UTF-8 fixes.
+- Preserve the fork's measured SM89 routes and context buckets. Lossy W4A8/shared-scales and uncalibrated Q5_K cooperative routes remain opt-in.
+- Native Windows RTX 4090 source qualification: 18/18 targeted CTests, 14/14 Muse converter tests, 56 valid paired benchmark measurements with 28 matching generated-token hash pairs. Swift Qwen4 prefill improved 3.27–7.12% in the main comparison; decode varies. Exact new package qualification is separate.
+
+[Detailed paired measurements and limits](docs/performance/rtx4090-wavecut-2026-12-23.md).
+
 ## [v0.1.26](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26) - 2026-12-23
 
 - Native Muse-Glimmer 1.5 30B in the same executable as Qwen4; DFlash2, vision, INT8 KV, streaming and tool calling with compatible artifacts.

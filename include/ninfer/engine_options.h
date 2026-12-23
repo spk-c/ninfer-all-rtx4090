@@ -133,6 +133,7 @@ struct SpeculativeOptions {
     static constexpr std::uint32_t kAutomaticDeviceDraftTokens = 2;
     static constexpr float kAutomaticDraftMinP                 = 0.5F;
     static constexpr std::uint32_t kAutomaticDFlash2Tokens     = 4;
+    static constexpr std::uint32_t kAutomaticGgufAdaptiveDFlash2Tokens = 15;
     static constexpr float kAutomaticDFlash2MinP               = 0.7F;
     static constexpr std::uint32_t kAutomaticDSparkTokens      = 3;
     static constexpr float kAutomaticDSparkMinP                = 0.5F;
@@ -806,6 +807,12 @@ struct EngineOptions {
     // quality trade on top of prefill_a8 -- hence off by default. Its dequantise pass is
     // weight-sized, so it wants a large prefill_chunk to amortise; the two belong together.
     bool prefill_cublas                    = false;
+    // Lossy, off by default (--gguf-shared-scales): dense products of GGUF weights of more than 64
+    // columns round their activations with one scale per 128 values where they have one per 32, and
+    // multiply by it once. The integer tensor cores of Turing and newer take it, for every block type
+    // but Q2_K, IQ1_M, MXFP4 and NVFP4. One value per process, the last Engine's:
+    // no other Engine may run while one with another value is built.
+    bool gguf_shared_scales                = false;
     // Extends prefill_cublas to the attention and GDN input projections, which hold about a fifth
     // of the linear parameters. Worth +13% prefill for +0.071% perplexity on top of what the route
     // already costs, the GDN half carrying nearly all of both. Separable because that is a
@@ -823,6 +830,11 @@ struct EngineOptions {
     // row-form kernel under either chain. On a native-FP4 card it replaces the A4 permission.
     // Where both this and nvfp4_w4a16 are set, nvfp4_w4a16 wins.
     bool nvfp4_w4a8_int                    = false;
+    // Packed INT4 weights in the tensor cores' order (FRACTIONAL_Q4_G256_MMA: Muse Glimmer's INT4
+    // release) with INT8 activations, one scale a token (of a rank's own inputs under tensor
+    // parallelism), in the text model's blocks and head at every width (--int4-w4a8). The release was
+    // trained so; by default the activations stay BF16.
+    bool int4_w4a8                         = false;
     // Muse opt-in prefill and shared KV page pool. Not exposed by the CLI until qualified.
     bool fast_prefill = false;
     std::uint32_t kv_page_budget_mib = 0;

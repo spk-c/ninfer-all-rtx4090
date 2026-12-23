@@ -111,6 +111,8 @@ struct Options {
     bool mlp_a8_decode                  = false;
     bool prefill_a8                     = true;
     bool prefill_cublas                 = false;
+    bool int4_w4a8                      = false;
+    bool gguf_shared_scales             = false;
     bool prefill_cublas_projections     = true;
     bool fast_prefill_kernel            = false;
     // NVFP4 W4A8 (int8 tensor cores): the family needs the model layer's admission flag, the same
@@ -164,8 +166,12 @@ std::string usage_text() {
            "       (--no-prefill-a8 is the opposite: scoring runs the prefill phase, so this is\n"
            "        how the integer prefill routes' perplexity cost is measured)\n"
            "       [--prefill-cublas [--no-prefill-cublas-projections]] [--fast-prefill-kernel]\n"
+           "       [--gguf-shared-scales]  (lossy: one activation scale per 128 values in the\n"
+           "        matrix products of GGUF weights)\n"
            "       [--nvfp4-w4a8-int]   (NVFP4 weights on the int8 tensor cores; --linear-routes\n"
            "        is the NINFER_LINEAR_ROUTES env, legacy=own MMQ, unified=grouped mainloop)\n"
+           "       [--int4-w4a8]       (packed INT4 weights with INT8 activations, one scale a\n"
+           "        token, as the release was trained)\n"
            "       [--ada-fp8]         (FP8 A8 routes on sm_89 cards where the shape is\n"
            "        registered; a build without the sm_89 A8 unit refuses the flag)\n"
            "       (--prefill-cublas scores through the cuBLAS prefill route, which is how its\n"
@@ -232,6 +238,8 @@ Options parse_arguments(const std::vector<std::string>& arguments,
             out.device = parse_integer<int>(value("--device"), "device");
         } else if (ninfer::product::switch_option(option, "fast-prefill-kernel",
                                                    [&](bool on) { out.fast_prefill_kernel = on; })) {
+        } else if (ninfer::product::switch_option(option, "int4-w4a8",
+                                                   [&](bool on) { out.int4_w4a8 = on; })) {
         } else if (ninfer::product::switch_option(option, "nvfp4-w4a8-int",
                                                    [&](bool on) { out.nvfp4_w4a8_int = on; })) {
         } else if (ninfer::product::switch_option(option, "ada-fp8",
@@ -371,6 +379,8 @@ Options parse_arguments(const std::vector<std::string>& arguments,
                                                    [&](bool on) { out.prefill_a8 = on; })) {
         } else if (ninfer::product::switch_option(option, "prefill-cublas",
                                                    [&](bool on) { out.prefill_cublas = on; })) {
+        } else if (ninfer::product::switch_option(option, "gguf-shared-scales",
+                                                   [&](bool on) { out.gguf_shared_scales = on; })) {
         } else if (ninfer::product::switch_option(option, "prefill-cublas-projections",
                                                    [&](bool on) { out.prefill_cublas_projections = on; })) {
         } else if (option == "--log-level") {
@@ -562,6 +572,8 @@ int run(const Options& options, const std::shared_ptr<spdlog::logger>& logger,
     engine_options.mlp_a8_decode    = options.mlp_a8_decode;
     engine_options.prefill_a8       = options.prefill_a8;
     engine_options.prefill_cublas   = options.prefill_cublas;
+    engine_options.int4_w4a8          = options.int4_w4a8;
+    engine_options.gguf_shared_scales = options.gguf_shared_scales;
     engine_options.prefill_cublas_projections = options.prefill_cublas_projections;
     engine_options.fast_prefill_kernel        = options.fast_prefill_kernel;
     engine_options.nvfp4_w4a8_int             = options.nvfp4_w4a8_int;
@@ -747,6 +759,8 @@ int run(const Options& options, const std::shared_ptr<spdlog::logger>& logger,
           {"rope_yarn_factor", options.rope_yarn_factor},
           {"rope_scaling_factor", options.rope_scaling_factor},
           {"rope_scaling_original_context", options.rope_scaling_original_context},
+          {"int4_w4a8", options.int4_w4a8},
+          {"gguf_shared_scales", options.gguf_shared_scales},
           {"fast_prefill_kernel", options.fast_prefill_kernel},
           {"stride_tokens", options.disjoint ? options.context : options.stride},
           {"windows", options.disjoint ? "disjoint" : "sliding"},
