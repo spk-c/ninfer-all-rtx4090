@@ -66,7 +66,7 @@ void costs_are_measured_then_scaled() {
     const float shape_one   = costs.cost(1, 1);
     const float shape_three = costs.cost(1, 3);
     require(shape_three > shape_one, "the relative shape grows with the width");
-    for (int round = 0; round < 8; ++round) { costs.observe(1, 3, 0.030); }
+    for (int round = 0; round < 8; ++round) { costs.observe(1, 3, round < 2 ? 0.150 : 0.030); }
     require(std::abs(costs.cost(1, 3) - 0.030F) < 1e-6F, "a measured width reports its seconds");
     require(std::abs(costs.cost(1, 1) - 0.030F * shape_one / shape_three) < 1e-6F,
             "an unmeasured width scales from the measured one");

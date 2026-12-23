@@ -120,7 +120,10 @@ public:
         float& cost           = seconds_[bucket][batch_size - 1U][window - 1U];
         std::uint16_t& counts = samples_[bucket][batch_size - 1U][window - 1U];
         const auto sample     = static_cast<float>(seconds);
-        cost                  = counts == 0 ? sample : cost + kAlpha * (sample - cost);
+        // The first two rounds of each width/context bucket may record CUDA graphs.
+        if (counts >= kWarmRounds) {
+            cost = counts == kWarmRounds ? sample : cost + kAlpha * (sample - cost);
+        }
         if (counts != UINT16_MAX) { ++counts; }
     }
 
@@ -180,6 +183,7 @@ private:
 
     static constexpr float kAlpha                  = 0.125F;
     static constexpr std::uint16_t kMeasuredRounds = 4;
+    static constexpr std::uint16_t kWarmRounds = 2;
     // Verification cost of 1..15 drafts relative to one, from the upstream adaptive-MTP baseline.
     static constexpr std::array<float, kAdaptiveMtpMaximumDrafts> kRelativeCost{
         1.000F, 1.075F, 1.064F, 1.125F, 1.177F, 1.227F, 1.281F, 1.334F,
@@ -764,7 +768,10 @@ public:
         float& cost           = seconds_[rows - 1U];
         std::uint16_t& counts = samples_[rows - 1U];
         const auto sample     = static_cast<float>(seconds);
-        cost                  = counts == 0 ? sample : cost + kAlpha * (sample - cost);
+        // The first two rounds of each width/context bucket may record CUDA graphs.
+        if (counts >= kWarmRounds) {
+            cost = counts == kWarmRounds ? sample : cost + kAlpha * (sample - cost);
+        }
         if (counts != UINT16_MAX) { ++counts; }
     }
 
@@ -847,6 +854,7 @@ public:
 private:
     static constexpr float kAlpha                  = 0.125F;
     static constexpr std::uint16_t kMeasuredRounds = 4;
+    static constexpr std::uint16_t kWarmRounds = 2;
     static constexpr float kRowShare               = 0.05F;
     // A deeper plan replaces a shallower one only for a ratio this much better.
     static constexpr float kGain = 1.005F;
