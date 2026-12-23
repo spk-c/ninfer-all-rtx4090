@@ -33,8 +33,8 @@ compared with v0.1.26 on the maintainer's RTX 4090, using Muse-Glimmer 1.5
 and Swift Qwen4 at 16K/64K/128K/200K context. All 32 measurements were
 valid and all 16 matched output-token hashes agreed; 18/18 targeted CTests
 passed. Qwen4 prefill improved by 3.27–7.12%, while Muse prefill stayed
-within 1%. Decode results vary; focused repeats and release qualification
-are separate gates.
+within 1%. Decode results vary; 24 focused repeat measurements also matched all output hashes.
+Muse converter tests passed 14/14. Exact future native packages are separately qualified.
 
 [Full candidate evidence and limits](docs/performance/rtx4090-wavecut-2026-12-23.md) ·
 [Raw numeric results](docs/performance/rtx4090-wavecut-2026-12-23.json).
