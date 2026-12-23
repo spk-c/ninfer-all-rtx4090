@@ -1,7 +1,6 @@
 #include "ops/linear/q4/fractional.h"
 
 #include "core/device_launch.h"
-#include "core/device_shared_memory.h"
 #include "core/fractional_q4.cuh"
 #include "ops/common/device_multiprocessors.h"
 #include "ops/common/device_route_lookup.h"

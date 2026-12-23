@@ -8,7 +8,6 @@
 #include "ops/linear/q4/fractional.h"
 
 #include "core/device_launch.h"
-#include "core/device_shared_memory.h"
 #include "core/fractional_q4.cuh"
 #include "ops/common/device_tier.h"
 #include "ops/common/memory.cuh"
@@ -110,13 +109,13 @@ __global__ void __launch_bounds__(128)
         const unsigned codes[2] = {reinterpret_cast<const unsigned*>(group[0].codes)[lane],
                                    reinterpret_cast<const unsigned*>(group[groups].codes)[lane]};
         const float2 scales[2]  = {scale_offset(group[0]), scale_offset(group[groups])};
-        const float inputs      = static_cast<float>(pre_sm80::dp4a_s8(
-            first, 0x01010101, pre_sm80::dp4a_s8(second, 0x01010101, 0)));
+        const float inputs      = static_cast<float>(__dp4a(
+            first, 0x01010101, __dp4a(second, 0x01010101, 0)));
 #pragma unroll
         for (int r = 0; r < 2; ++r) {
-            const int dot = pre_sm80::dp4a_s8(
+            const int dot = __dp4a(
                 first, static_cast<int>(codes[r] & 0x0f0f0f0fu),
-                pre_sm80::dp4a_s8(second, static_cast<int>(codes[r] >> 4 & 0x0f0f0f0fu), 0));
+                __dp4a(second, static_cast<int>(codes[r] >> 4 & 0x0f0f0f0fu), 0));
             sum[r] = fmaf(scales[r].x, fmaf(scales[r].y, inputs, static_cast<float>(dot)), sum[r]);
         }
     }
@@ -253,8 +252,8 @@ void product(const FractionalQ4Block* weights, Int8Input input, Out* out, int n,
         CUDA_CHECK(cudaGetLastError());
         return;
     }
-    // The widest tile whose two stages fit the card's shared memory: 48 KiB on Pascal, 64 on Turing.
-    const int widest = current_device_pascal() ? 32 : current_device_turing() ? 64 : 128;
+    // Select the widest tile whose two stages fit the supported device tier.
+    const int widest = current_device_turing() ? 64 : 128;
     // Whole tiles of it, then the narrowest that holds the rest.
     for (int done = 0; done < tokens;) {
         const int left  = tokens - done;
