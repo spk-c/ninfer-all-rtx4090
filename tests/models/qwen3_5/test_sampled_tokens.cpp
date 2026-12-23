@@ -6,9 +6,8 @@
 // the sampled reply, token for token, while its text stays the rendered chat's. Everything the
 // client changed goes back to the tokenizer's tokens, and so does a request that keeps none.
 //
-// Two dialects cover both shapes of a reply: Qwen's prompt opens the reasoning, so the reply
-// continues a run of text the prompt began, and Mistral's reply starts on a run of its own and
-// writes a tool call. Their shipped templates render both.
+// Cover Qwen reasoning and XML tool calls using the fork's shipped template; the encoder
+// also tests replies beginning a new run independently of the prompt.
 
 #include "models/qwen3_5/frontend/frontend.h"
 #include "models/qwen3_5/frontend/resources.h"
@@ -310,41 +309,39 @@ void test_context_limit() {
         expect(frontend.count_tokens(input(turns)) == ids_of(prompt).size(),
                "the count is the prompt's at the limit");
     }
-    wide.clear_caches();
-    expect(ids_of(wide.prepare(input(turns))) == plain, "a cleared cache forgets the replies");
+    const auto fresh = make_frontend(ninfer::models::Architecture::Qwen3_5, chat);
+    expect(ids_of(fresh.prepare(input(turns))) == plain, "another frontend does not inherit replies");
 }
 
 void test_tool_call() {
-    const auto frontend = make_frontend(ninfer::models::Architecture::Mistral5,
-                                        read_source("tools/chat_templates/mistral5.jinja"));
-    const auto user     = message(User, "go");
-    auto first          = frontend.prepare(input({user}));
-    const Ids prompt    = ids_of(first);
-    const Ids opening   = joined({{marker("[THINK]")}, by_byte("ab ab"), {marker("[/THINK]")},
-                                  {marker("[TOOL_CALLS]")}, by_byte("tab"), {marker("[ARGS]")}});
-    const Ids reply = joined({opening, by_byte(R"({"ab": "ab"})"), {marker("</s>")}});
+    // Mistral 5 is not a family in this fork. Exercise the real Qwen XML dialect instead.
+    const auto frontend = make_frontend(ninfer::models::Architecture::Qwen3_5,
+                                        read_source("tools/chat_templates/qwen3_8.jinja"));
+    const auto user = message(User, "go");
+    auto first = frontend.prepare(input({user}));
+    const Ids prompt = ids_of(first);
+    const Ids reasoning = joined({by_byte("ab ab\n"), {marker("</think>")}, by_byte("\n\n")});
+    const Ids opening = joined({reasoning, {marker("<tool_call>")}});
+    const Ids reply = joined({opening, by_byte("\n<function=tab>\n<parameter=ab>\nab\n</parameter>\n</function>\n"),
+                              {marker("</tool_call>"), marker("<|im_end|>")}});
     first.take_reply_keeper()(reply);
     auto call = message(Assistant, "", "ab ab");
-    call.tool_calls.push_back({.id = "123456789", .name = "tab", .arguments_json = R"({"ab": "ab"})"});
-    auto result         = message(Tool, "ok");
+    call.tool_calls.push_back({.id = "123456789", .name = "tab", .arguments_json = R"({"ab":"ab"})"});
+    auto result = message(Tool, "ok");
     result.tool_call_id = "123456789";
-    const Ids next      = ids_of(frontend.prepare(input({user, call, result})));
-    expect(starts_with(next, joined({prompt, reply})), "a reply with a tool call is repeated");
-    // Other arguments: the match goes on to the call's arguments.
-    call.tool_calls[0].arguments_json = R"({"ab": "b"})";
-    const Ids changed                 = ids_of(frontend.prepare(input({user, call, result})));
+    const Ids next = ids_of(frontend.prepare(input({user, call, result})));
+    expect(starts_with(next, joined({prompt, reply})), "a reply with a Qwen tool call is repeated");
+    call.tool_calls[0].arguments_json = R"({"ab":"b"})";
+    const Ids changed = ids_of(frontend.prepare(input({user, call, result})));
     expect(starts_with(changed, joined({prompt, opening})) &&
                !starts_with(changed, joined({prompt, reply})),
-           "changed arguments keep the tokens before them");
-    // Two replies to one prompt: a cut-off reply leaves the runs it finished.
-    auto other       = frontend.prepare(input({user}));
-    const Ids partly = {marker("[THINK]"), kBytes + 'a', kBytes + 'b'};
-    other.take_reply_keeper()(partly);
-    expect(starts_with(ids_of(frontend.prepare(input({user, message(Assistant, "x", "ab")}))),
-                       joined({prompt, partly, {marker("[/THINK]")}})),
-           "a reply cut off in its reasoning is repeated");
+           "changed arguments keep the preceding completed runs, not the changed tool run");
+    auto other = frontend.prepare(input({user}));
+    other.take_reply_keeper()(joined({reasoning, {marker("<tool_call>")}, by_byte("\n<function=tab")}));
+    expect(starts_with(ids_of(frontend.prepare(input({user, message(Assistant, "x", "ab ab")}))),
+                       joined({prompt, reasoning})),
+           "a reply cut off in its tool call retains its completed reasoning");
 }
-
 void test_encoder() {
     const fi::Tokenizer& tokenizer = *vocabulary().parsed;
     fi::SampledRuns runs;

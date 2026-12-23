@@ -1251,7 +1251,7 @@ int main(int argc, char** argv) {
             const std::int32_t widths[] = {9, 17, 40, 70, 257};
             const std::int32_t k        = 2816;
             if (k % gguf_block_shape(c.qtype).elements != 0) { continue; }
-            const int f = run_type(c, seed++, k, 256, widths);
+            const int f = run_type(c, seed++, k, widths, 256);
             std::cout << (f == 0 ? "OK   " : "FAIL ") << "gguf " << c.name << " shared scales"
                       << (ops::gguf::matrix_shares_scales(ops::detail::gguf_type(c.qtype), 70) ? ""
                                                                                           : " (no form)")
