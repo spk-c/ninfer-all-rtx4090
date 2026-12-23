@@ -1090,7 +1090,7 @@ void set_matrix_shared_scales(bool on) { shared_scales = on; }
 
 bool matrix_shares_scales(GgmlType type, int columns) {
     return shared_scales && columns > 64 && ggml_cuda_mmq_shares_scales(detail::to_ggml(type)) &&
-           !current_device_pre_turing();
+           ::ninfer::ops::detail::current_device_compute_capability(0) >= 75;
 }
 
 int matrix_activation_layout(GgmlType type) {
