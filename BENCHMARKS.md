@@ -26,6 +26,19 @@ this is an opt-in high-throughput profile, not a general default.
 **[Full setup, hardware, and measurements](docs/performance/rtx4090-v020-qwen4-q8-device-2026-12-08.md)** ·
 [INI profile](configs/rtx4090-qwen4-iq4xs-mtp1207-q8-device-v020.ini) · [Numeric evidence](docs/performance/rtx4090-v020-qwen4-q8-device-2026-12-08.json).
 
+## WaveCut integration candidate (2026-12-23)
+
+The native Windows CUDA 13.4.92 SM89 source candidate (`6c28da7af`) was
+compared with v0.1.26 on the maintainer's RTX 4090, using Muse-Glimmer 1.5
+and Swift Qwen4 at 16K/64K/128K/200K context. All 32 measurements were
+valid and all 16 matched output-token hashes agreed; 18/18 targeted CTests
+passed. Qwen4 prefill improved by 3.27–7.12%, while Muse prefill stayed
+within 1%. Decode results vary; focused repeats and release qualification
+are separate gates.
+
+[Full candidate evidence and limits](docs/performance/rtx4090-wavecut-2026-12-23.md) ·
+[Raw numeric results](docs/performance/rtx4090-wavecut-2026-12-23.json).
+
 ## Selected historical evidence
 
 Historical results are kept for reproducibility, not presented as current throughput.
