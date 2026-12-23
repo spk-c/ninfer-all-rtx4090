@@ -359,6 +359,10 @@ std::string usage_text(const char* argv0) {
            "  --int4-w4a8                   packed INT4 weights (Muse Glimmer INT4): INT8\n"
            "                                activations, one scale a token, as the release was\n"
            "                                trained; default BF16\n"
+           "  --gguf-shared-scales          lossy: round the activations of GGUF weights' matrix\n"
+           "                                products with one scale per 128 values instead of\n"
+           "                                one per 32 (faster prompts on Turing and newer).\n"
+           "                                Off by default\n"
            "  --prefill-cublas              hand wide prefill GEMMs to cuBLAS: a large\n"
            "                                prefill speedup for a small perplexity cost;\n"
            "                                wants a larger --prefill-chunk\n"
@@ -664,6 +668,8 @@ Options parse_arguments(const std::vector<std::string>& arguments,
                     : std::optional(parse_u32(text, "mtp-attention-window", true));
         } else if (product::switch_option(arg, "prefill-cublas",
                                           [&](bool on) { options.prefill_cublas = on; })) {
+        } else if (product::switch_option(arg, "gguf-shared-scales",
+                                          [&](bool on) { options.gguf_shared_scales = on; })) {
         } else if (product::switch_option(arg, "prefill-cublas-projections", [&](bool on) {
                        options.prefill_cublas_projections = on;
                    })) {

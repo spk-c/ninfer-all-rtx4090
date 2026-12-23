@@ -235,7 +235,12 @@ std::size_t matrix_fixup_bytes_impl(int rows, int columns) {
     return selected;
 }
 
-template <ggml_type type, int J, typename Dst, bool accumulate, int async = 0>
+// Whether products in column tiles of J have kernels for activations that hold one scale per 128
+// values (matrix_shares_scales); the other kernels read them as any activation.
+template <ggml_type type, int J>
+inline constexpr bool kSharedScaleTiles = J == 128 && ggml_cuda_mmq_shares_scales(type);
+
+template <ggml_type type, int J, typename Dst, bool accumulate, int async = 0, bool shared = false>
 void launch_matrix(const MatrixLaunch& launch, const char* weight, int stride_row_blocks, int rows,
                    int k, const int* activation, int columns, Dst* out,
                    std::int64_t out_column_stride, float* fixup, cudaStream_t stream, float* partial) {
@@ -245,12 +250,12 @@ void launch_matrix(const MatrixLaunch& launch, const char* weight, int stride_ro
     int device = 0;
     check(cudaGetDevice(&device), "device");
     std::call_once(raised[device & 15], [&] {
-        check(cudaFuncSetAttribute(mul_mat_q<type, J, false, GGML_PREC_Q8, Dst, accumulate, async>,
+        check(cudaFuncSetAttribute(mul_mat_q<type, J, false, GGML_PREC_Q8, Dst, accumulate, async, shared>,
                                    cudaFuncAttributeMaxDynamicSharedMemorySize,
                                    static_cast<int>(launch.shared)),
               "matrix shared memory");
         if constexpr (!std::is_same_v<Dst, float>) {
-            check(cudaFuncSetAttribute(mul_mat_q<type, J, false, GGML_PREC_Q8, float, false, async>,
+            check(cudaFuncSetAttribute(mul_mat_q<type, J, false, GGML_PREC_Q8, float, false, async, shared>,
                                        cudaFuncAttributeMaxDynamicSharedMemorySize,
                                        static_cast<int>(launch.shared)),
                   "matrix partial shared memory");
@@ -262,7 +267,7 @@ void launch_matrix(const MatrixLaunch& launch, const char* weight, int stride_ro
     const dim3 block_dims(WARP_SIZE, launch.threads / WARP_SIZE, 1);
     const int stride        = static_cast<int>(out_column_stride);
     if (!launch.stream_k) {
-        mul_mat_q<type, J, false, GGML_PREC_Q8, Dst, accumulate, async>
+        mul_mat_q<type, J, false, GGML_PREC_Q8, Dst, accumulate, async, shared>
             <<<dim3(launch.row_tiles, launch.column_tiles, 1), block_dims, launch.shared, stream>>>(
                 weight, activation, nullptr, nullptr, out, nullptr, nullptr, blocks_fd, rows,
                 columns, stride_row_blocks, columns, stride, one_fd, one_fd, 0, 0, 0, one_fd,
@@ -280,13 +285,13 @@ void launch_matrix(const MatrixLaunch& launch, const char* weight, int stride_ro
         partials_only = launch.fixup && segment < k / qk;
     }
     if (partials_only) {
-        mul_mat_q<type, J, false, GGML_PREC_Q8, float, false, async>
+        mul_mat_q<type, J, false, GGML_PREC_Q8, float, false, async, shared>
             <<<dim3(launch.blocks, 1, 1), block_dims, launch.shared, stream>>>(
             weight, activation, nullptr, nullptr, partial, fixup, nullptr,
             blocks_fd, rows, columns, stride_row_blocks, columns, rows, one_fd, one_fd, 0, 0, 0,
             one_fd, one_fd, 0, 0, 0, ntx_fd);
     } else {
-        mul_mat_q<type, J, false, GGML_PREC_Q8, Dst, accumulate, async>
+        mul_mat_q<type, J, false, GGML_PREC_Q8, Dst, accumulate, async, shared>
             <<<dim3(launch.blocks, 1, 1), block_dims, launch.shared, stream>>>(
             weight, activation, nullptr, nullptr, out, launch.fixup ? fixup : nullptr, nullptr,
             blocks_fd, rows, columns, stride_row_blocks, columns, stride, one_fd, one_fd, 0, 0, 0,
@@ -324,25 +329,31 @@ void matrix_product_impl(const void* weight, std::int64_t row_bytes, int rows, i
     const auto* y             = static_cast<const int*>(activation);
     auto* f                   = static_cast<float*>(fixup);
     const int stride_row      = static_cast<int>(row_bytes / block_bytes);
+    const bool shared_scales = matrix_shares_scales(static_cast<GgmlType>(type), columns);
     const auto run = [&](auto tile) {
         constexpr int J = decltype(tile)::value;
-        if constexpr (async_matrix_built<type>()) {
-            constexpr int word = ggml_cuda_mmq_async_word(type);
-            if (launch.async == word) {
-                launch_matrix<type, J, Dst, accumulate, word>(launch, x, stride_row, rows, k, y,
-                                                              columns, out, out_column_stride, f,
-                                                              stream, partial);
-                return;
+        const auto start = [&](auto copy, auto shared) {
+            launch_matrix<type, J, Dst, accumulate, decltype(copy)::value, decltype(shared)::value>(
+                launch, x, stride_row, rows, k, y, columns, out, out_column_stride, f, stream, partial);
+        };
+        const auto choose = [&](auto shared) {
+            if constexpr (async_matrix_built<type>()) {
+                constexpr int word = ggml_cuda_mmq_async_word(type);
+                if (launch.async == word) {
+                    return start(std::integral_constant<int, word>{}, shared);
+                }
+                if constexpr (!decltype(shared)::value) {
+                    if (launch.async == 4) {
+                        return start(std::integral_constant<int, 4>{}, shared);
+                    }
+                }
             }
-            if (launch.async == 4) {
-                launch_matrix<type, J, Dst, accumulate, 4>(launch, x, stride_row, rows, k, y,
-                                                           columns, out, out_column_stride, f,
-                                                           stream, partial);
-                return;
-            }
+            start(std::integral_constant<int, 0>{}, shared);
+        };
+        if constexpr (kSharedScaleTiles<type, J>) {
+            if (shared_scales) { return choose(std::true_type{}); }
         }
-        launch_matrix<type, J, Dst, accumulate>(launch, x, stride_row, rows, k, y, columns, out,
-                                                out_column_stride, f, stream, partial);
+        choose(std::false_type{});
     };
     switch (launch.J) {
     case 16: return run(std::integral_constant<int, 16>{});

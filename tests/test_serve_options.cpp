@@ -761,8 +761,13 @@ int main() {
                           make_engine_options(parse({"ninfer-serve", "model.ninfer", "--int4-w4a8"}))
                               .int4_w4a8,
                       "--int4-w4a8 is on by default or did not reach the Engine options");
+    failures += check(!default_engine.gguf_shared_scales &&
+                          make_engine_options(parse({"ninfer-serve", "model.ninfer",
+                                                     "--gguf-shared-scales"}))
+                              .gguf_shared_scales,
+                      "--gguf-shared-scales is on by default or did not reach the Engine options");
     for (const char* flag : {"--prefill-cublas", "--no-prefill-cublas-projections", "--lookup-ngram",
-                             "--int4-w4a8"}) {
+                             "--int4-w4a8", "--gguf-shared-scales"}) {
         failures += check(kv_help.find(flag) != std::string::npos,
                           "serve help omits an accepted prefill or drafting control");
     }

@@ -329,6 +329,10 @@ std::string serve_usage_text(const char* argv0) {
            "  --int4-w4a8                   packed INT4 weights (Muse Glimmer INT4): INT8\n"
            "                                activations, one scale a token, as the release was\n"
            "                                trained; default BF16\n"
+           "  --gguf-shared-scales          lossy: round the activations of GGUF weights' matrix\n"
+           "                                products with one scale per 128 values instead of\n"
+           "                                one per 32 (faster prompts on Turing and newer).\n"
+           "                                Off by default\n"
            "  --mlp-a8-decode               integer-activation MLP gate_up at decode and\n"
            "                                verify widths\n"
            "  --lm-head-q4 | --lm-head-q6   store the output head as Q4 or Q6 while loading\n"
@@ -1870,6 +1874,10 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
             continue;
         }
         if (product::switch_option(arg, "nvfp4-w4a16", [&](bool on) { options.nvfp4_w4a16 = on; })) {
+            continue;
+        }
+        if (product::switch_option(arg, "gguf-shared-scales",
+                                   [&](bool on) { options.gguf_shared_scales = on; })) {
             continue;
         }
         if (arg == "--lookup-ngram") {
