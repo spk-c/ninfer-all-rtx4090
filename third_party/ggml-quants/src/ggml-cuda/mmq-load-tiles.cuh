@@ -1818,6 +1818,78 @@ template <ggml_type type, int J, bool fallback> static __device__ __forceinline_
     }
 }
 
+template <ggml_type type, int J, bool fallback, class Reader>
+static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_xs_reader(
+        Reader rd, const char * __restrict__ x, int * __restrict__ x_tile, const int kbx0,
+        const int i_max, const int stride) {
+    constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
+    constexpr int nwarps      = ggml_cuda_mmq_get_nthreads(type, J, fallback) / warp_size;
+    constexpr int I           = ggml_cuda_mmq_get_I(type, J, fallback);
+    constexpr int sram_stride = ggml_cuda_mmq_get_sram_stride(type, J, fallback);
+
+#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+    int   * x_qs = (int   *)  x_tile;
+    float * x_df = (float *) (x_qs + MMQ_TILE_NE_K*2);
+#else
+    constexpr tile_x_sizes txs = mmq_get_dp4a_tile_x_sizes(GGML_TYPE_IQ4_XS, I);
+    int   * x_qs = (int   *)  x_tile;
+    float * x_df = (float *) (x_qs + txs.qs);
+#endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+
+    constexpr int threads_per_row = MMQ_ITER_K / (4 * QR4_XS);
+    constexpr int nrows = warp_size / threads_per_row;
+    const int kqsx = threadIdx.x % threads_per_row;
+
+#pragma unroll
+    for (int i0 = 0; i0 < I; i0 += nrows*nwarps) {
+        int i = i0 + (nrows == 1 ? threadIdx.y : threadIdx.y*nrows + threadIdx.x/threads_per_row);
+
+        if (fallback) {
+            i = min(i, i_max);
+        }
+
+        const block_iq4_xs * bxi = (const block_iq4_xs *) x + kbx0 + i*stride;
+        const uint32_t aux_q4 = rd.u32(bxi->qs + 4*kqsx);
+        if constexpr (!Reader::unpacks) { continue; }
+        const int2 v = get_int_from_table_16(int(aux_q4), kvalues_iq4nl);
+        const int k0 = 8 * (kqsx / 4) + kqsx % 4;
+
+#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+        x_qs[i*sram_stride + k0 + 0] = v.x;
+        x_qs[i*sram_stride + k0 + 4] = v.y;
+#else
+        x_qs[i*(2*MMQ_TILE_NE_K + 1) + k0 + 0] = v.x;
+        x_qs[i*(2*MMQ_TILE_NE_K + 1) + k0 + 4] = v.y;
+#endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+    }
+
+    constexpr int rows_per_warp = warp_size / 8;
+#pragma unroll
+    for (int i0 = 0; i0 < I; i0 += nwarps * rows_per_warp) {
+        int i = i0 + threadIdx.y * rows_per_warp + threadIdx.x / (MMQ_TILE_NE_K/4);
+
+        if (fallback) {
+            i = min(i, i_max);
+        }
+
+        const block_iq4_xs * bxi = (const block_iq4_xs *) x + kbx0 + i*stride;
+        const uint32_t d_bits = rd.u16(&bxi->d);
+        const uint32_t scales_h_bits = rd.u16(&bxi->scales_h);
+        const uint32_t scales_l_byte = rd.u8(&bxi->scales_l[(threadIdx.x % 8)/2]);
+        if constexpr (!Reader::unpacks) { continue; }
+
+        const float d = __half2float(__ushort_as_half(static_cast<unsigned short>(d_bits)));
+        const int ls = ((static_cast<int>(scales_l_byte) >> (4*(threadIdx.x % 2))) & 0x0F)
+            | (((static_cast<int>(scales_h_bits) >> (2*(threadIdx.x % 8))) & 0x03) << 4);
+
+#if defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+        x_df[i*sram_stride             + threadIdx.x % 8] = d * (ls - 32);
+#else
+        x_df[i*(MMQ_TILE_NE_K/4) + i/4 + threadIdx.x % 8] = d * (ls - 32);
+#endif // defined(AMD_MFMA_AVAILABLE) || defined(TURING_MMA_AVAILABLE) || defined(AMD_WMMA_AVAILABLE)
+    }
+}
+
 template <ggml_type type, int J, bool fallback> static __device__ __forceinline__ void ggml_cuda_mmq_load_tiles_iq4_nl(
         const char * __restrict__ x, int * __restrict__ x_tile, const int kbx0, const int i_max, const int stride) {
     constexpr int warp_size   = ggml_cuda_get_physical_warp_size();
@@ -2138,6 +2210,7 @@ static constexpr __device__ bool ggml_cuda_mmq_reads_ahead(const ggml_type type,
         case GGML_TYPE_IQ2_XXS: return !(experts ? pascal || (volta && J == 64) : volta && J == 32);
         case GGML_TYPE_IQ3_XXS:
         case GGML_TYPE_IQ3_S:   return !(experts ? pascal || (volta && J == 64) || (ampere && J == 16) : volta && J == 32);
+        case GGML_TYPE_IQ4_XS:  return ampere && J == 128 && !experts;
         default:                return false;
     }
 }
@@ -2156,6 +2229,7 @@ static constexpr __host__ __device__ int ggml_cuda_mmq_ahead_words(const ggml_ty
         case GGML_TYPE_IQ2_S:   return 5*rows(8);
         case GGML_TYPE_IQ3_XXS: return 4*rows(8);
         case GGML_TYPE_IQ3_S:   return 6*rows(8);
+        case GGML_TYPE_IQ4_XS:  return rows(MMQ_ITER_K / (4 * QR4_XS)) + 3*rows(8);
         default:                return 1;
     }
 }
@@ -2172,6 +2246,7 @@ template <ggml_type type, int J, bool fallback, class Reader> static __device__ 
     else if constexpr (type == GGML_TYPE_IQ2_S) { ggml_cuda_mmq_load_tiles_iq2_s<type, J, fallback>(rd, x, x_tile, kbx0, i_max, stride); }
     else if constexpr (type == GGML_TYPE_IQ3_XXS) { ggml_cuda_mmq_load_tiles_iq3_xxs<type, J, fallback>(rd, x, x_tile, kbx0, i_max, stride); }
     else if constexpr (type == GGML_TYPE_IQ3_S) { ggml_cuda_mmq_load_tiles_iq3_s<type, J, fallback>(rd, x, x_tile, kbx0, i_max, stride); }
+    else if constexpr (type == GGML_TYPE_IQ4_XS) { ggml_cuda_mmq_load_tiles_iq4_xs_reader<type, J, fallback>(rd, x, x_tile, kbx0, i_max, stride); }
 }
 
 template <ggml_type type, int J, bool fallback, class Reader = ggml_cuda_mmq_direct>

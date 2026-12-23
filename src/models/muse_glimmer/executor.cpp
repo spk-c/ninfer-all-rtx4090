@@ -26,6 +26,7 @@
 #include "ninfer/ops/weight_input.h"
 #include "ops/common/device_route_lookup.h"
 #include "ops/kv_cache/row128_rotate.h"
+#include "ops/linear/gguf/ggml_bridge.h"
 #include "ops/linear/gguf/ggml_bridge_args.h"
 #include "ops/linear/gguf/ggml_fattn.h"
 #include "ops/linear/gguf/gguf_linear.h"
@@ -1318,6 +1319,50 @@ struct Executor::Impl {
         }();
         __nv_bfloat16* mid = nullptr;
         void* quantized    = nullptr;
+        std::vector<int> width_slices;
+        int gate_up_width = width;
+        // A whole [gate; up] plane exceeds L2 for Muse. Slice its rows so each projection keeps
+        // its FP32 output and weights closer to the fused SwiGLU read. Only prefill widths whose
+        // column tiles leave the matrix launch without stream-K fixup are eligible: slicing
+        // changes their row-tile count, and a split K accumulation order would change numerics.
+        const bool slice_width = [&] {
+            if (!fused_swiglu || p.gate_up.parts.size() != 2 || width <= 4096 || t < 512 ||
+                t % 512 != 0) {
+                return false;
+            }
+            for (const auto& part : p.gate_up.parts) {
+                if (!is_gguf(part.weight.qtype) || part.weight.n != width ||
+                    part.weight.k != hidden || part.weight.input_columns != nullptr) {
+                    return false;
+                }
+            }
+            const auto gate_type = ops::detail::gguf_type(p.gate_up.parts[0].weight.qtype);
+            return p.gate_up.parts[0].weight.qtype == p.gate_up.parts[1].weight.qtype &&
+                   !gguf::matrix_shares_scales(gate_type, t);
+        }();
+        const bool use_1024_plane = slice_width && t % 1024 == 0;
+        if (slice_width) {
+            int widest = 0;
+            if (width == 19968) {
+                // 156 row tiles: 32 + 4x31 keeps both 512- and 1024-column matrix launches
+                // above the no-fixup threshold and bounds the gate/up plane to 4096 rows.
+                for (const int subset : {4096, 3968, 3968, 3968, 3968}) {
+                    width_slices.push_back(subset);
+                    widest = std::max(widest, subset);
+                }
+            } else {
+                for (int r0 = 0; r0 < width;) {
+                    const int remaining = width - r0;
+                    int subset          = std::min(4096, remaining);
+                    const int next      = remaining - subset;
+                    if (next > 0 && next < 29 * 128) { subset = remaining; }
+                    width_slices.push_back(subset);
+                    widest = std::max(widest, subset);
+                    r0 += subset;
+                }
+            }
+            gate_up_width = widest;
+        }
         if (fused_swiglu) {
             quantized = workspace->alloc_bytes(gguf::matrix_activation_bytes(width, t)).data;
         } else {
@@ -1326,18 +1371,65 @@ struct Executor::Impl {
         }
         {
             auto plane_scope = workspace->scope();
-            const int rows   = std::min(t, kMlpRows);
-            auto* gate_up    = static_cast<float*>(
-                workspace->alloc_bytes(std::size_t(rows) * 2 * width * 4).data);
-            for (int at = 0; at < t; at += kMlpRows) {
-                const int n = std::min(kMlpRows, t - at);
-                project(mlp_x + std::int64_t(at) * hidden, p.gate_up, gate_up, n, gemv_order);
-                if (fused_swiglu) {
-                    gguf::quantize_swiglu_matrix_activation(
-                        ops::detail::gguf_type(p.down.weight.qtype), gate_up, width, n, at, t,
-                        quantized, stream);
+            // A full 1024-token chunk halves the projection launches while the sliced gate/up
+            // plane still fits; other token counts keep the original 512-row planes.
+            const int rows = use_1024_plane ? std::min(t, 1024) : std::min(t, kMlpRows);
+            auto* gate_up  = static_cast<float*>(
+                workspace->alloc_bytes(std::size_t(rows) * 2 * gate_up_width * 4).data);
+            // Quantize the projection input once per chunk and share it across every width slice.
+            void* input_q =
+                slice_width
+                    ? workspace->alloc_bytes(gguf::matrix_activation_bytes(hidden, rows)).data
+                    : nullptr;
+            for (int at = 0; at < t; at += rows) {
+                const int n = std::min(rows, t - at);
+                if (slice_width) {
+                    const auto gate_type = ops::detail::gguf_type(p.gate_up.parts[0].weight.qtype);
+                    gguf::quantize_matrix_activation(gate_type, mlp_x + std::int64_t(at) * hidden,
+                                                     hidden, n, nullptr, input_q, stream);
+                    int r0 = 0;
+                    for (const int subset : width_slices) {
+                        Weight gate_view = p.gate_up.parts[0].weight;
+                        Weight up_view   = p.gate_up.parts[1].weight;
+                        for (Weight* view : {&gate_view, &up_view}) {
+                            const auto block =
+                                gguf::block_shape(ops::detail::gguf_type(view->qtype));
+                            const std::int64_t row_bytes =
+                                std::int64_t(view->k / block.elements) * block.bytes;
+                            view->n     = subset;
+                            view->qdata = static_cast<const char*>(view->qdata) +
+                                          std::int64_t(r0) * row_bytes;
+                        }
+                        ops::detail::GgufProduct products[2];
+                        products[0].weight   = &gate_view;
+                        products[0].row      = 0;
+                        products[0].f32      = gate_up;
+                        products[0].f32_rows = 2 * subset;
+                        products[1].weight   = &up_view;
+                        products[1].row      = subset;
+                        products[1].f32      = gate_up;
+                        products[1].f32_rows = 2 * subset;
+                        Tensor in(const_cast<__nv_bfloat16*>(mlp_x + std::int64_t(at) * hidden),
+                                  DType::BF16, {hidden, n});
+                        ops::detail::gguf_project(
+                            in, std::span<const ops::detail::GgufProduct>(products, 2), *workspace,
+                            stream, nullptr, input_q);
+                        const std::size_t offset = gguf::matrix_activation_bytes(r0, t) -
+                                                   gguf::matrix_activation_bytes(0, t);
+                        gguf::quantize_swiglu_matrix_activation(
+                            ops::detail::gguf_type(p.down.weight.qtype), gate_up, subset, n, at, t,
+                            static_cast<char*>(quantized) + offset, stream);
+                        r0 += subset;
+                    }
                 } else {
-                    kernels::swiglu(gate_up, n, width, mid + std::int64_t(at) * width, stream);
+                    project(mlp_x + std::int64_t(at) * hidden, p.gate_up, gate_up, n, gemv_order);
+                    if (fused_swiglu) {
+                        gguf::quantize_swiglu_matrix_activation(
+                            ops::detail::gguf_type(p.down.weight.qtype), gate_up, width, n, at, t,
+                            quantized, stream);
+                    } else {
+                        kernels::swiglu(gate_up, n, width, mid + std::int64_t(at) * width, stream);
+                    }
                 }
             }
         }

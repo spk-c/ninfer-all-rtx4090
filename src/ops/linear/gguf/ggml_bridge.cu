@@ -1176,8 +1176,8 @@ void quantize_matrix_activation(GgmlType type, const __nv_bfloat16* x, int k, in
 void quantize_swiglu_matrix_activation(GgmlType type, const float* gate_up, int k, int columns,
                                        int column_base, int columns_total, void* out,
                                        cudaStream_t stream) {
-    if (k <= 0 || k % (4 * detail::kMatrixQuantizeThreads) != 0 || columns <= 0 ||
-        column_base < 0 || columns_total < column_base + columns) {
+    if (k <= 0 || k % 128 != 0 || columns <= 0 || column_base < 0 ||
+        columns_total < column_base + columns) {
         throw std::invalid_argument("gguf fused SwiGLU matrix activation: invalid geometry");
     }
     if (matrix_shares_scales(type, columns_total)) {

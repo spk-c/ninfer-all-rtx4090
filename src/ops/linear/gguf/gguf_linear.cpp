@@ -538,8 +538,16 @@ void gguf_project(const Tensor& x, std::span<const GgufProduct> products,
             // one, against an activation that is zero there.
             const bool padded = k % 512 != 0;
             const void* activation = nullptr;
-            if (quantized_matrix != nullptr && products.size() == 1 && !shared_scales &&
-                w.input_columns == nullptr && !padded) {
+            // A caller-prepared matrix activation can feed every matching Store product.
+            const bool reuse_matrix =
+                quantized_matrix != nullptr && !shared_scales && w.input_columns == nullptr &&
+                !padded && std::all_of(products.begin(), products.end(), [&](const GgufProduct& q) {
+                    const Weight& qw = *q.weight;
+                    return q.epilogue == GgufEpilogue::Store && qw.qtype == w.qtype && qw.k == k &&
+                           qw.input_columns == nullptr &&
+                           !gguf::matrix_shares_scales(gguf_type(qw.qtype), t);
+                });
+            if (reuse_matrix) {
                 activation = quantized_matrix;
             } else {
                 auto found = std::find_if(activations.begin(), activations.end(), [&](const Activation& a) {
