@@ -326,6 +326,9 @@ std::string serve_usage_text(const char* argv0) {
            "  --nvfp4-w4a16                 native-FP4 cards: NVFP4 weights on the A16\n"
            "                                routes instead of W4A4 (GGUF NVFP4 experts:\n"
            "                                int8 activations)\n"
+           "  --int4-w4a8                   packed INT4 weights (Muse Glimmer INT4): INT8\n"
+           "                                activations, one scale a token, as the release was\n"
+           "                                trained; default BF16\n"
            "  --mlp-a8-decode               integer-activation MLP gate_up at decode and\n"
            "                                verify widths\n"
            "  --lm-head-q4 | --lm-head-q6   store the output head as Q4 or Q6 while loading\n"
@@ -993,6 +996,9 @@ ServeOptions parse_serve_arguments(bool artifact_given, const std::vector<std::s
                 throw std::invalid_argument("--prefill-stall-budget-ms must be in [0,60000] or round");
             }
             options.prefill_stall_round_budget = false;
+            continue;
+        }
+        if (product::switch_option(arg, "int4-w4a8", [&](bool on) { options.int4_w4a8 = on; })) {
             continue;
         }
         if (product::switch_option(arg, "fast-prefill",

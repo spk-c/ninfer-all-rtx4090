@@ -3704,3 +3704,5 @@ The fallback does not share mutable pages between requests; existing prefix
 images remain reusable through the context store. Pooled indexer keys, recurrent
 states and speculative state remain private to each sequence. This mode is
 not selected for automatic concurrency or automatic speculative backends.
+
+For Muse Glimmer's tensor-core-packed INT4 text weights, `--int4-w4a8` selects one INT8 activation scale per token. This lossy mode is off by default; see the [Muse guide](muse-glimmer.md#packed-int4) for the numerical and upstream measurement scope.

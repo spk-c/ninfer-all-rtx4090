@@ -219,3 +219,5 @@ aggregate.
 The schema-v4 report identifies the artifact's architecture, public name, actual weight formats
 and prefill signature alongside the workload and numerical results; its execution configuration
 records `rope_yarn`, `rope_yarn_factor`, `rope_scaling_factor` and `rope_scaling_original_context`.
+
+For Muse Glimmer's tensor-core-packed INT4 text weights, `--int4-w4a8` selects one INT8 activation scale per token. This lossy mode is off by default; see the [Muse guide](muse-glimmer.md#packed-int4) for the numerical and upstream measurement scope.

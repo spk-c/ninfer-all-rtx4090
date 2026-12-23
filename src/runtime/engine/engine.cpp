@@ -177,7 +177,7 @@ EngineOptions with_family_attention(EngineOptions options) {
         options.kv_cache = KvCacheStorage::BFloat16;
     }
     const bool muse = runtime::is_muse_glimmer_artifact(options.artifact_path);
-    if (!muse && (options.fast_prefill || options.kv_page_budget_mib ||
+    if (!muse && (options.fast_prefill || options.int4_w4a8 || options.kv_page_budget_mib ||
         options.speculative.draft_tree || options.speculative.draft_gemv_order ||
         !options.speculative.draft_probes || options.speculative.draft_min_joint_p ||
         options.kv_cache == KvCacheStorage::SealedK4V4 ||

@@ -801,3 +801,5 @@ input/output formats, output tolerance, and real target shapes. The
 3.4; a producer that copies an upstream quantized tensor is protected by exact source-word
 comparison, while any source-to-FP8 encoder is protected under its own named profile. Private
 activation quantization, staging, and accumulation remain implementation choices.
+
+Packed fractional Q4 in tensor-core order also has an opt-in INT8 activation route (`--int4-w4a8`); the plain packing continues to use BF16 activations.

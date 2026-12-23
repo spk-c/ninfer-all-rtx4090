@@ -15,6 +15,7 @@ measurements are Qwen3.8-27B (`groupwise-int`) on one RTX 3090, perplexity from
 | `--mtp-experts-q4` | Qwen3.6-35B-A3B: the MTP layer's routed experts in the text layers' formats | none scored (drafts are verified); acceptance 61.2% → 60.6% | about −350 MiB, two rungs of context |
 | `--gdn-state-fp16` | GDN recurrent state stored as FP16 between steps, computed in FP32 | no perplexity change; per-step state drift at most 0.34% | halves every StateImage (27B: 147 → 74.5 MiB); +2% aggregate decode at eight lanes |
 | `--prefill-cublas` | wide prefill GEMMs as int8 weights with one scale per row through cuBLAS | +0.156% (+0.072% with `--no-prefill-cublas-projections`) | prefill 43-83% faster; workspace 155.6 → 661.2 MiB at chunk 4096 |
+| `--int4-w4a8` | Muse Glimmer's packed INT4 weights: INT8 activations with one scale a token instead of BF16, in the text blocks and the head | RTX 4090: 4.861651 → 4.879279 (+0.36%) | [prompts twice as fast](https://iamwavecut.github.io/ninfer-all/docs/muse-glimmer.html#packed-int4): 64,000 tokens on the RTX 4090 35.1 → 18.1 s, on the RTX 3090 71.8 → 37.9 s; decode with the default drafts at 4,066 tokens 89.1 → 117.4 and 78.7 → 105.3 tok/s |
 | `--mlp-a8-decode` | MLP gate/up at 16-32 verify columns with int8 activations | oracle bound 0.008-0.037 relative L2; perplexity cannot see it | +1.3% aggregate decode at eight lanes |
 | `--no-prefill-a8` | returns full prefill tiles to their A16 routes | the integer routes cost +0.004% | the integer routes prefill 49-67% faster |
 
