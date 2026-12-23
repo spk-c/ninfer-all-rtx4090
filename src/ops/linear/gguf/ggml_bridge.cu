@@ -428,6 +428,27 @@ __global__ void quantize_matrix_f32_kernel(const float* __restrict__ x,
     quantize_matrix_values<ds_layout>(xi, i0, column, y, columns);
 }
 
+// The SwiGLU BF16 rounding of Muse's MLP, fused with the following matrix activation quantization:
+// gate_up is [2*k, columns] FP32 with gate at [0, k) and up at [k, 2*k) of each column.
+template <mmq_q8_1_ds_layout ds_layout>
+__global__ void quantize_swiglu_matrix_kernel(const float* __restrict__ gate_up,
+                                               block_q8_1_mmq* __restrict__ y, int k, int columns,
+                                               int column_base, int columns_total) {
+    const std::int64_t i0 = (std::int64_t(blockDim.x) * blockIdx.y + threadIdx.x) * 4;
+    if (i0 >= k) { return; }
+    const int local_column = blockIdx.x;
+    const int column       = column_base + local_column;
+    const float* row       = gate_up + std::int64_t(local_column) * 2 * k;
+    const float4 gate      = *reinterpret_cast<const float4*>(row + i0);
+    const float4 up        = *reinterpret_cast<const float4*>(row + k + i0);
+    const auto swiglu_bf16 = [](float g, float u) {
+        return __bfloat162float(__float2bfloat16(g / (1.0f + expf(-g)) * u));
+    };
+    const float4 xi = make_float4(swiglu_bf16(gate.x, up.x), swiglu_bf16(gate.y, up.y),
+                                  swiglu_bf16(gate.z, up.z), swiglu_bf16(gate.w, up.w));
+    quantize_matrix_values<ds_layout>(xi, i0, column, y, columns_total);
+}
+
 __global__ void store_plane_kernel(const float* __restrict__ in, std::int64_t in_column_stride,
                                    int rows, VecStore out) {
     const int row    = blockIdx.x * blockDim.x + threadIdx.x;
@@ -1150,6 +1171,42 @@ void quantize_matrix_activation(GgmlType type, const __nv_bfloat16* x, int k, in
     }
     quantize_matrix(matrix_activation_layout(type), matrix_shares_scales(type, columns), x, k, k, columns,
                     input_columns, nullptr, 1, out, stream);
+}
+
+void quantize_swiglu_matrix_activation(GgmlType type, const float* gate_up, int k, int columns,
+                                       int column_base, int columns_total, void* out,
+                                       cudaStream_t stream) {
+    if (k <= 0 || k % (4 * detail::kMatrixQuantizeThreads) != 0 || columns <= 0 ||
+        column_base < 0 || columns_total < column_base + columns) {
+        throw std::invalid_argument("gguf fused SwiGLU matrix activation: invalid geometry");
+    }
+    if (matrix_shares_scales(type, columns_total)) {
+        throw std::invalid_argument(
+            "gguf fused SwiGLU matrix activation: shared activation scales are not supported");
+    }
+    const dim3 blocks(columns,
+                      (k + 4 * detail::kMatrixQuantizeThreads - 1) /
+                          (4 * detail::kMatrixQuantizeThreads),
+                      1);
+    auto* y = static_cast<block_q8_1_mmq*>(out);
+    switch (static_cast<mmq_q8_1_ds_layout>(matrix_activation_layout(type))) {
+    case MMQ_Q8_1_DS_LAYOUT_D4:
+        detail::quantize_swiglu_matrix_kernel<MMQ_Q8_1_DS_LAYOUT_D4>
+            <<<blocks, detail::kMatrixQuantizeThreads, 0, stream>>>(gate_up, y, k, columns,
+                                                                    column_base, columns_total);
+        break;
+    case MMQ_Q8_1_DS_LAYOUT_DS4:
+        detail::quantize_swiglu_matrix_kernel<MMQ_Q8_1_DS_LAYOUT_DS4>
+            <<<blocks, detail::kMatrixQuantizeThreads, 0, stream>>>(gate_up, y, k, columns,
+                                                                    column_base, columns_total);
+        break;
+    case MMQ_Q8_1_DS_LAYOUT_D2S6:
+        detail::quantize_swiglu_matrix_kernel<MMQ_Q8_1_DS_LAYOUT_D2S6>
+            <<<blocks, detail::kMatrixQuantizeThreads, 0, stream>>>(gate_up, y, k, columns,
+                                                                    column_base, columns_total);
+        break;
+    }
+    detail::check(cudaGetLastError(), "fused SwiGLU matrix activation launch");
 }
 
 namespace {

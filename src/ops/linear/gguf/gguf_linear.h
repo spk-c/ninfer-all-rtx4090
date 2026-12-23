@@ -71,7 +71,7 @@ struct GgufShape {
 // that form then read it instead of a new one.
 void gguf_project(const Tensor& x, std::span<const GgufProduct> products,
                   WorkspaceArena& workspace, cudaStream_t stream,
-                  const void* quantized_x = nullptr);
+                  const void* quantized_x = nullptr, const void* quantized_matrix = nullptr);
 
 // One product of gguf_vector_project: `weight` times a planar vector activation
 // (gguf::quantize_vector_activation, transposed where gguf::vector_activation_transposed says so)

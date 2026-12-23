@@ -627,16 +627,79 @@ void compare_routes(const TypeCase& c, const AsyncCase& a,
 
 }
 
-int main() {
+namespace {
+
+__global__ void swiglu_reference_kernel(const float* gate_up, int k, int columns,
+                                        __nv_bfloat16* out) {
+    const std::int64_t i = std::int64_t(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i >= std::int64_t(k) * columns) { return; }
+    const int column = int(i / k), row = int(i % k);
+    const float g = gate_up[std::int64_t(column) * 2 * k + row];
+    const float u = gate_up[std::int64_t(column) * 2 * k + k + row];
+    out[i] = __float2bfloat16(g / (1.0f + expf(-g)) * u);
+}
+
+void run_fused_swiglu_activation_case(const TypeCase& c) {
+    if (!gguf::has_matrix_kernel(c.type)) { return; }
+    constexpr int k = 512;
+    constexpr int columns = 512;
+    constexpr int chunk = 256;
+    const gguf::BlockShape block = gguf::block_shape(c.type);
+    if (k % block.elements != 0) { return; }
+    std::mt19937 rng(0xF540u + static_cast<unsigned>(c.qtype));
+    std::uniform_real_distribution<float> sample(-2.0f, 2.0f);
+    std::vector<float> host_gate_up(std::size_t(2) * k * columns);
+    for (auto& value : host_gate_up) { value = sample(rng); }
+    DeviceBuffer gate_up(host_gate_up.size() * sizeof(float));
+    gate_up.copy_from_host(host_gate_up.data(), gate_up.bytes);
+    DeviceBuffer swiglu_bf16(std::size_t(k) * columns * sizeof(__nv_bfloat16));
+    const unsigned blocks = static_cast<unsigned>((std::size_t(k) * columns + 255) / 256);
+    swiglu_reference_kernel<<<blocks, 256>>>(
+        static_cast<const float*>(gate_up.p), k, columns,
+        static_cast<__nv_bfloat16*>(swiglu_bf16.p));
+    DeviceBuffer expected(gguf::matrix_activation_bytes(k, columns));
+    DeviceBuffer fused(gguf::matrix_activation_bytes(k, columns));
+    DeviceBuffer chunked(gguf::matrix_activation_bytes(k, columns));
+    gguf::quantize_matrix_activation(c.type, static_cast<const __nv_bfloat16*>(swiglu_bf16.p),
+                                     k, columns, nullptr, expected.p, nullptr);
+    gguf::quantize_swiglu_matrix_activation(c.type, static_cast<const float*>(gate_up.p), k,
+                                            columns, 0, columns, fused.p, nullptr);
+    for (int at = 0; at < columns; at += chunk) {
+        const int n = std::min(chunk, columns - at);
+        gguf::quantize_swiglu_matrix_activation(
+            c.type, static_cast<const float*>(gate_up.p) + std::int64_t(at) * 2 * k, k, n, at,
+            columns, chunked.p, nullptr);
+    }
+    check(cudaDeviceSynchronize(), "fused SwiGLU activation synchronization");
+    std::vector<std::uint8_t> want(expected.bytes), got(fused.bytes), chunk_got(chunked.bytes);
+    expected.copy_to_host(want.data(), expected.bytes);
+    fused.copy_to_host(got.data(), fused.bytes);
+    chunked.copy_to_host(chunk_got.data(), chunked.bytes);
+    if (std::memcmp(want.data(), got.data(), want.size()) != 0 ||
+        std::memcmp(want.data(), chunk_got.data(), want.size()) != 0) {
+        throw std::runtime_error(std::string(c.name) +
+                                 " fused SwiGLU activation differs from separate kernels");
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
     int devices = 0;
     if (cudaGetDeviceCount(&devices) != cudaSuccess || devices == 0) {
         std::cout << "SKIP: no usable CUDA device\n";
         return 77;
     }
     try {
+        if (argc > 1 && std::string(argv[1]) == "fused_swiglu") {
+            for (const TypeCase& c : kCases) { run_fused_swiglu_activation_case(c); }
+            std::cout << "OK fused SwiGLU activation\n";
+            return 0;
+        }
         const int sm_count = gguf::multiprocessor_count();
         for (const TypeCase& c : kCases) {
             check_rejected_geometry(c);
+            run_fused_swiglu_activation_case(c);
             const int nofix_rows = rows_for_fixup(c, 9, false);
             if (nofix_rows == 0) {
                 throw std::runtime_error(std::string(c.name) + " has no non-fixup geometry");

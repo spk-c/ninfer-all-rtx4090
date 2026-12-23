@@ -26,6 +26,7 @@
 #include "ninfer/ops/weight_input.h"
 #include "ops/common/device_route_lookup.h"
 #include "ops/kv_cache/row128_rotate.h"
+#include "ops/linear/gguf/ggml_bridge_args.h"
 #include "ops/linear/gguf/ggml_fattn.h"
 #include "ops/linear/gguf/gguf_linear.h"
 
@@ -1304,8 +1305,25 @@ struct Executor::Impl {
     void mlp(const LayerPlan& p, float* h, const __nv_bfloat16* mlp_x, int t,
              const float* next_norm, __nv_bfloat16* next_out, float* next_f32, bool gemv_order) {
         auto scope = workspace->scope();
-        auto* mid  = static_cast<__nv_bfloat16*>(
-            workspace->alloc_bytes(std::size_t(t) * width * 2).data);
+        const bool fused_swiglu = [&] {
+            if (team != nullptr || gemv_order || p.down.weight.k != width ||
+                p.down.weight.n != hidden || p.down.weight.input_columns != nullptr ||
+                !is_gguf(p.down.weight.qtype) || width % 512 != 0) {
+                return false;
+            }
+            const auto down_type = ops::detail::gguf_type(p.down.weight.qtype);
+            return gguf::has_matrix_kernel(down_type) && p.down.weight.n % 128 == 0 &&
+                   t > gguf::vector_columns(down_type) &&
+                   !gguf::matrix_shares_scales(down_type, t);
+        }();
+        __nv_bfloat16* mid = nullptr;
+        void* quantized    = nullptr;
+        if (fused_swiglu) {
+            quantized = workspace->alloc_bytes(gguf::matrix_activation_bytes(width, t)).data;
+        } else {
+            mid = static_cast<__nv_bfloat16*>(
+                workspace->alloc_bytes(std::size_t(t) * width * 2).data);
+        }
         {
             auto plane_scope = workspace->scope();
             const int rows   = std::min(t, kMlpRows);
@@ -1314,7 +1332,13 @@ struct Executor::Impl {
             for (int at = 0; at < t; at += kMlpRows) {
                 const int n = std::min(kMlpRows, t - at);
                 project(mlp_x + std::int64_t(at) * hidden, p.gate_up, gate_up, n, gemv_order);
-                kernels::swiglu(gate_up, n, width, mid + std::int64_t(at) * width, stream);
+                if (fused_swiglu) {
+                    gguf::quantize_swiglu_matrix_activation(
+                        ops::detail::gguf_type(p.down.weight.qtype), gate_up, width, n, at, t,
+                        quantized, stream);
+                } else {
+                    kernels::swiglu(gate_up, n, width, mid + std::int64_t(at) * width, stream);
+                }
             }
         }
         auto* y = static_cast<float*>(workspace->alloc_bytes(std::size_t(t) * hidden * 4).data);
@@ -1322,6 +1346,15 @@ struct Executor::Impl {
             // Every rank's partial of its run of the middle rows, summed in FP32 into y.
             project(mid, p.down, team->partial(rank), t);
             team->exchange(rank, y, std::int64_t(t) * hidden, team->ranks());
+        } else if (fused_swiglu) {
+            Tensor dummy(quantized, DType::BF16, {width, t});
+            Tensor out(y, DType::FP32, {hidden, t});
+            ops::detail::GgufProduct product;
+            product.weight   = &p.down.weight;
+            product.f32      = y;
+            product.f32_rows = hidden;
+            ops::detail::gguf_project(dummy, {&product, 1}, *workspace, stream, nullptr,
+                                      quantized);
         } else {
             project(mid, p.down, y, t, gemv_order);
         }

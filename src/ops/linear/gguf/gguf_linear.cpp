@@ -448,7 +448,8 @@ void gguf_vector_project(std::span<const GgufVectorProduct> products, std::int32
 }
 
 void gguf_project(const Tensor& x, std::span<const GgufProduct> products,
-                  WorkspaceArena& workspace, cudaStream_t stream, const void* quantized_x) {
+                  WorkspaceArena& workspace, cudaStream_t stream, const void* quantized_x,
+                  const void* quantized_matrix) {
     require_activation(x, "gguf product");
     if (products.empty()) { return; }
     for (const auto& p : products) { require_product(x, p); }
@@ -532,38 +533,46 @@ void gguf_project(const Tensor& x, std::span<const GgufProduct> products,
         if (matrix_kernel(w)) {
             const int layout         = gguf::matrix_activation_layout(type);
             const bool shared_scales = gguf::matrix_shares_scales(type, t);
-            auto found = std::find_if(activations.begin(), activations.end(), [&](const Activation& a) {
-                return a.layout == layout && a.shared_scales == shared_scales &&
-                       a.columns == w.input_columns;
-            });
             // Rows that are not whole 256-value steps (Gemma 4's 2112- and 704-wide inputs) read
             // past their end into the next row and the zeros the loader places after the last
             // one, against an activation that is zero there.
             const bool padded = k % 512 != 0;
-            if (found == activations.end()) {
-                void* data = workspace.alloc_bytes(
-                    gguf::matrix_activation_bytes(gguf::matrix_padded_k(k), t)).data;
-                if (padded) {
-                    gguf::quantize_matrix_activation_padded(type, xb, k, t, w.input_columns, data,
-                                                            stream);
-                } else {
-                    gguf::quantize_matrix_activation(type, xb, k, t, w.input_columns, data, stream);
+            const void* activation = nullptr;
+            if (quantized_matrix != nullptr && products.size() == 1 && !shared_scales &&
+                w.input_columns == nullptr && !padded) {
+                activation = quantized_matrix;
+            } else {
+                auto found = std::find_if(activations.begin(), activations.end(), [&](const Activation& a) {
+                    return a.layout == layout && a.shared_scales == shared_scales &&
+                           a.columns == w.input_columns;
+                });
+                if (found == activations.end()) {
+                    void* data = workspace.alloc_bytes(
+                        gguf::matrix_activation_bytes(gguf::matrix_padded_k(k), t)).data;
+                    if (padded) {
+                        gguf::quantize_matrix_activation_padded(type, xb, k, t, w.input_columns,
+                                                                data, stream);
+                    } else {
+                        gguf::quantize_matrix_activation(type, xb, k, t, w.input_columns, data,
+                                                         stream);
+                    }
+                    activations.push_back({layout, shared_scales, w.input_columns, data});
+                    found = activations.end() - 1;
                 }
-                activations.push_back({layout, shared_scales, w.input_columns, data});
-                found = activations.end() - 1;
+                activation = found->data;
             }
             try {
                 if (p.f32 == nullptr &&
                     (p.epilogue == GgufEpilogue::Store || p.epilogue == GgufEpilogue::Accumulate)) {
                     const gguf::VectorOutput destination = output(p, 0);
-                    gguf::matrix_product_bf16(type, w.qdata, row_bytes(w), w.n, k, found->data, t,
+                    gguf::matrix_product_bf16(type, w.qdata, row_bytes(w), w.n, k, activation, t,
                                               destination.bf16, destination.column_stride, plane,
                                               fixup, stream,
                                               p.epilogue == GgufEpilogue::Accumulate,
                                               k % 256 != 0);
                     continue;
                 }
-                gguf::matrix_product(type, w.qdata, row_bytes(w), w.n, k, found->data, t, out,
+                gguf::matrix_product(type, w.qdata, row_bytes(w), w.n, k, activation, t, out,
                                      stride, fixup, stream, k % 256 != 0);
             } catch (const std::invalid_argument& e) { refuse_matrix(e, w, t); }
         } else if (t <= kDequantizedVectorColumns ||

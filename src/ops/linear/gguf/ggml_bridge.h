@@ -143,6 +143,13 @@ void set_matrix_shared_scales(bool on);
 [[nodiscard]] std::size_t matrix_activation_bytes(int k, int columns);
 void quantize_matrix_activation(GgmlType type, const __nv_bfloat16* x, int k, int columns,
                                 const std::int32_t* input_columns, void* out, cudaStream_t stream);
+// Fused SwiGLU and matrix activation: gate_up is FP32 [2*k, columns] (gate at rows [0, k), up at
+// [k, 2*k)), rounded to BF16 exactly as the separate SwiGLU and activation kernels do, then
+// quantized into the same layout as quantize_matrix_activation. The type must not use shared
+// scales and k must be a whole 512-value group.
+void quantize_swiglu_matrix_activation(GgmlType type, const float* gate_up, int k, int columns,
+                                       int column_base, int columns_total, void* out,
+                                       cudaStream_t stream);
 
 // Bytes of the stream-k fixup plane the matrix kernel may need for this product on the current
 // device (zero when the tiles divide evenly across the machine).
