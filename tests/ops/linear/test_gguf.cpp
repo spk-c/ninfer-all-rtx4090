@@ -263,7 +263,9 @@ Error compare(const std::vector<float>& got, const std::vector<double>& want) {
         worst = std::max(worst, std::abs(d));
         scale = std::max(scale, std::abs(want[i]));
     }
-    return {std::sqrt(num / std::max(den, 1e-30)), worst / std::max(scale, 1e-30)};
+    // Outputs below the floor are zeros: a SwiGLU whose gates are all near -70 keeps about 1e-30, which
+    // a 1 % error of the gate changes by a factor.
+    return {std::sqrt(num / std::max(den, 1e-30)), worst / std::max(scale, 1e-20)};
 }
 
 constexpr std::int32_t kWidths[] = {1, 2, 3, 4, 5, 8, 9, 17, 32, 33, 40, 70, 130, 257};
@@ -1095,7 +1097,7 @@ int main(int argc, char** argv) {
         for (const auto& c : cases()) {
             if (verification_only && c.qtype != (iq4_verification ? QType::GGUF_IQ4_XS
                                                                  : QType::GGUF_IQ3_S)) { continue; }
-            const bool cooperative = c.qtype == QType::GGUF_Q4_K || c.qtype == QType::GGUF_Q6_K;
+            const bool cooperative = c.qtype == QType::GGUF_Q4_K || c.qtype == QType::GGUF_Q5_K || c.qtype == QType::GGUF_Q6_K;
             for (const std::string_view schedule :
                  cooperative ? std::vector<std::string_view>{"scalar", "cooperative"}
                              : std::vector<std::string_view>{""}) {

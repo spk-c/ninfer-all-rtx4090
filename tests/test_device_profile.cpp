@@ -156,6 +156,8 @@ void test_compiled_table_names_catalog_schedules() {
     using ninfer::ops::DeviceTier;
     for (const DeviceTier tier :
          {DeviceTier::Volta, DeviceTier::Turing, DeviceTier::Ampere, DeviceTier::Blackwell}) {
+        expect(ninfer::calibration::calibration_candidates("gguf_vector/q5_k", tier) ==
+                   std::vector<std::string>{"scalar", "cooperative"}, "Q5_K vector schedules");
         const std::string& digest = ninfer::calibration::calibration_route_catalog_digest(tier);
         expect(digest.size() == 16 &&
                    digest.find_first_not_of("0123456789abcdef") == std::string::npos,
