@@ -768,10 +768,7 @@ public:
         float& cost           = seconds_[rows - 1U];
         std::uint16_t& counts = samples_[rows - 1U];
         const auto sample     = static_cast<float>(seconds);
-        // The first two rounds of each width/context bucket may record CUDA graphs.
-        if (counts >= kWarmRounds) {
-            cost = counts == kWarmRounds ? sample : cost + kAlpha * (sample - cost);
-        }
+        cost                  = counts == 0 ? sample : cost + kAlpha * (sample - cost);
         if (counts != UINT16_MAX) { ++counts; }
     }
 
@@ -854,7 +851,6 @@ public:
 private:
     static constexpr float kAlpha                  = 0.125F;
     static constexpr std::uint16_t kMeasuredRounds = 4;
-    static constexpr std::uint16_t kWarmRounds = 2;
     static constexpr float kRowShare               = 0.05F;
     // A deeper plan replaces a shallower one only for a ratio this much better.
     static constexpr float kGain = 1.005F;
