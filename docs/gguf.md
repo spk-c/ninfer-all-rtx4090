@@ -243,3 +243,6 @@ less than plain decode because the i-quants cost more arithmetic per byte than t
 groups, and every extra column adds its own dot products; DFlash2's six-token verification is
 where the two meet.
 
+### Experimental GGUF shared activation scales
+
+`--gguf-shared-scales` is an opt-in, lossy route for eligible dense matrix products with more than 64 columns on Turing and newer GPUs. It shares one activation scale across 128 values instead of 32. It is disabled by default; qualify perplexity, output correctness and prompt throughput before deploying it. This switch is process-global: do not run Engines with different settings in the same process. Existing measured SM89 route defaults are retained; the new cooperative Q5_K vector schedule can be evaluated through device calibration before selecting it by default.

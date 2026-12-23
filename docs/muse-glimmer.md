@@ -1071,7 +1071,7 @@ Under `--tensor-parallel` each rank scales the part of an input it holds. An art
 says so, and a new conversion applies it. The specification also quantizes the full-attention blocks'
 keys and values to 4 bits, which the option leaves to `--kv-dtype`.
 
-One greedy request at a time through `ninfer-serve` (low effort, F16 cache, 256 new tokens, two runs a
+Upstream reference measurements (not yet reproduced on this fork): one greedy request at a time through `ninfer-serve` (low effort, F16 cache, 256 new tokens, two runs a
 cell, the slower decode shown; CUDA 13.4, Linux), **time to first token / decode tok/s**:
 
 | Card | Drafts | Input tokens | BF16 activations (default) | `--int4-w4a8` |
