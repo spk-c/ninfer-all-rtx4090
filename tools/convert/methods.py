@@ -277,7 +277,8 @@ def nvfp4_absmax(request: PrepareRequest) -> PreparedMethod:
             real = scales.to(torch.float32).unsqueeze(-1)
             scaled = torch.where(real > 0, groups / real.clamp(min=2.0**-10), 0.0)
             codes = (scaled.unsqueeze(-1) - _E2M1).abs().argmin(dim=-1)
-            output.note_error(values, (_E2M1[codes] * real / factor).reshape(end - begin, k))
+            if hasattr(output, "note_error"):
+                output.note_error(values, (_E2M1[codes] * real / factor).reshape(end - begin, k))
             codes = codes.to(torch.uint8)
             output.write_codes(
                 begin, (codes[..., ::2] | (codes[..., 1::2] << 4)).reshape(end - begin, k // 2),
@@ -307,8 +308,8 @@ def mxfp8_absmax(request: PrepareRequest) -> PreparedMethod:
             exponent = (exponent - (mantissa == 0.5).to(exponent.dtype)).clamp(-126, 127)
             scale = torch.ldexp(torch.ones(exponent.shape), exponent).unsqueeze(-1)
             codes = (groups / scale).to(torch.float8_e4m3fn)
-            output.note_error(values,
-                              (codes.to(torch.float32) * scale).reshape(end - begin, k))
+            if hasattr(output, "note_error"):
+                output.note_error(values, (codes.to(torch.float32) * scale).reshape(end - begin, k))
             output.write_codes(begin, codes.view(torch.uint8).reshape(end - begin, k),
                                (exponent + 127).to(torch.uint8), packed=True)
 
