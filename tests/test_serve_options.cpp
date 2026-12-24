@@ -136,8 +136,9 @@ int launch_configuration_tests() {
         ++shipped;
         try {
             const auto config = entry.path().string();
-            if (entry.path().filename() == "rtx4090-huihui-dflash2-k7.ini") {
-                // This opt-in profile deliberately requires the exact model as a positional argument.
+            if (entry.path().filename() == "rtx4090-huihui-dflash2-k7.ini" ||
+                entry.path().filename() == "muse-sm89-unlock.ini") {
+                // These opt-in profiles deliberately require the exact model as a positional argument.
                 bool missing_model_rejected = false;
                 try {
                     (void)parse({"ninfer-serve", "--config", config});
@@ -149,12 +150,30 @@ int launch_configuration_tests() {
                 failures += check(missing_model_rejected,
                                   "the K7 profile must require an explicit model");
                 const auto options = parse({"ninfer-serve", "explicit-model.ninfer", "--config", config});
-                failures += check(options.artifact_path == "explicit-model.ninfer" &&
-                                      options.max_context == 176128 &&
-                                      options.kv_cache == ninfer::KvCacheStorage::RotatedLloyd4KeyInt4Value &&
-                                      options.speculative.backend == ninfer::SpeculativeBackend::DFlash2 &&
-                                      options.speculative.draft_tokens == 7,
-                                  "the K7 profile lost its explicit model or measured settings");
+                if (entry.path().filename() == "rtx4090-huihui-dflash2-k7.ini") {
+                    failures += check(options.artifact_path == "explicit-model.ninfer" &&
+                                          options.max_context == 176128 &&
+                                          options.kv_cache ==
+                                              ninfer::KvCacheStorage::RotatedLloyd4KeyInt4Value &&
+                                          options.speculative.backend ==
+                                              ninfer::SpeculativeBackend::DFlash2 &&
+                                          options.speculative.draft_tokens == 7,
+                                      "the K7 profile lost its explicit model or measured settings");
+                } else {
+                    failures += check(options.artifact_path == "explicit-model.ninfer" &&
+                                          options.max_context == 204800 &&
+                                          options.kv_cache == ninfer::KvCacheStorage::Int8Group64 &&
+                                          options.speculative.backend ==
+                                              ninfer::SpeculativeBackend::DFlash2 &&
+                                          options.speculative.draft_tokens == 7 &&
+                                          options.prefill_chunk == 1024 &&
+                                          options.embedding_residency ==
+                                              ninfer::EmbeddingResidency::Host &&
+                                          options.enable_vision &&
+                                          options.vision_residency ==
+                                              ninfer::VisionResidency::Overlay,
+                                      "the Muse profile lost its explicit model or measured settings");
+                }
             } else if (entry.path().filename() == "rtx4090-qwen4-iq4xs-device.ini" ||
                        entry.path().filename() == "rtx4090-qwen4-iq4xs-hybrid.ini" ||
                        entry.path().filename() == "rtx4090-qwen4-iq4xs-device-overlay.ini" ||
