@@ -682,6 +682,121 @@ void run_fused_swiglu_activation_case(const TypeCase& c) {
     }
 }
 
+// Compare the actual production IQ4_XS fused products against the unfused FP32 projection,
+// explicit BF16 SwiGLU rounding, and ordinary q8_1 quantization at the semantic boundary.
+// The column offset and sentinel bytes also detect writes outside the selected plane.
+void run_muse_fused_products_case(int rows, int k, int columns) {
+    constexpr auto type = gguf::GgmlType::IQ4_XS;
+    const auto& c = *std::find_if(std::begin(kCases), std::end(kCases),
+                                 [](const TypeCase& x) { return x.type == type; });
+    constexpr int base = 128;
+    const int total = columns + 2 * base;
+    if (!gguf::matrix_product_swiglu_supported(type, rows, columns, k) ||
+        !gguf::matrix_product_merged_gate_up_supported(type, rows, columns, k)) {
+        throw std::runtime_error("SM89 Muse production shape lost its fused routes");
+    }
+    const auto block = gguf::block_shape(type);
+    const auto row_bytes = std::int64_t(k / block.elements) * block.bytes;
+    auto host_gate = make_weight(c, rows, k, 0x4D555345);
+    auto host_up = make_weight(c, rows, k, 0x53574947);
+    DeviceBuffer gate_weight(host_gate.size()), up_weight(host_up.size());
+    gate_weight.copy_from_host(host_gate.data(), host_gate.size());
+    up_weight.copy_from_host(host_up.data(), host_up.size());
+    std::mt19937 rng(0x413839);
+    std::uniform_real_distribution<float> sample(-0.2f, 0.2f);
+    std::vector<__nv_bfloat16> host_input(std::size_t(k) * columns);
+    for (auto& value : host_input) { value = __float2bfloat16(sample(rng)); }
+    // A truly zero token exercises the all-zero q8_1 block at both fusion boundaries.
+    std::fill_n(host_input.begin(), k, __float2bfloat16(0.0f));
+    DeviceBuffer input(host_input.size() * sizeof(__nv_bfloat16));
+    input.copy_from_host(host_input.data(), input.bytes);
+    DeviceBuffer activation(gguf::matrix_activation_bytes(k, columns));
+    gguf::quantize_matrix_activation(type, static_cast<const __nv_bfloat16*>(input.p),
+                                     k, columns, nullptr, activation.p, nullptr);
+    DeviceBuffer both(std::size_t(2) * rows * columns * sizeof(float));
+    DeviceBuffer merged_gate(both.bytes);
+    auto* plane = static_cast<float*>(both.p);
+    if (gguf::matrix_fixup_bytes(type, rows, columns) != 0) {
+        throw std::runtime_error("Muse fused test must use fixup-free reference");
+    }
+    gguf::matrix_product(type, gate_weight.p, row_bytes, rows, k, activation.p, columns,
+                         plane, 2 * rows, nullptr, nullptr);
+    gguf::matrix_product(type, up_weight.p, row_bytes, rows, k, activation.p, columns,
+                         plane + rows, 2 * rows, nullptr, nullptr);
+    const std::size_t bytes = gguf::matrix_activation_bytes(rows, total);
+    DeviceBuffer expected(bytes), fused(bytes), merged(bytes);
+    for (void* output : {expected.p, fused.p, merged.p}) {
+        check(cudaMemset(output, 0xA5, bytes), "Muse output sentinel");
+    }
+    // Existing independently tested activation quantizer includes the required BF16 rounding.
+    gguf::quantize_swiglu_matrix_activation(type, plane, rows, columns, base, total,
+                                            expected.p, nullptr);
+    gguf::matrix_product_swiglu(type, up_weight.p, row_bytes, rows, k, activation.p, columns,
+                               plane, 2 * rows, fused.p, total, base, nullptr);
+    gguf::matrix_product_merged_gate_up(type, gate_weight.p, up_weight.p, rows, k,
+                                       activation.p, columns, static_cast<float*>(merged_gate.p),
+                                       2 * rows, merged.p, total, base, nullptr);
+    check(cudaDeviceSynchronize(), "Muse fused product synchronization");
+    std::vector<std::uint8_t> want(bytes), got(bytes), got_merged(bytes);
+    expected.copy_to_host(want.data(), bytes);
+    fused.copy_to_host(got.data(), bytes);
+    merged.copy_to_host(got_merged.data(), bytes);
+    if (want != got || want != got_merged) {
+        throw std::runtime_error("Muse fused product q8_1 byte mismatch: rows=" +
+                                 std::to_string(rows) + " K=" + std::to_string(k) +
+                                 " columns=" + std::to_string(columns));
+    }
+    std::cout << "OK Muse fused product bytes rows=" << rows << " K=" << k
+              << " columns=" << columns << '\n';
+}
+
+void run_muse_fused_products() {
+    constexpr auto type = gguf::GgmlType::IQ4_XS;
+    const auto supported = [](int rows, int columns, int k) {
+        return gguf::matrix_product_swiglu_supported(type, rows, columns, k) ||
+               gguf::matrix_product_merged_gate_up_supported(type, rows, columns, k);
+    };
+    if (supported(4095, 512, 6656) || supported(4096, 511, 6656) ||
+        supported(4096, 512, 6655) || supported(4096, 512, 0) ||
+        gguf::matrix_product_swiglu_supported(gguf::GgmlType::Q4_K, 4096, 512, 6656) ||
+        gguf::matrix_product_merged_gate_up_supported(gguf::GgmlType::Q4_K, 4096, 512, 6656)) {
+        throw std::runtime_error("Muse fusion accepted invalid geometry or type");
+    }
+    int device = 0;
+    cudaDeviceProp prop{};
+    check(cudaGetDevice(&device), "Muse test device");
+    check(cudaGetDeviceProperties(&prop, device), "Muse test properties");
+    if (prop.major != 8 || prop.minor != 9) {
+        if (supported(4096, 512, 6656)) {
+            throw std::runtime_error("Muse fusion exposed on unqualified GPU");
+        }
+        std::cout << "OK Muse fusion architecture fallback\n";
+        return;
+    }
+    // A forced non-J128 route must not be silently replaced by the fused path.
+    {
+        ops::DeviceRouteForce forced("gguf_matrix_tile/iq4_xs", "64");
+        if (supported(4096, 512, 6656)) {
+            throw std::runtime_error("Muse fusion ignored the forced matrix tile");
+        }
+    }
+    // Both real slice widths, the two real token planes and the real Muse hidden dimension.
+    // Other Ada cards have different SM counts, and need not qualify these exact launches.
+    const bool reference_card = prop.multiProcessorCount == 128 &&
+                                std::string(prop.name).find("RTX 4090") != std::string::npos;
+    for (const auto& shape : {std::pair{4096, 512}, std::pair{3968, 1024}}) {
+        const auto [rows, columns] = shape;
+        if (reference_card ||
+            (gguf::matrix_product_swiglu_supported(type, rows, columns, 6656) &&
+             gguf::matrix_product_merged_gate_up_supported(type, rows, columns, 6656))) {
+            run_muse_fused_products_case(rows, 6656, columns);
+        } else {
+            std::cout << "OK Muse fusion geometry fallback rows=" << rows
+                      << " columns=" << columns << '\n';
+        }
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -691,6 +806,11 @@ int main(int argc, char** argv) {
         return 77;
     }
     try {
+        if (argc > 1 && std::string(argv[1]) == "muse_fused_products") {
+            run_muse_fused_products();
+            return 0;
+        }
+        run_muse_fused_products();
         if (argc > 1 && std::string(argv[1]) == "fused_swiglu") {
             for (const TypeCase& c : kCases) { run_fused_swiglu_activation_case(c); }
             std::cout << "OK fused SwiGLU activation\n";

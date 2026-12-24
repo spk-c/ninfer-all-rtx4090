@@ -366,6 +366,72 @@ void matrix_product_impl(const void* weight, std::int64_t row_bytes, int rows, i
     throw std::invalid_argument("gguf matrix product: unexpected column tile");
 }
 
+// These epilogues are qualified only for the Ada J128/I128 synchronous MMA route.
+template <ggml_type type>
+bool muse_swiglu_geometry(int rows, int columns, int k, MatrixLaunch& launch) {
+    if constexpr (type != GGML_TYPE_IQ4_XS) { return false; }
+    const DeviceFacts& device = device_facts();
+    if (device.cc != 890 || rows <= 0 || columns <= 0 || k <= 0 || k % 256 != 0 ||
+        rows % 128 != 0 || columns % 128 != 0 ||
+        matrix_shares_scales(static_cast<GgmlType>(type), columns)) {
+        return false;
+    }
+    // Respect the actual device route and measured tile overrides. Do not silently substitute
+    // synchronous J128 for a different launch or switch the accumulation order.
+    launch = select_matrix_launch<type>(rows, columns, ggml_cuda_mmq_async_word(type), k);
+    constexpr std::size_t scratch = 128 * sizeof(int) + 64 * (128 + 4) * sizeof(float);
+    return launch.J == 128 && launch.I == 128 && launch.threads == 256 && launch.stream_k &&
+           !launch.fixup && !launch.async && launch.shared >= scratch &&
+           launch.shared <= device.shared_per_block_optin;
+}
+
+template <ggml_type type>
+bool matrix_product_swiglu_supported_impl(int rows, int columns, int k) {
+    MatrixLaunch launch;
+    return muse_swiglu_geometry<type>(rows, columns, k, launch);
+}
+
+template <ggml_type type>
+void matrix_product_swiglu_impl(const void * weight, std::int64_t row_bytes, int rows, int k,
+                                const void * activation, int columns, const float * gate,
+                                std::int64_t gate_stride, void * q8, int q8_columns,
+                                int q8_column_base, cudaStream_t stream) {
+    static_assert(type == GGML_TYPE_IQ4_XS, "fused SwiGLU epilogue is IQ4_XS only");
+    constexpr int qk         = ggml_cuda_type_traits<type>::qk;
+    constexpr int block_bytes = ggml_cuda_type_traits<type>::bs;
+    MatrixLaunch launch;
+    if (!muse_swiglu_geometry<type>(rows, columns, k, launch) ||
+        row_bytes % block_bytes != 0 || row_bytes < std::int64_t(k / qk) * block_bytes ||
+        row_bytes / block_bytes > INT_MAX || gate_stride < rows || gate_stride > INT_MAX ||
+        gate_stride % 4 != 0 || q8_columns < columns || q8_column_base < 0 ||
+        q8_column_base > q8_columns - columns) {
+        throw std::invalid_argument("gguf fused SwiGLU matrix product: unsupported geometry");
+    }
+    constexpr int J = 128;
+    const std::size_t shared = launch.shared;
+    static std::once_flag raised[16];
+    int device = 0;
+    check(cudaGetDevice(&device), "device");
+    std::call_once(raised[device & 15], [&] {
+        check(cudaFuncSetAttribute(
+                  mul_mat_q<type, J, false, GGML_PREC_Q8, float, false, 0, false, true>,
+                  cudaFuncAttributeMaxDynamicSharedMemorySize, static_cast<int>(shared)),
+              "fused SwiGLU matrix shared memory");
+    });
+    const uint3 blocks_fd = init_fastdiv_values(k / qk);
+    const uint3 one_fd    = init_fastdiv_values(1);
+    const uint3 ntx_fd    = init_fastdiv_values(launch.column_tiles);
+    const dim3 block_dims(WARP_SIZE, launch.threads / WARP_SIZE, 1);
+    mul_mat_q<type, J, false, GGML_PREC_Q8, float, false, 0, false, true>
+        <<<dim3(launch.blocks, 1, 1), block_dims, shared, stream>>>(
+            static_cast<const char *>(weight), static_cast<const int *>(activation), nullptr, nullptr,
+            const_cast<float *>(gate), nullptr, nullptr, blocks_fd, rows, columns,
+            static_cast<int>(row_bytes / block_bytes), columns, static_cast<int>(gate_stride),
+            one_fd, one_fd, 0, 0, 0, one_fd, one_fd, 0, 0, 0, ntx_fd, nullptr, 0,
+            static_cast<block_q8_1_mmq *>(q8), q8_columns, q8_column_base);
+    check(cudaGetLastError(), "fused SwiGLU matrix product launch");
+}
+
 // Whether a tile's products stop at its last column. With 16 columns the test costs these types as
 // much as it saves or more (up to 15 % slower on an RTX 4090, Q6_K up to 21 % on a GTX 1070 Ti);
 // wider tiles gain in every type on average.

@@ -163,6 +163,21 @@ void matrix_product(GgmlType type, const void* weight, std::int64_t row_bytes, i
                     const void* activation, int columns, float* out,
                     std::int64_t out_column_stride, void* fixup, cudaStream_t stream,
                     bool tail = false);
+// IQ4_XS up projection with the SwiGLU activation and its q8_1 quantization fused into the
+// matrix epilogue. `gate` is the already computed gate plane with columns `gate_stride` apart;
+// `q8` is the column-major activation plane with `q8_columns` columns and the first column at
+// `q8_column_base`. The gate plane is read only.
+[[nodiscard]] bool matrix_product_merged_gate_up_supported(GgmlType type, int rows, int columns,
+                                                            int k);
+void matrix_product_merged_gate_up(GgmlType type, const void* gate_weight, const void* up_weight,
+                                   int rows, int k, const void* activation, int columns,
+                                   float* gate_plane, int gate_stride, void* q8, int q8_columns,
+                                   int q8_column_base, cudaStream_t stream);
+[[nodiscard]] bool matrix_product_swiglu_supported(GgmlType type, int rows, int columns, int k);
+void matrix_product_swiglu(GgmlType type, const void* weight, std::int64_t row_bytes, int rows,
+                           int k, const void* activation, int columns, const float* gate,
+                           std::int64_t gate_stride, void* q8, int q8_columns,
+                           int q8_column_base, cudaStream_t stream);
 // The 256-value step a padded matrix product covers for rows of `k` values.
 [[nodiscard]] int matrix_padded_k(int k);
 // The activation of a padded product: x BF16 [k, columns] quantized with zeros from k up to

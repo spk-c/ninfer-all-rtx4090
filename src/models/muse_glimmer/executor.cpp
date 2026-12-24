@@ -24,6 +24,7 @@
 #include "ninfer/ops/linear_policy.h"
 #include "ninfer/ops/nvfp4_decode.h"
 #include "ninfer/ops/weight_input.h"
+#include "ops/common/device_multiprocessors.h"
 #include "ops/common/device_route_lookup.h"
 #include "ops/kv_cache/row128_rotate.h"
 #include "ops/linear/gguf/ggml_bridge.h"
@@ -35,7 +36,10 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -692,6 +696,17 @@ struct Executor::Impl {
         // a wave of the kernel.
         decode_splits_full    = std::clamp(2 * sms / std::max(1, kv_heads), 1, 128);
         decode_splits_sliding = 16;
+        // Experimental opt-in: cap the full-attention split count below the lossless default.
+        // The split boundaries change, so callers must opt in to the resulting output difference.
+        if (const char* const splits = std::getenv("NINFER_MUSE_DECODE_SPLITS_FULL")) {
+            int requested = 0;
+            const char* const end = splits + std::strlen(splits);
+            const auto parsed = std::from_chars(splits, end, requested);
+            if (parsed.ec == std::errc{} && parsed.ptr == end && requested >= 1 &&
+                requested <= decode_splits_full) {
+                decode_splits_full = requested;
+            }
+        }
         // Both KV heads on one device: pairs, unless the card's profile keeps single rows.
         if (team == nullptr && kv.key == KvCoding::Int8G64 && kv.value == KvCoding::Int8G64) {
             for (const int rows : {8, 16}) {
@@ -1326,8 +1341,9 @@ struct Executor::Impl {
         // column tiles leave the matrix launch without stream-K fixup are eligible: slicing
         // changes their row-tile count, and a split K accumulation order would change numerics.
         const bool slice_width = [&] {
-            if (!fused_swiglu || p.gate_up.parts.size() != 2 || width <= 4096 || t < 512 ||
-                t % 512 != 0) {
+            if (!fused_swiglu || p.gate_up.parts.size() != 2 || width != 19968 ||
+                hidden != 6656 || t < 512 || t % 512 != 0 ||
+                ops::detail::current_device_compute_capability(0) != 89) {
                 return false;
             }
             for (const auto& part : p.gate_up.parts) {
@@ -1337,31 +1353,21 @@ struct Executor::Impl {
                 }
             }
             const auto gate_type = ops::detail::gguf_type(p.gate_up.parts[0].weight.qtype);
-            return p.gate_up.parts[0].weight.qtype == p.gate_up.parts[1].weight.qtype &&
-                   !gguf::matrix_shares_scales(gate_type, t);
+            const int n = t % 1024 == 0 ? 1024 : 512;
+            return gate_type == gguf::GgmlType::IQ4_XS &&
+                   p.gate_up.parts[0].weight.qtype == p.gate_up.parts[1].weight.qtype &&
+                   !gguf::matrix_shares_scales(gate_type, t) &&
+                   // The ordinary unsliced path uses 512-column planes even for t=1024.
+                   gguf::matrix_fixup_bytes(gate_type, width, 512) == 0 &&
+                   gguf::matrix_fixup_bytes(gate_type, width, n) == 0 &&
+                   gguf::matrix_fixup_bytes(gate_type, 4096, n) == 0 &&
+                   gguf::matrix_fixup_bytes(gate_type, 3968, n) == 0;
         }();
         const bool use_1024_plane = slice_width && t % 1024 == 0;
         if (slice_width) {
-            int widest = 0;
-            if (width == 19968) {
-                // 156 row tiles: 32 + 4x31 keeps both 512- and 1024-column matrix launches
-                // above the no-fixup threshold and bounds the gate/up plane to 4096 rows.
-                for (const int subset : {4096, 3968, 3968, 3968, 3968}) {
-                    width_slices.push_back(subset);
-                    widest = std::max(widest, subset);
-                }
-            } else {
-                for (int r0 = 0; r0 < width;) {
-                    const int remaining = width - r0;
-                    int subset          = std::min(4096, remaining);
-                    const int next      = remaining - subset;
-                    if (next > 0 && next < 29 * 128) { subset = remaining; }
-                    width_slices.push_back(subset);
-                    widest = std::max(widest, subset);
-                    r0 += subset;
-                }
-            }
-            gate_up_width = widest;
+            // 156 row tiles: 32 + 4x31, with a fixup-free launch verified above.
+            width_slices = {4096, 3968, 3968, 3968, 3968};
+            gate_up_width = 4096;
         }
         if (fused_swiglu) {
             quantized = workspace->alloc_bytes(gguf::matrix_activation_bytes(width, t)).data;
@@ -1400,25 +1406,49 @@ struct Executor::Impl {
                             view->qdata = static_cast<const char*>(view->qdata) +
                                           std::int64_t(r0) * row_bytes;
                         }
+                        const auto gate_type =
+                            ops::detail::gguf_type(p.gate_up.parts[0].weight.qtype);
+                        const auto down_type = ops::detail::gguf_type(p.down.weight.qtype);
+                        const bool fuse_up =
+                            gate_type == gguf::GgmlType::IQ4_XS &&
+                            down_type == gguf::GgmlType::IQ4_XS &&
+                            gguf::matrix_product_swiglu_supported(gate_type, subset, n, hidden);
+                        const std::size_t offset = gguf::matrix_activation_bytes(r0, t) -
+                                                   gguf::matrix_activation_bytes(0, t);
+                        if (fuse_up &&
+                            gguf::matrix_product_merged_gate_up_supported(gate_type, subset, n,
+                                                                          hidden)) {
+                            gguf::matrix_product_merged_gate_up(
+                                gate_type, gate_view.qdata, up_view.qdata, subset, hidden, input_q,
+                                n, gate_up, subset, static_cast<char*>(quantized) + offset, t, at,
+                                stream);
+                            r0 += subset;
+                            continue;
+                        }
                         ops::detail::GgufProduct products[2];
                         products[0].weight   = &gate_view;
                         products[0].row      = 0;
                         products[0].f32      = gate_up;
-                        products[0].f32_rows = 2 * subset;
+                        products[0].f32_rows = fuse_up ? subset : 2 * subset;
                         products[1].weight   = &up_view;
-                        products[1].row      = subset;
+                        products[1].row      = fuse_up ? 0 : subset;
                         products[1].f32      = gate_up;
-                        products[1].f32_rows = 2 * subset;
+                        products[1].f32_rows = fuse_up ? subset : 2 * subset;
+                        if (fuse_up) {
+                            products[1].fused_q8 = static_cast<char*>(quantized) + offset;
+                            products[1].fused_columns = t;
+                            products[1].fused_column_base = at;
+                        }
                         Tensor in(const_cast<__nv_bfloat16*>(mlp_x + std::int64_t(at) * hidden),
                                   DType::BF16, {hidden, n});
                         ops::detail::gguf_project(
                             in, std::span<const ops::detail::GgufProduct>(products, 2), *workspace,
                             stream, nullptr, input_q);
-                        const std::size_t offset = gguf::matrix_activation_bytes(r0, t) -
-                                                   gguf::matrix_activation_bytes(0, t);
-                        gguf::quantize_swiglu_matrix_activation(
-                            ops::detail::gguf_type(p.down.weight.qtype), gate_up, subset, n, at, t,
-                            static_cast<char*>(quantized) + offset, stream);
+                        if (!fuse_up) {
+                            gguf::quantize_swiglu_matrix_activation(
+                                down_type, gate_up, subset, n, at, t,
+                                static_cast<char*>(quantized) + offset, stream);
+                        }
                         r0 += subset;
                     }
                 } else {

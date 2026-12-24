@@ -569,6 +569,12 @@ void gguf_project(const Tensor& x, std::span<const GgufProduct> products,
                 }
                 activation = found->data;
             }
+            if (p.fused_q8 != nullptr) {
+                gguf::matrix_product_swiglu(type, w.qdata, row_bytes(w), w.n, k, activation, t, out,
+                                            stride, p.fused_q8, p.fused_columns,
+                                            p.fused_column_base, stream);
+                continue;
+            }
             try {
                 if (p.f32 == nullptr &&
                     (p.epilogue == GgufEpilogue::Store || p.epilogue == GgufEpilogue::Accumulate)) {

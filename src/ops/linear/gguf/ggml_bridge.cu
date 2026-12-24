@@ -1539,6 +1539,40 @@ void matrix_product(GgmlType type, const void* weight, std::int64_t row_bytes, i
     throw std::invalid_argument("gguf matrix product: no integer kernel for this block type");
 }
 
+bool matrix_product_merged_gate_up_supported(GgmlType type, int rows, int columns, int k) {
+    return type == GgmlType::IQ4_XS &&
+           detail::muse_merged_gate_up_supported_impl(rows, columns, k);
+}
+
+void matrix_product_merged_gate_up(GgmlType type, const void* gate_weight, const void* up_weight,
+                                   int rows, int k, const void* activation, int columns,
+                                   float* gate_plane, int gate_stride, void* q8, int q8_columns,
+                                   int q8_column_base, cudaStream_t stream) {
+    if (type != GgmlType::IQ4_XS) {
+        throw std::invalid_argument("gguf merged gate/up product: IQ4_XS only");
+    }
+    detail::muse_merged_gate_up_impl(gate_weight, up_weight, rows, k, activation, columns,
+                                     gate_plane, gate_stride, q8, q8_columns, q8_column_base,
+                                     stream);
+}
+
+bool matrix_product_swiglu_supported(GgmlType type, int rows, int columns, int k) {
+    return type == GgmlType::IQ4_XS &&
+           detail::matrix_product_swiglu_supported_impl<GGML_TYPE_IQ4_XS>(rows, columns, k);
+}
+
+void matrix_product_swiglu(GgmlType type, const void* weight, std::int64_t row_bytes, int rows,
+                           int k, const void* activation, int columns, const float* gate,
+                           std::int64_t gate_stride, void* q8, int q8_columns,
+                           int q8_column_base, cudaStream_t stream) {
+    if (type != GgmlType::IQ4_XS) {
+        throw std::invalid_argument("gguf fused SwiGLU matrix product: IQ4_XS only");
+    }
+    detail::matrix_product_swiglu_impl<GGML_TYPE_IQ4_XS>(
+        weight, row_bytes, rows, k, activation, columns, gate, gate_stride, q8, q8_columns,
+        q8_column_base, stream);
+}
+
 void matrix_product_bf16(GgmlType type, const void* weight, std::int64_t row_bytes, int rows, int k,
                          const void* activation, int columns, __nv_bfloat16* out,
                          std::int64_t out_column_stride, float* partial, void* fixup,

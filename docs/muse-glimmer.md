@@ -4,6 +4,22 @@
 
 ## Tested RTX 4090 setup
 
+The SM89 IQ4_XS prefill path can use a width-sliced 19,968-row MLP, reusing the quantized
+input across 4,096 + 4 × 3,968 rows. On eligible 512- or 1,024-token planes the gate and up
+projections share a CTA launch and the Up epilogue directly emits the BF16-rounded,
+q8_1-quantized SwiGLU activation. The dispatch requires an SM89 device, the qualified
+synchronous J128/I128 geometry, no stream-K fixup, and no shared activation scales; other
+geometries and architectures keep the standard projection and activation path.
+Use `configs/muse-sm89-unlock.ini` for the measured 200K configuration. No experimental
+decode setting or GPU firmware unlock is required for the fused prefill path.
+
+**Experimental decode only:** `NINFER_MUSE_DECODE_SPLITS_FULL=80` reduces the full-attention split
+count on the RTX 4090 from the default 128. It changes floating-point reduction boundaries,
+can change generated tokens and speculative acceptance, and is not lossless. The environment
+variable is unset by default; only decimal values between 1 and the device's default split
+count are accepted. Leave it unset for the standard numerics and coding work.
+
+
 Use a compatible converted v4 artifact with attached vision and DFlash2 components. The source checkpoint is not itself a ready-to-run NInfer artifact. Example (replace the file name with your converted artifact):
 
     ninfer-serve "models/Muse-Glimmer-IQ4_XS-v4.ninfer" --model-id muse-glimmer --host 127.0.0.1 --port 8080 --max-context 204800 --max-concurrency 1 --prefill-chunk 1024 --kv-dtype int8 --embedding-residency host --spec dflash2 --draft-tokens 7 --lookup-ngram 8 --structured-output --vision --vision-residency overlay

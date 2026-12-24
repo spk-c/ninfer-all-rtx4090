@@ -25,4 +25,21 @@ void matrix_product_impl(const void* weight, std::int64_t row_bytes, int rows, i
                          std::int64_t out_column_stride, void* fixup, cudaStream_t stream,
                          bool tail, float* partial = nullptr);
 
+template <ggml_type type>
+bool matrix_product_swiglu_supported_impl(int rows, int columns, int k);
+
+template <ggml_type type>
+void matrix_product_swiglu_impl(const void* weight, std::int64_t row_bytes, int rows, int k,
+                                const void* activation, int columns, const float* gate,
+                                std::int64_t gate_stride, void* q8, int q8_columns,
+                                int q8_column_base, cudaStream_t stream);
+
+bool muse_merged_gate_up_supported_impl(int rows, int columns, int k);
+void muse_merged_gate_up_impl(const void* gate_weight, const void* up_weight, int rows, int k,
+                              const void* activation, int columns, float* gate_plane,
+                              int gate_stride, void* q8, int q8_columns, int q8_column_base,
+                              cudaStream_t stream);
+
+
+
 } // namespace ninfer::ops::gguf::detail

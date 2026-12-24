@@ -42,6 +42,10 @@ struct GgufProduct {
     const float* gate     = nullptr;
     float* f32            = nullptr;
     std::int32_t f32_rows = 0;
+    // IQ4_XS up product: read the FP32 gate plane at `f32` and write SwiGLU q8 activation here.
+    void* fused_q8              = nullptr;
+    std::int32_t fused_columns  = 0;
+    std::int32_t fused_column_base = 0;
     gguf::GateActivation activation = gguf::GateActivation::Silu; // GateProduct only
     // A BF16 Store product that reads the caller's quantized_x may run on this branch of the
     // capture (gguf_vector_project), which the caller joins before it reads `out`; otherwise it
