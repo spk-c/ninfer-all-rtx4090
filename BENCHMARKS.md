@@ -1,7 +1,7 @@
 # NInfer RTX 4090 benchmarks
 
 
-## Current measured GPU-resident profile — v0.1.20
+## Historical measured GPU-resident profile — v0.1.20
 
 **RTX 4090 unlocked, Ryzen 9 9950X3D, 64 GiB DDR5-6000, Windows CUDA 13.4, 450 W.**
 Heretic V2 UD-IQ4_XS MTP1207 Q5_K + Q8_0 Engram, DFlash2 K6/0.6,
@@ -34,7 +34,7 @@ and Swift Qwen4 at 16K/64K/128K/200K context. All 32 measurements were
 valid and all 16 matched output-token hashes agreed; 18/18 targeted CTests
 passed. Qwen4 prefill improved by 3.27–7.12%, while Muse prefill stayed
 within 1%. Decode results vary; 24 focused repeat measurements also matched all output hashes.
-Muse converter tests passed 14/14. Exact future native packages are separately qualified.
+Muse converter tests passed 14/14. These source-candidate results are not exact v0.1.29 archive measurements.
 
 [Full candidate evidence and limits](docs/performance/rtx4090-wavecut-2026-12-23.md) ·
 [Raw numeric results](docs/performance/rtx4090-wavecut-2026-12-23.json).

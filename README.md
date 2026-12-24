@@ -23,9 +23,11 @@ benchmarks and model-specific numerical validation.
 [Install](#install-with-your-package-manager) · [Qwen4 setup](#quick-start) · [Muse-Glimmer](#muse-glimmer-15-30b--native-support) ·
 [GPU Unlock](#rtx-4090-gpu-unlock-optional) · [Benchmarks](#rtx-4090-benchmarks) · [Documentation](docs/README.md)
 
-**[Latest stable runtime](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)** - Windows/Linux CUDA 12.9/13.4. [Download matrix and verification scope](https://spk-c.github.io/ninfer-all-rtx4090/#current-release-matrix) | [v0.1.26 release notes](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26).
+**[Latest stable runtime v0.1.29](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest)** - Windows/Linux CUDA 12.9/13.4. [Download matrix and verification scope](https://spk-c.github.io/ninfer-all-rtx4090/#current-release-matrix) | [v0.1.29 release notes](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.29).
 
-**New in v0.1.26:** Native Muse-Glimmer 1.5 30B support in the same NInfer executable as Qwen4, including INT8 KV cache, DFlash2, image input, streaming and tool calling. [Muse setup and qualification](docs/muse-glimmer.md).
+**v0.1.29:** Qwen4 context-image snapshot allocation recovery and corrected GPU availability checks in the regression suite. All four native archives passed hosted verification; exact v0.1.29 GPU inference has not been independently qualified.
+
+**Introduced in v0.1.26:** Native Muse-Glimmer 1.5 30B support in the same NInfer executable as Qwen4, including INT8 KV cache, DFlash2, image input, streaming and tool calling. [Muse setup and qualification](docs/muse-glimmer.md).
 
 **Stock RTX 4090 supported — no GPU unlock required.** Standard optimized CUDA
 kernels are used by default on both stock and hardware-unlocked cards. All eight
@@ -246,7 +248,7 @@ earlier do not support it for Qwen4.
 
 ## RTX 4090 benchmarks
 
-The current v0.1.20 Windows CUDA 13.4 archive results appear above.
+The historical v0.1.20 Windows CUDA 13.4 archive results appear above. The [December 23 matched Muse and Swift Qwen4 source-candidate benchmarks](docs/performance/rtx4090-wavecut-2026-12-23.md) cover 16K through 200K context; they do not qualify the exact v0.1.29 archives.
 See the [benchmark index](BENCHMARKS.md) for detailed methodology, current
 measurements and selected historical references. Earlier releases use
 different fixtures and must not be interpreted as current performance.

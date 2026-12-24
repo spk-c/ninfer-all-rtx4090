@@ -1,8 +1,10 @@
 # Muse Glimmer 1.5
 
-**Native support: [NInfer RTX 4090 v0.1.26 Stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26)**. Muse and Qwen4 use the same executable. The RTX 4090 fork has qualified an IQ4_XS v4 artifact derived from the [HauhauCS checkpoint](https://huggingface.co/HauhauCS/Muse-Glimmer-1.5-30B-Uncensored-HauhauCS-Aggressive) with a vision tower and attached DFlash2 drafter. The linked upstream artifacts, settings and measurements below describe WaveCut unless explicitly labeled as RTX 4090 fork results; they are not independent qualifications of every checkpoint or mode in this fork.
+**Native support introduced in: [NInfer RTX 4090 v0.1.26 Stable](https://github.com/spk-c/ninfer-all-rtx4090/releases/tag/rtx4090-v0.1.26)**. [Download the latest stable runtime](https://github.com/spk-c/ninfer-all-rtx4090/releases/latest). Muse and Qwen4 use the same executable. The RTX 4090 fork has qualified an IQ4_XS v4 artifact derived from the [HauhauCS checkpoint](https://huggingface.co/HauhauCS/Muse-Glimmer-1.5-30B-Uncensored-HauhauCS-Aggressive) with a vision tower and attached DFlash2 drafter. The linked upstream artifacts, settings and measurements below describe WaveCut unless explicitly labeled as RTX 4090 fork results; they are not independent qualifications of every checkpoint or mode in this fork.
 
 ## Tested RTX 4090 setup
+
+See the [December 23 matched 16K-200K benchmarks](performance/rtx4090-wavecut-2026-12-23.md) for source-candidate comparisons with v0.1.26. These are not exact v0.1.29 archive measurements.
 
 The SM89 IQ4_XS prefill path can use a width-sliced 19,968-row MLP, reusing the quantized
 input across 4,096 + 4 × 3,968 rows. On eligible 512- or 1,024-token planes the gate and up
