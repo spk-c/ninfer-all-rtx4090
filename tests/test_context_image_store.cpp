@@ -4,6 +4,7 @@
 // lies. Images here are byte patterns of a fake executor; the families' probes check real state.
 
 #include "cuda_availability.h"
+#include "core/device_buffer.h"
 #include "runtime/engine/context_image_store.h"
 
 #include <cuda_runtime.h>
@@ -910,6 +911,55 @@ void check_identity(const std::filesystem::path& root) {
     }
 }
 
+void check_failed_save_releases_pages() {
+    Store store;
+    configure(store, 16, {}, false);
+    const auto a = prompt(100);
+    bool failed  = false;
+    try {
+        (void)store.put(
+            a, {}, PrefixReusePath::PrivateEndpoint, 100, own(),
+            [](std::span<std::byte* const>, std::size_t, std::size_t) -> Header {
+                throw ninfer::DeviceMemoryExhausted("simulated snapshot allocation failure");
+            });
+    } catch (const ninfer::DeviceMemoryExhausted&) { failed = true; }
+    check(failed, "a failing snapshot save propagates its allocation error");
+    check(store.images().empty() && store.host_used() == 0,
+          "a failed snapshot save publishes no image");
+    check(store.put(a, {}, PrefixReusePath::PrivateEndpoint, 100, own(), save(100, 1)).has_value(),
+          "the store remains usable after a failed snapshot save");
+}
+
+void check_unsafe_save_quarantines_pages() {
+    Store store;
+    ContextImageStoreOptions options;
+    options.host_budget  = 16 * kPage;
+    options.host_reserve = 4 * kPage;
+    bool drain_ok        = false;
+    store.configure(options, "test-unsafe-save", image_bytes,
+                    [&] {
+                        if (!drain_ok) {
+                            throw ninfer::DeviceMemoryExhausted("injected failed stream drain");
+                        }
+                    });
+    store.pin_reserve();
+    const auto a = prompt(100);
+    bool failed  = false;
+    try {
+        (void)store.put(
+            a, {}, PrefixReusePath::PrivateEndpoint, 100, own(),
+            [](std::span<std::byte* const>, std::size_t, std::size_t) -> Header {
+                throw ninfer::DeviceMemoryReleaseUnsafe("injected unsettled copy");
+            });
+    } catch (const ninfer::DeviceMemoryReleaseUnsafe&) { failed = true; }
+    check(failed && store.images().empty(), "an unsettled copy publishes no image");
+    check(store.host_used() > 0, "an unsettled copy must retain its pages");
+    check(!store.release_quarantined(), "pages must stay while the stream drain still fails");
+    drain_ok = true;
+    check(store.release_quarantined() && store.host_used() == 0,
+          "a confirmed drain releases quarantined pages");
+}
+
 int main() {
     int count                   = 0;
     const cudaError_t count_err = cudaGetDeviceCount(&count);
@@ -923,6 +973,8 @@ int main() {
         check_hybrid_policy();
         check_steps();
         check_host_budget();
+        check_failed_save_releases_pages();
+        check_unsafe_save_quarantines_pages();
         check_physical_pressure_reclaim();
         check_budget_shrink_during_put();
         check_pin_ahead();

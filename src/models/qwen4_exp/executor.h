@@ -398,6 +398,10 @@ public:
     // Makes the sequence hold the image's state; returns once the copies are done.
     void load_image(std::uint32_t sequence, const SequenceImage& image,
                     std::span<std::byte* const> pages, std::size_t page_bytes);
+    // Drains the streams used by save_image() and load_image(). False when a stream could not be
+    // confirmed quiescent: pages a failed copy may still use must remain alive until a later call
+    // confirms the drain.
+    [[nodiscard]] bool synchronize_snapshot_streams() noexcept;
     // Vision: encodes the media of the prompt the sequence prefills next from its position (a
     // prefix of the prompt it holds, or none), whose image and video tokens then take the items'
     // merged embeddings in place of the token embedding; items wholly inside that prefix are not

@@ -23,6 +23,7 @@
 // media units, then the image's bytes. In the prefix cache file, a record whose leading pages an
 // earlier record of the file holds names that record instead of repeating them.
 
+#include "core/device_buffer.h"
 #include "core/host_memory.h"
 #include "core/host_pages.h"
 #include "ninfer/base.h"
@@ -418,6 +419,18 @@ public:
     [[nodiscard]] std::uint64_t host_pinned() const noexcept {
         return std::uint64_t(free_pages_.size()) * kPageBytes + host_used_;
     }
+    // Pages retained after a copy failed without a confirmed stream drain stay live here. The
+    // sync callback is what proves their streams quiescent; without one, or while it fails, they
+    // must not be returned to the pool. Returns true once no quarantined pages remain.
+    bool release_quarantined() noexcept {
+        if (quarantined_pages_.empty()) { return true; }
+        if (!sync_) { return false; }
+        try {
+            sync_();
+        } catch (...) { return false; }
+        quarantined_pages_.clear();
+        return true;
+    }
     [[nodiscard]] std::uint64_t disk_used() const noexcept { return disk_used_; }
     [[nodiscard]] const std::string& profile() const noexcept { return profile_; }
     [[nodiscard]] const std::vector<Image>& images() const noexcept { return images_; }
@@ -501,6 +514,7 @@ public:
                                      std::uint32_t position, Lineage& lineage, Save&& save,
                                      const ContextImageIdentity& identity = {}) {
         if (!enabled()) { return std::nullopt; }
+        (void)release_quarantined();
         if (const auto known = index(tokens, media, identity)) {
             touch(*known);
             return std::nullopt;
@@ -527,7 +541,17 @@ public:
         image.pages  = take_pages(bytes, std::move(held));
         if (image.pages.empty()) { return std::nullopt; }
         const auto pages = addresses(image);
-        image.header     = save(std::span<std::byte* const>(pages), kPageBytes, first);
+        try {
+            // Reserve before the copy, so retaining the pages on an unsafe failure cannot allocate
+            // (or throw) while a stream may still be using them.
+            quarantined_pages_.reserve(quarantined_pages_.size() + image.pages.size());
+            image.header = save(std::span<std::byte* const>(pages), kPageBytes, first);
+        } catch (const DeviceMemoryReleaseUnsafe&) {
+            // A failed cudaStreamSynchronize does not prove the queued copies are done. Keep the
+            // pages alive; a later release_quarantined() may return them once a drain succeeds.
+            for (Page& page : image.pages) { quarantined_pages_.push_back(std::move(page)); }
+            throw;
+        }
         if (stable > first) { follow(lineage, image, stable); }
         image.last_used = ++clock_;
         drop_dead();
@@ -1220,6 +1244,7 @@ private:
     std::vector<std::unique_ptr<HostPages>> chunks_;
     std::vector<std::byte*> free_pages_;
     std::vector<Image> images_; // last: its pages go back to the free ones
+    std::vector<Page> quarantined_pages_; // after images_: pages survive until a confirmed drain
 };
 
 // The prefix cache file (--prefix-cache-file) of a family's store: read at startup and written at

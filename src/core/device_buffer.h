@@ -13,6 +13,13 @@ public:
     using std::runtime_error::runtime_error;
 };
 
+// A recoverable CUDA allocation failure whose asynchronous copies could not be confirmed
+// quiescent. Buffers those copies may still use must remain alive until a later drain succeeds.
+class DeviceMemoryReleaseUnsafe : public DeviceMemoryExhausted {
+public:
+    using DeviceMemoryExhausted::DeviceMemoryExhausted;
+};
+
 
 class DeviceBuffer {
 public:
