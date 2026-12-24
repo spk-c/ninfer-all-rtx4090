@@ -1365,7 +1365,12 @@ struct Qwen4ExpCore::Impl {
                                             }),
                 profile,
                 [executor](std::uint32_t position) { return executor->image_bytes(position); },
-                {});
+                [executor] {
+                    if (!executor->synchronize_snapshot_streams()) {
+                        throw DeviceMemoryExhausted(
+                            "qwen4_exp snapshot: stream drain failed; retaining image pages");
+                    }
+                });
             lineages.resize(slots.size());
             host_refused = store.pin_reserve();
             // A budget the platform refused is not a budget: the pages of an aligned checkpoint
@@ -2023,12 +2028,19 @@ struct Qwen4ExpCore::Impl {
         // The store moves the image out of device memory; timing it is what makes the
         // telemetry's state d2h seconds a measurement instead of a zero.
         const auto store_started = Clock::now();
-        const auto bytes = store.put(
-            tokens, media, path, position, lineages[s],
-            [&](std::span<std::byte* const> pages, std::size_t page_bytes, std::size_t first) {
-                return PromptImage{executor.save_image(s, at, pages, page_bytes, first),
-                                   canonical, slots[s].hybrid_domain};
-            });
+        std::optional<std::uint64_t> bytes;
+        try {
+            bytes = store.put(
+                tokens, media, path, position, lineages[s],
+                [&](std::span<std::byte* const> pages, std::size_t page_bytes, std::size_t first) {
+                    return PromptImage{executor.save_image(s, at, pages, page_bytes, first),
+                                       canonical, slots[s].hybrid_domain};
+                });
+        } catch (const DeviceMemoryExhausted&) {
+            // The context image is a cache entry, not part of the request's result. A transient
+            // CUDA allocation failure while copying it must leave the request running.
+            return;
+        }
         const double store_seconds =
             std::chrono::duration<double>(Clock::now() - store_started).count();
         if (!bytes) { return; }
@@ -2071,10 +2083,28 @@ struct Qwen4ExpCore::Impl {
         if (executor.shared_context()) { hold_context(s, static_cast<std::uint32_t>(tokens.size())); }
         // Mirror of the store's timing: the load moves the image back into device memory.
         const auto load_started = Clock::now();
-        const auto bytes = store.load(
-            tokens, media, lineages[s],
-            [&](const PromptImage& header, std::span<std::byte* const> pages,
-                std::size_t page_bytes) { executor.load_image(s, header, pages, page_bytes); });
+        std::optional<std::uint64_t> bytes;
+        try {
+            bytes = store.load(
+                tokens, media, lineages[s],
+                [&](const PromptImage& header, std::span<std::byte* const> pages,
+                    std::size_t page_bytes) { executor.load_image(s, header, pages, page_bytes); });
+        } catch (const DeviceMemoryReleaseUnsafe&) {
+            // The copy stream was not confirmed quiescent. Reset the sequence but retain the
+            // store image and its pages: they may still be read by the outstanding copies.
+            executor.reset(s);
+            return false;
+        } catch (const DeviceMemoryExhausted&) {
+            // A partially restored sequence cannot be reused; reset it and let the request
+            // prefill normally. Drop the image so a persistent allocation failure is not retried
+            // on every prompt.
+            executor.reset(s);
+            store.drop_if([&](const Store::Image& image) {
+                return image.tokens == tokens && image.media == media &&
+                       (!expected_domain || image.header.hybrid_domain == *expected_domain);
+            });
+            return false;
+        }
         const double load_seconds =
             std::chrono::duration<double>(Clock::now() - load_started).count();
         if (!bytes) { return false; }

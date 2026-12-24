@@ -22,6 +22,7 @@
 //
 //   NINFER_QWEN4_EXP_TEST_VISION_SPAN  run only the device Vision/shared-span oracle;
 //                                     requires NINFER_QWEN4_DEVICE_VISION_SPAN=1 and full artifact
+//   NINFER_QWEN4_EXP_TEST_SNAPSHOT_OOM run only deterministic snapshot copy/sync fault recovery
 //   NINFER_QWEN4_EXP_ARTIFACT  the model's .ninfer (required; skips without it)
 //   NINFER_QWEN4_EXP_FACTS     0: weights that know no facts (a synthetic checkpoint); every
 //                              check but the expected facts runs
@@ -45,6 +46,7 @@
 #include "models/qwen3_5/frontend/tokenizer.h"
 #include "models/qwen4_exp/executor.h"
 #include "models/qwen4_exp/model.h"
+#include "models/qwen4_exp/snapshot_copy.h"
 #include "models/qwen4_exp/ngram_component.h"
 #include "models/qwen4_exp/ngram_profile.h"
 
@@ -61,10 +63,12 @@
 #include <fstream>
 #include <filesystem>
 #include <iostream>
+#include <limits>
 #include <numeric>
 #include <span>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include <nlohmann/json.hpp>
 
@@ -1102,6 +1106,129 @@ int record_logits(const Model& model, DeviceContext& device, ExecutorOptions opt
     return 0;
 }
 
+// Deterministic snapshot-copy fault injection on a real model: failures after partial copies and
+// before synchronization must leave the sequence usable, and a fresh prefill after a failed
+// restore must produce exactly the same greedy tokens as the regular no-prefix-cache prefill.
+int check_snapshot_failure_recovery(const Model& model, DeviceContext& device,
+                                    ExecutorOptions options) {
+    using ninfer::models::qwen4_exp::detail::reset_snapshot_copy_faults;
+    using ninfer::models::qwen4_exp::detail::snapshot_copy_faults;
+    Executor executor(model, device, options);
+    const auto& tokenizer = *model.resources().tokenizer;
+    const std::string text =
+        "<|im_start|>user\nWhat is 17 multiplied by 23? Reply with just the number.<|im_end|>\n"
+        "<|im_start|>assistant\n<think>\n\n</think>\n\n";
+    const auto ids = tokenizer.encode(text, {.parse_added_tokens = true});
+    const std::vector<std::int32_t> tokens(ids.begin(), ids.end());
+    const std::size_t positions = tokens.size() + 16;
+    std::vector<__nv_bfloat16> logits(model.config().vocab_size);
+    constexpr int kSteps = 8;
+    auto fresh = [&]() {
+        executor.release_context(0);
+        executor.reset(0);
+        hold_context(executor, 0, positions);
+        const int first = prefill(executor, model, 0, text, logits);
+        return std::pair<int, std::vector<int>>{
+            first, decode_alone(executor, model, 0, first, kSteps, logits)};
+    };
+    const auto baseline = fresh();
+
+    struct PinnedPages {
+        std::vector<void*> allocations;
+        std::vector<std::byte*> pages;
+        ~PinnedPages() {
+            for (void* page : allocations) { (void)cudaFreeHost(page); }
+        }
+    };
+    const std::size_t kPage = std::size_t(8) << 20;
+    auto make_pages = [&](PinnedPages& storage, std::uint64_t bytes) {
+        const std::size_t count = (bytes + kPage - 1) / kPage;
+        storage.pages.reserve(count);
+        storage.allocations.reserve(count);
+        for (std::size_t i = 0; i < count; ++i) {
+            void* page = nullptr;
+            const cudaError_t status = cudaMallocHost(&page, kPage);
+            if (status != cudaSuccess) {
+                (void)cudaGetLastError();
+                throw std::runtime_error("snapshot test: cudaMallocHost failed");
+            }
+            storage.allocations.push_back(page);
+            storage.pages.push_back(static_cast<std::byte*>(page));
+        }
+    };
+
+    executor.release_context(0);
+    executor.reset(0);
+    hold_context(executor, 0, positions);
+    const int prompt_first = prefill(executor, model, 0, text, logits);
+    const std::uint64_t image_size = executor.image_bytes(static_cast<std::uint32_t>(tokens.size()));
+    PinnedPages image_pages, scratch_pages;
+    make_pages(image_pages, image_size);
+    make_pages(scratch_pages, image_size);
+    const SequenceImage image =
+        executor.save_image(0, nullptr, image_pages.pages, kPage);
+
+    int failures = 0;
+    bool repeated_save_failed = true;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        reset_snapshot_copy_faults();
+        snapshot_copy_faults().fail_copy_at = 2; // two successful partial copies, then OOM
+        bool failed = false;
+        try {
+            (void)executor.save_image(0, nullptr, scratch_pages.pages, kPage);
+        } catch (const DeviceMemoryExhausted&) { failed = true; }
+        repeated_save_failed = repeated_save_failed && failed;
+    }
+    reset_snapshot_copy_faults();
+    failures += repeated_save_failed ? 0 : 1;
+    std::cout << (repeated_save_failed ? "OK   " : "FAIL ")
+              << "three repeated snapshot save OOMs dropped the image without aborting\n";
+    auto after_save_failures =
+        std::pair<int, std::vector<int>>{prompt_first,
+                                         decode_alone(executor, model, 0, prompt_first, kSteps,
+                                                      logits)};
+    const bool save_state_equal = after_save_failures == baseline;
+    failures += save_state_equal ? 0 : 1;
+    std::cout << (save_state_equal ? "OK   " : "FAIL ")
+              << "state and greedy output survive repeated snapshot save OOMs\n";
+
+    auto failed_restore = [&](const char* label, std::uint64_t fail_copy) {
+        reset_snapshot_copy_faults();
+        if (fail_copy != std::numeric_limits<std::uint64_t>::max()) {
+            snapshot_copy_faults().fail_copy_at = fail_copy;
+        } else {
+            snapshot_copy_faults().fail_sync_at = 0;
+        }
+        bool failed = false;
+        try {
+            executor.load_image(0, image, image_pages.pages, kPage);
+        } catch (const DeviceMemoryExhausted&) { failed = true; }
+        reset_snapshot_copy_faults();
+        device.synchronize(); // let any copies the injected failure left queued finish
+        const auto recovered = fresh();
+        const bool same        = failed && recovered == baseline;
+        failures += same ? 0 : 1;
+        std::cout << (same ? "OK   " : "FAIL ") << label
+                  << " failed restore falls back to an identical regular prefill\n";
+    };
+    executor.reset(0);
+    failed_restore("partial-copy", 2);
+    executor.reset(0);
+    failed_restore("synchronization", std::numeric_limits<std::uint64_t>::max());
+
+    executor.release_context(0);
+    executor.reset(0);
+    hold_context(executor, 0, positions);
+    executor.load_image(0, image, image_pages.pages, kPage);
+    const auto restored = std::pair<int, std::vector<int>>{
+        prompt_first, decode_alone(executor, model, 0, prompt_first, kSteps, logits)};
+    const bool restored_same = restored == baseline;
+    failures += restored_same ? 0 : 1;
+    std::cout << (restored_same ? "OK   " : "FAIL ")
+              << "a later successful snapshot restore still matches regular prefill\n";
+    return failures;
+}
+
 int run(const char* artifact_path) {
     const auto start   = Clock::now();
     const auto devices = device_list();
@@ -1191,6 +1318,9 @@ int run(const char* artifact_path) {
     }
     if (const char* output = std::getenv("NINFER_QWEN4_EXP_LOGITS_REPORT")) {
         return record_logits(*model, device, options, output, residency);
+    }
+    if (std::getenv("NINFER_QWEN4_EXP_TEST_SNAPSHOT_OOM") != nullptr) {
+        return check_snapshot_failure_recovery(*model, device, options);
     }
     std::vector<Prompt> prompts = {
         {"<|im_start|>user\nWhat is the capital of France? Answer in one word.<|im_end|>\n"

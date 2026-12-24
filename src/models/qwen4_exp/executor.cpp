@@ -32,6 +32,7 @@
 #include "models/qwen4_exp/expert_misses.h"
 #include "models/qwen4_exp/expert_stream.h"
 #include "models/qwen4_exp/ngram_table.h"
+#include "models/qwen4_exp/snapshot_copy.h"
 #include "models/qwen3_5/execution/vision.h"
 #include "models/qwen3_5/program/vision_embedding_key.h"
 #include "ninfer/ops/argmax.h"
@@ -10131,6 +10132,22 @@ struct Executor::Impl {
         return bytes;
     }
 
+    // The snapshot copy is optional work for the context cache. A transient CUDA allocation
+    // failure is recoverable: wait for the copies already queued and let the caller drop the image
+    // instead of letting CUDA_CHECK abort the server. The return value says whether every stream
+    // was confirmed quiescent; on false the caller must keep the copied pages alive.
+    bool drain_snapshot_streams() noexcept {
+        bool drained = true;
+        for (auto& rank : ranks) {
+            try {
+                RankBinding bind(device, rank.rank);
+                detail::snapshot_synchronize(rank.stream);
+            } catch (...) { drained = false; }
+            (void)cudaGetLastError();
+        }
+        return drained;
+    }
+
     // Copies between a sequence image's regions and host pages (to the host when `save`), from
     // page `first_page` on, on the regions' streams, and waits for the copies. The image runs
     // through the pages in order, each holding `page_bytes` of it.
@@ -10142,27 +10159,35 @@ struct Executor::Impl {
         }
         const std::uint64_t begin = std::uint64_t(first_page) * page_bytes;
         std::uint64_t at          = 0;
-        for (const ImageRegion& region : regions) {
-            const auto held = static_cast<std::size_t>(
-                std::min<std::uint64_t>(region.bytes, begin > at ? begin - at : 0));
-            at += held;
-            if (held == region.bytes) { continue; }
-            RankBinding bind(device, region.rank);
-            auto* device_bytes = static_cast<std::byte*>(region.device) + held;
-            for (std::size_t left = region.bytes - held; left > 0;) {
-                const std::size_t in_page = std::min<std::size_t>(left, page_bytes - at % page_bytes);
-                std::byte* host           = pages[at / page_bytes] + at % page_bytes;
-                CUDA_CHECK(cudaMemcpyAsync(save ? static_cast<void*>(host) : device_bytes,
-                                           save ? static_cast<void*>(device_bytes) : host, in_page,
-                                           cudaMemcpyDefault, ranks[region.rank].stream));
-                device_bytes += in_page;
-                left -= in_page;
-                at += in_page;
+        try {
+            for (const ImageRegion& region : regions) {
+                const auto held = static_cast<std::size_t>(
+                    std::min<std::uint64_t>(region.bytes, begin > at ? begin - at : 0));
+                at += held;
+                if (held == region.bytes) { continue; }
+                RankBinding bind(device, region.rank);
+                auto* device_bytes = static_cast<std::byte*>(region.device) + held;
+                for (std::size_t left = region.bytes - held; left > 0;) {
+                    const std::size_t in_page =
+                        std::min<std::size_t>(left, page_bytes - at % page_bytes);
+                    std::byte* host = pages[at / page_bytes] + at % page_bytes;
+                    detail::snapshot_copy_async(save ? static_cast<void*>(host) : device_bytes,
+                                                save ? static_cast<void*>(device_bytes) : host,
+                                                in_page, ranks[region.rank].stream);
+                    device_bytes += in_page;
+                    left -= in_page;
+                    at += in_page;
+                }
             }
-        }
-        for (auto& rank : ranks) {
-            RankBinding bind(device, rank.rank);
-            CUDA_CHECK(ninfer::wait_for_stream(rank.stream));
+            for (auto& rank : ranks) {
+                RankBinding bind(device, rank.rank);
+                detail::snapshot_synchronize(rank.stream);
+            }
+        } catch (const DeviceMemoryExhausted& error) {
+            if (!drain_snapshot_streams()) {
+                throw DeviceMemoryReleaseUnsafe(error.what());
+            }
+            throw;
         }
     }
 
@@ -10419,6 +10444,10 @@ SequenceImage Executor::save_image(std::uint32_t sequence, const SequenceSnapsho
 void Executor::load_image(std::uint32_t sequence, const SequenceImage& image,
                           std::span<std::byte* const> pages, std::size_t page_bytes) {
     impl_->load_image(sequence, image, pages, page_bytes);
+}
+
+bool Executor::synchronize_snapshot_streams() noexcept {
+    return impl_->drain_snapshot_streams();
 }
 
 MediaRound Executor::set_media(std::uint32_t sequence, std::span<const MediaItem> items,

@@ -59,6 +59,10 @@ ninfer_add_test(ninfer_qwen4_exp_kv_pages_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_kv_pages.cpp"
   LIBRARIES ninfer_core)
 
+ninfer_add_test(ninfer_qwen4_exp_snapshot_copy_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_snapshot_copy.cpp"
+  LIBRARIES ninfer_core ${NINFER_CUDART_TARGET})
+
 ninfer_add_test(ninfer_qwen4_exp_expert_budget_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_expert_budget.cpp"
   LIBRARIES ninfer_core)
