@@ -1,4 +1,5 @@
 #include "models/qwen4_exp/snapshot_copy.h"
+#include "cuda_availability.h"
 
 #include <cuda_runtime.h>
 
@@ -23,6 +24,17 @@ bool check(bool value, const char* message) {
 } // namespace
 
 int main() {
+    // Probe CUDA before exercising error handling, which itself calls the CUDA runtime.
+    int devices = 0;
+    const cudaError_t count_error = cudaGetDeviceCount(&devices);
+    if (ninfer::test::cuda_unavailable(count_error) ||
+        (count_error == cudaSuccess && devices == 0)) {
+        std::printf("SKIP: no usable CUDA device for snapshot fault injection\n");
+        return 77;
+    }
+    if (!check(count_error == cudaSuccess, "CUDA device discovery failed")) { return 1; }
+
+
     int failures = 0;
     bool success_throw = false;
     try {
@@ -41,14 +53,6 @@ int main() {
     failures += !check(allocation_throw,
                        "a snapshot allocation failure must raise DeviceMemoryExhausted");
     failures += !check(allocation_message, "the snapshot error must name the failing operation");
-
-    int devices = 0;
-    const cudaError_t count_error = cudaGetDeviceCount(&devices);
-    if (count_error != cudaSuccess || devices == 0) {
-        (void)cudaGetLastError();
-        std::printf("SKIP: no GPU for cudaMemcpyAsync/cudaStreamSynchronize fault injection\n");
-        return 0;
-    }
 
     constexpr std::size_t kBytes = 4096;
     void* device = nullptr;
