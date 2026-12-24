@@ -296,8 +296,13 @@ jobs:
         shell: bash
         run: |
           echo "::warning::Chocolatey v0.1.10 is still in first-version moderation. This release has not been submitted; the scheduled distribution will retry after approval."
+      - name: Defer Chocolatey until pending moderation clears
+        if: steps.existing.outputs.status == 'deferred-moderation-backlog'
+        shell: bash
+        run: |
+          echo '::warning::Chocolatey v0.1.21 awaits moderation. The requested release has not been uploaded; scheduled distribution will retry the latest stable version.'
       - name: Confirm Chocolatey submission
-        if: steps.existing.outputs.status != 'deferred-initial-review'
+        if: steps.existing.outputs.status != 'deferred-initial-review' && steps.existing.outputs.status != 'deferred-moderation-backlog'
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
