@@ -70,7 +70,12 @@ def chocolatey_exact(version):
     for value in (state, submission):
         if value in terminal:
             return "review-" + value
-    # Waiting requires maintainer action even when a scan was exempted.
+    # A manually exempted package can be downloadable despite Waiting and IsApproved=false.
+    if state == "exempted" and fields.get("PackageReviewedDate") and fields.get("PackageReviewer") and all(
+            (fields.get(k) or "").lower() == "passing" for k in ("PackageTestResultStatus", "PackageValidationResultStatus")):
+        if request(CHOCO_FEED + f"package/{NAME}/{version}") is not None:
+            return "public-exempted"
+    # Other Waiting submissions still require review.
     if submission == "waiting" or state == "waiting":
         return "review-waiting"
     for field in ("PackageTestResultStatus", "PackageValidationResultStatus",
@@ -86,7 +91,7 @@ def chocolatey_exact(version):
 
 
 def accepted_status(channel, result):
-    return result in {"public", "submitted", "catalog-merged"} or (
+    return result in {"public", "submitted", "catalog-merged", "public-exempted"} or (
         channel == "chocolatey" and result in {CHOCO_DEFERRED, CHOCO_BACKLOG})
 
 
@@ -125,9 +130,6 @@ def status(channel, version):
                     if not root.findall(atom + "entry") and not any(
                             link.get("rel") == "next" for link in root.findall(atom + "link")):
                         return CHOCO_DEFERRED
-        if result == "missing" and tuple(map(int, version.split("."))) > tuple(map(int, CHOCO_PENDING_VERSION.split("."))):
-            if chocolatey_exact(CHOCO_PENDING_VERSION) == "submitted":
-                return CHOCO_BACKLOG
         return result
     if channel == "ghcr":
         token = json_request(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{REPO}:pull")
