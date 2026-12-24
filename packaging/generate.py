@@ -174,6 +174,10 @@ ManifestVersion: 1.28.0
     <summary>NInfer RTX 4090 native inference engine</summary>
     <tags>ninfer cuda nvidia rtx4090 inference</tags>
     <packageSourceUrl>https://github.com/{REPO}/tree/master/packaging</packageSourceUrl>
+    <projectSourceUrl>https://github.com/{REPO}</projectSourceUrl>
+    <docsUrl>https://github.com/{REPO}#readme</docsUrl>
+    <bugTrackerUrl>https://github.com/{REPO}/issues</bugTrackerUrl>
+    <releaseNotes>https://github.com/{REPO}/releases</releaseNotes>
   </metadata>
   <files><file src="tools\\**" target="tools" /></files>
 </package>

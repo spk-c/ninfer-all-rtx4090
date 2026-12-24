@@ -19,9 +19,6 @@ CHANNELS = ("npm", "pypi", "ghcr", "scoop", "chocolatey", "winget")
 # the first package is in moderation and no version has been approved.
 CHOCO_INITIAL_VERSION = "0.1.10"
 CHOCO_DEFERRED = "deferred-initial-review"
-# Known outstanding submission; serialize newer uploads until it clears.
-CHOCO_PENDING_VERSION = "0.1.21"
-CHOCO_BACKLOG = "deferred-moderation-backlog"
 CHOCO_FEED = "https://community.chocolatey.org/api/v2/"
 
 
@@ -70,7 +67,12 @@ def chocolatey_exact(version):
     for value in (state, submission):
         if value in terminal:
             return "review-" + value
-    # Waiting requires maintainer action even when a scan was exempted.
+    # A manually exempted package can be downloadable despite Waiting and IsApproved=false.
+    if state == "exempted" and fields.get("PackageReviewedDate") and fields.get("PackageReviewer") and all(
+            (fields.get(k) or "").lower() == "passing" for k in ("PackageTestResultStatus", "PackageValidationResultStatus")):
+        if request(CHOCO_FEED + f"package/{NAME}/{version}") is not None:
+            return "public-exempted"
+    # Other Waiting submissions still require review.
     if submission == "waiting" or state == "waiting":
         return "review-waiting"
     for field in ("PackageTestResultStatus", "PackageValidationResultStatus",
@@ -86,8 +88,8 @@ def chocolatey_exact(version):
 
 
 def accepted_status(channel, result):
-    return result in {"public", "submitted", "catalog-merged"} or (
-        channel == "chocolatey" and result in {CHOCO_DEFERRED, CHOCO_BACKLOG})
+    return result in {"public", "submitted", "catalog-merged", "public-exempted"} or (
+        channel == "chocolatey" and result == CHOCO_DEFERRED)
 
 
 def status(channel, version):
@@ -125,9 +127,6 @@ def status(channel, version):
                     if not root.findall(atom + "entry") and not any(
                             link.get("rel") == "next" for link in root.findall(atom + "link")):
                         return CHOCO_DEFERRED
-        if result == "missing" and tuple(map(int, version.split("."))) > tuple(map(int, CHOCO_PENDING_VERSION.split("."))):
-            if chocolatey_exact(CHOCO_PENDING_VERSION) == "submitted":
-                return CHOCO_BACKLOG
         return result
     if channel == "ghcr":
         token = json_request(f"https://ghcr.io/token?service=ghcr.io&scope=repository:{REPO}:pull")
@@ -237,7 +236,7 @@ def main():
             f.write(f"## Distribution status — v{args.version}\n\n| Channel | Exact-version status |\n| --- | --- |\n")
             for channel, result in results.items():
                 f.write(f"| {channel} | {result} |\n")
-            f.write("\nCommunity moderation and catalog propagation are external. review-waiting means Chocolatey requires maintainer action; submitted is awaiting review, not public. deferred-initial-review means the requested Chocolatey version has not been submitted; the first submission still awaits approval. deferred-moderation-backlog means an older known submission is still awaiting review; the requested version has not been uploaded. Public status is not GPU qualification.\n")
+            f.write("\nCommunity moderation and catalog propagation are external. review-waiting means Chocolatey requires maintainer action; submitted is awaiting review, not public. deferred-initial-review means the requested Chocolatey version has not been submitted; the first submission still awaits approval. public-exempted means a manually exempted package is downloadable without full scan approval. Public status is not GPU qualification.\n")
     if any(not accepted_status(c, results[c]) for c in args.require):
         sys.exit(1)
 

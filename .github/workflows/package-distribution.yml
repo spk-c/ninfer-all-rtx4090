@@ -296,13 +296,8 @@ jobs:
         shell: bash
         run: |
           echo "::warning::Chocolatey v0.1.10 is still in first-version moderation. This release has not been submitted; the scheduled distribution will retry after approval."
-      - name: Defer Chocolatey until pending moderation clears
-        if: steps.existing.outputs.status == 'deferred-moderation-backlog'
-        shell: bash
-        run: |
-          echo '::warning::Chocolatey v0.1.21 awaits moderation. The requested release has not been uploaded; scheduled distribution will retry the latest stable version.'
       - name: Confirm Chocolatey submission
-        if: steps.existing.outputs.status != 'deferred-initial-review' && steps.existing.outputs.status != 'deferred-moderation-backlog'
+        if: steps.existing.outputs.status != 'deferred-initial-review'
         shell: bash
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -311,6 +306,7 @@ jobs:
           status=$(python packaging/registry_status.py --version "$VERSION" --channel chocolatey --wait 120)
           case "$status" in
             public) echo "Chocolatey v$VERSION approved" ;;
+            public-exempted) echo "::notice::Chocolatey v$VERSION downloadable with moderation exemption." ;;
             submitted) echo "::notice::Chocolatey v$VERSION submitted; approval pending." ;;
             review-waiting)
               echo "::error::Chocolatey v$VERSION requires maintainer action: https://community.chocolatey.org/packages/ninfer-rtx4090/$VERSION"
