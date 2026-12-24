@@ -19,9 +19,6 @@ CHANNELS = ("npm", "pypi", "ghcr", "scoop", "chocolatey", "winget")
 # the first package is in moderation and no version has been approved.
 CHOCO_INITIAL_VERSION = "0.1.10"
 CHOCO_DEFERRED = "deferred-initial-review"
-# Known outstanding submission; serialize newer uploads until it clears.
-CHOCO_PENDING_VERSION = "0.1.21"
-CHOCO_BACKLOG = "deferred-moderation-backlog"
 CHOCO_FEED = "https://community.chocolatey.org/api/v2/"
 
 
@@ -92,7 +89,7 @@ def chocolatey_exact(version):
 
 def accepted_status(channel, result):
     return result in {"public", "submitted", "catalog-merged", "public-exempted"} or (
-        channel == "chocolatey" and result in {CHOCO_DEFERRED, CHOCO_BACKLOG})
+        channel == "chocolatey" and result == CHOCO_DEFERRED)
 
 
 def status(channel, version):
@@ -239,7 +236,7 @@ def main():
             f.write(f"## Distribution status — v{args.version}\n\n| Channel | Exact-version status |\n| --- | --- |\n")
             for channel, result in results.items():
                 f.write(f"| {channel} | {result} |\n")
-            f.write("\nCommunity moderation and catalog propagation are external. review-waiting means Chocolatey requires maintainer action; submitted is awaiting review, not public. deferred-initial-review means the requested Chocolatey version has not been submitted; the first submission still awaits approval. deferred-moderation-backlog means an older known submission is still awaiting review; the requested version has not been uploaded. Public status is not GPU qualification.\n")
+            f.write("\nCommunity moderation and catalog propagation are external. review-waiting means Chocolatey requires maintainer action; submitted is awaiting review, not public. deferred-initial-review means the requested Chocolatey version has not been submitted; the first submission still awaits approval. public-exempted means a manually exempted package is downloadable without full scan approval. Public status is not GPU qualification.\n")
     if any(not accepted_status(c, results[c]) for c in args.require):
         sys.exit(1)
 
