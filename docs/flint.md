@@ -40,7 +40,8 @@ the Qwen3.5 frontend for tokenization, chat templates, output parsing and the se
   [how the labels move](#rounding-with-the-pass)), structured output, streaming, causal scoring
   (`ninfer-perplexity`), and the model's GLM-4.7 tool calls
   (`<tool_call>NAME<arg_key>KEY</arg_key><arg_value>VALUE</arg_value>...</tool_call>`) returned as
-  OpenAI tool calls, each value read by its declared parameter type. A forced `tool_choice` ends
+  OpenAI tool calls, each value read by its declared parameter type; string whitespace is preserved.
+  A forced `tool_choice` ends
   the generation prompt with `<tool_call>NAME`, so the model continues with the arguments.
 - **Dependent launches.** On sm_90 and newer cards the decode graph launches each kernel as a
   programmatic dependent of the one before it

@@ -1800,8 +1800,33 @@ int test_strict_tool_arguments() {
     return failures;
 }
 
+int test_unframed_tool_values() {
+    const auto contract = contract_for("write", Json{
+        {"text", {{"type", "string"}}}, {"count", {{"type", "integer"}}}});
+    const std::vector<std::pair<std::string_view, std::string_view>> values = {
+        {"text", "discard"}, {"count", "  7  "}, {"text", "\r\n  payload \n"},
+        {"unknown", "  literal  "}};
+    ninfer::ToolCallParseDiagnostics diagnostics;
+    const auto call = fi::normalize_untyped_tool_call("write", values, contract, diagnostics);
+    const auto args = Json::parse(call.arguments_json);
+    int failures = check(args.at("text") == "\r\n  payload \n",
+                         "unframed string lost its own line breaks");
+    failures += check(args.at("count") == 7, "unframed integer lost its type");
+    failures += check(args.at("unknown") == "  literal  ", "legacy value lost whitespace");
+    failures += check(diagnostics.schema_mismatch_arguments == 1, "unexpected mismatch count");
+    failures += check(call.arguments_json.find("\"text\"") ==
+                          call.arguments_json.rfind("\"text\""), "duplicate JSON key emitted");
+    const auto qwen = fi::parse_qwen_tool_call_output(
+        tool_call("write", {{"text", "  payload  "}}), 64, contract);
+    failures += check(qwen.tool_calls.size() == 1 &&
+                          Json::parse(qwen.tool_calls.front().arguments_json).at("text") ==
+                              "  payload  ", "Qwen framing changed");
+    return failures;
+}
+
 int main() {
     int failures = 0;
+    failures += test_unframed_tool_values();
     failures += test_duplicate_parameter_keeps_last_value();
     failures += test_constrained_tool_envelope();
     failures += test_strict_tool_arguments();
