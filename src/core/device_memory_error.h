@@ -14,6 +14,13 @@
 
 namespace ninfer {
 
+// Distinguish opted-in recovery boundaries from arbitrary allocation errors inside an
+// executor. The worker must not attempt recovery from an unknown partially updated subsystem.
+class RecoverableDeviceMemoryExhausted : public DeviceMemoryExhausted {
+public:
+    using DeviceMemoryExhausted::DeviceMemoryExhausted;
+};
+
 // One-shot fault injection for these recovery boundaries, inert in production. The counter
 // allows tests to fail after partial copies/fills; atomics also allow testing the engine worker.
 enum class MemoryOperation { StateCopy, StateSync, StateReset, StallQuery, KvOwnerMap, Count };
@@ -56,7 +63,7 @@ inline void check_device_memory(cudaError_t status, const char* operation,
         }
     }
     (void)cudaGetLastError();
-    throw DeviceMemoryExhausted(message + ")");
+    throw RecoverableDeviceMemoryExhausted(message + ")");
 }
 
 template <typename Call>

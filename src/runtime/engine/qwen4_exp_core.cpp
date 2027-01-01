@@ -4,6 +4,7 @@
 #include "artifact/reader.h"
 #include "core/arena.h"
 #include "core/device_buffer.h"
+#include "core/device_memory_error.h"
 #include "core/device_wait.h"
 #include "core/host_memory.h"
 #include "core/host_pages.h"
@@ -1561,7 +1562,7 @@ struct Qwen4ExpCore::Impl {
     // A CUDA allocation failure may interrupt a state snapshot, reset or the diagnostics of
     // an earlier operation. Do not retain potentially half-written sequences. Only after a
     // confirmed device drain may the next admission reset or reuse any lane's buffers.
-    void recover_from_memory_failure(const DeviceMemoryExhausted& error) {
+    void recover_from_memory_failure(const RecoverableDeviceMemoryExhausted& error) {
         instance.executor->drain_memory_failure();
         const auto unavailable = std::make_exception_ptr(
             RequestError(RequestErrorKind::Unavailable, error.what()));
@@ -1634,7 +1635,7 @@ struct Qwen4ExpCore::Impl {
                     // not query GPU telemetry again on the worker's shutdown path.
                     if (!failed) {
                         try { publish_stats(); }
-                        catch (const DeviceMemoryExhausted&) {}
+                        catch (const RecoverableDeviceMemoryExhausted&) {}
                     }
                     return;
                 }
@@ -1658,7 +1659,7 @@ struct Qwen4ExpCore::Impl {
                     // The sequence still needs cleanup, but no second terminal.
                     if (request) { finish_now(request, FinishReason::Cancelled); }
                 } catch (...) { fail_engine(std::current_exception()); }
-            } catch (const DeviceMemoryExhausted& error) {
+            } catch (const RecoverableDeviceMemoryExhausted& error) {
                 try { recover_from_memory_failure(error); }
                 catch (...) { fail_engine(std::current_exception()); }
             } catch (const FileReadError&) {
@@ -1677,7 +1678,7 @@ struct Qwen4ExpCore::Impl {
                 // inside the same recovery boundary as inference, never an uncaught exception
                 // on the worker thread or a reason to silently ignore a corrupted round.
                 try { publish_stats(); }
-                catch (const DeviceMemoryExhausted& error) {
+                catch (const RecoverableDeviceMemoryExhausted& error) {
                     try {
                         recover_from_memory_failure(error);
                         publish_stats();
@@ -2198,9 +2199,9 @@ struct Qwen4ExpCore::Impl {
 
     // Sequence `s` holds nothing.
     void clear_session(std::uint32_t s) {
-        instance.executor->release_context(s);
-        if (store.enabled()) { lineages[s] = {}; }
         forget(slots[s]);
+        if (store.enabled()) { lineages[s] = {}; }
+        instance.executor->release_context(s);
     }
 
     [[nodiscard]] std::uint32_t context_grant(const Request& r) const {
@@ -2281,7 +2282,7 @@ struct Qwen4ExpCore::Impl {
             }
             try {
                 begin(request, *best);
-            } catch (const DeviceMemoryExhausted&) {
+            } catch (const RecoverableDeviceMemoryExhausted&) {
                 // begin can fail before it associates the request with its slot (e.g. reset
                 // or restore). The worker's OOM recovery must also complete this request.
                 slots[*best].request = request;
@@ -4456,10 +4457,10 @@ struct Qwen4ExpCore::Impl {
         // Logits for position p predict token p + 1; the executor keeps at most 512 logit rows.
         const std::uint32_t chunk = std::min<std::uint32_t>(executor.options().prefill_chunk, 512);
         if (executor.shared_context()) { hold_context(0, n); }
+        forget(slots[0]);
         executor.reset(0);
         // Scoring reads the model as a completion runs it, LoopCD-Hidden on.
         executor.set_loop_cd(0, true);
-        forget(slots[0]);
         std::vector<float> out;
         out.reserve(n - first_target);
         RankBinding bind(device, executor.head_rank());
