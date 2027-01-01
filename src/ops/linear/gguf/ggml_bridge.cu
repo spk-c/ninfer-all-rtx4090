@@ -7,6 +7,7 @@
 #include "matrix_activation.cuh"
 #include "q8_1_value.cuh"
 
+#include "../../common/cublas_call.h"
 #include "../../common/device_tier.h"
 #include "../../common/device_multiprocessors.h"
 #include "../../common/fixed_point.cuh"
