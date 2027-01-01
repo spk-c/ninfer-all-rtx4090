@@ -378,6 +378,7 @@ public:
         std::filesystem::path file; // empty unless on disk
         std::uint64_t bytes     = 0;
         std::uint64_t last_used = 0;
+        std::weak_ptr<const int> protection; // active admission guards survive vector compaction
     };
 
     // `profile` names what an image's bytes mean; `image_bytes` is the executor's image size at a
@@ -497,6 +498,16 @@ public:
     }
 
     void touch(std::size_t i) { images_.at(i).last_used = ++clock_; }
+
+    // Protect the chosen source while retiring the old slot. The weak marker moves with
+    // the image; no vector index or pointer is retained across eviction and compaction.
+    [[nodiscard]] std::shared_ptr<const int> protect(std::size_t i) {
+        auto& marker = images_.at(i).protection;
+        if (auto existing = marker.lock()) { return existing; }
+        auto guard = std::make_shared<const int>(0);
+        marker = guard;
+        return guard;
+    }
 
     // Leaves a sequence the pages its state still holds after it moved back to `position` and
     // wrote on from there.
@@ -1025,7 +1036,7 @@ private:
     bool reclaim_host_pages(Done&& done, const Image* protected_image) {
         return reclaim_oldest(
             [&](const Image& image) {
-                return &image != protected_image && !image.pages.empty();
+                return &image != protected_image && image.protection.expired() && !image.pages.empty();
             }, std::forward<Done>(done), [&](Image& image) {
                 write_file(image, protected_image);
                 give_back(image);
@@ -1178,7 +1189,7 @@ private:
         if (size > disk_budget_) { return; }
         if (!reclaim_oldest(
                 [&](const Image& other) {
-                    return &other != protected_image && !other.file.empty();
+                    return &other != protected_image && other.protection.expired() && !other.file.empty();
                 },
                 [&] { return disk_used_ <= disk_budget_ - size; },
                 [&](Image& oldest) { remove_file(oldest); })) {

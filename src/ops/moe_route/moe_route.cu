@@ -15,6 +15,8 @@
 #include "ops/common/device_tier.h"
 #include "ops/common/route_order.cuh"
 
+#include "ops/common/cublas_call.h"
+
 #include <cublas_v2.h>
 #include <cuda/atomic>
 #include <cuda_bf16.h>
@@ -405,29 +407,12 @@ __global__ void __launch_bounds__(kRowWarps * 32)
 
 bool aligned16(const void* pointer) { return reinterpret_cast<std::uintptr_t>(pointer) % 16 == 0; }
 
-// One handle per device, created on first use and kept: the stream is set per call.
-cublasHandle_t blas_handle() {
-    static constexpr int kMaxDevices = 16;
-    static cublasHandle_t handles[kMaxDevices]{};
-    int device = 0;
-    CUDA_CHECK(cudaGetDevice(&device));
-    if (device < 0 || device >= kMaxDevices) {
-        throw std::runtime_error("moe_route: device index out of range");
-    }
-    if (handles[device] == nullptr && cublasCreate(&handles[device]) != CUBLAS_STATUS_SUCCESS) {
-        throw std::runtime_error("moe_route: cublasCreate failed");
-    }
-    return handles[device];
-}
-
 // logits rows [first, first + rows) of every token (column-major, ldc = experts + 1) = W . m for
 // W BF16 [rows][hidden] and m BF16 [tokens][hidden].
 void logits_gemm(cudaStream_t stream, const __nv_bfloat16* w, int rows, const __nv_bfloat16* m,
                  int tokens, int hidden, float* logits, int ldc) {
-    const cublasHandle_t handle = blas_handle();
-    if (cublasSetStream(handle, stream) != CUBLAS_STATUS_SUCCESS) {
-        throw std::runtime_error("moe_route: cublasSetStream failed");
-    }
+    const ninfer::ops::detail::CublasCall call(stream);
+    const cublasHandle_t handle = call.handle();
     const float one = 1.0f, zero = 0.0f;
     if (cublasGemmEx(handle, CUBLAS_OP_T, CUBLAS_OP_N, rows, tokens, hidden, &one, w, CUDA_R_16BF,
                      hidden, m, CUDA_R_16BF, hidden, &zero, logits, CUDA_R_32F, ldc,

@@ -1,4 +1,5 @@
 #include "serve/anthropic_messages.h"
+#include "text/json_nesting.h"
 
 #include "serve/generation_service.h"
 #include "serve/json_dump.h"
@@ -51,7 +52,9 @@ std::vector<ToolCall> materialize_tool_calls(const GenerationOutcome& outcome) {
 }
 
 OrderedJson parse_tool_input(const ToolCall& call) {
-    OrderedJson input = OrderedJson::parse(call.arguments_json, nullptr, false);
+    OrderedJson input = text::nests_too_deep(call.arguments_json)
+                            ? OrderedJson(OrderedJson::value_t::discarded)
+                            : OrderedJson::parse(call.arguments_json, nullptr, false);
     if (input.is_discarded() || !input.is_object()) {
         throw std::logic_error("Engine produced non-object Anthropic tool input");
     }

@@ -228,6 +228,20 @@ int test_prompt_json_member_order() {
         "HTTP request JSON changed prompt-bearing object member order");
 }
 
+int test_deep_body() {
+    httplib::Request request;
+    const auto status = [&](std::size_t levels) {
+        request.body = "{\"tools\":" + std::string(levels - 1, '[') +
+                       std::string(levels - 1, ']') + "}";
+        try {
+            (void)ninfer::serve::parse_json_body(request);
+            return 200;
+        } catch (const ninfer::serve::ApiException& error) { return error.error().status; }
+    };
+    return check(status(128) == 200 && status(129) == 400 && status(100000) == 400,
+                 "deep body rejected before JSON parsing");
+}
+
 #if defined(__linux__) || defined(_WIN32)
 #    if defined(_WIN32)
 using NativeSocket               = SOCKET;
@@ -415,7 +429,7 @@ int test_successor_binds_over_time_wait() {
 
 int main() {
     int failures = test_ngram_identity() + test_ngram_generation() + test_sse_transport() +
-                   test_sse_response_headers() + test_prompt_json_member_order();
+                   test_sse_response_headers() + test_prompt_json_member_order() + test_deep_body();
 #if defined(__linux__) || defined(_WIN32)
     failures += test_inherited_socket_liveness();
 #endif

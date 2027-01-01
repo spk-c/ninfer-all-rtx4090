@@ -365,6 +365,8 @@ std::vector<ToolCall> parse_assistant_tool_calls(const Json& message, std::size_
             bad_request("function tool_calls must contain string arguments",
                         prefix + ".function.arguments");
         }
+        refuse_deep_json(function.at("arguments").get_ref<const std::string&>(),
+                         "function call of the history", prefix + ".function.arguments");
         calls.push_back(
             ToolCall{.id   = value.at("id").get<std::string>(),
                      .name = require_function_name(function, prefix + ".function.name", false),
@@ -387,6 +389,8 @@ std::optional<ToolCall> parse_legacy_assistant_function_call(const Json& message
     if (!call.contains("arguments") || !call.at("arguments").is_string()) {
         bad_request("assistant function_call must contain string arguments", "messages");
     }
+    refuse_deep_json(call.at("arguments").get_ref<const std::string&>(),
+                     "function call of the history", "messages");
     return ToolCall{.id   = {},
                     .name = require_function_name(
                         call, "messages[" + std::to_string(index) + "].function_call.name", false),

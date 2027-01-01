@@ -57,6 +57,10 @@ ninfer_add_test(ninfer_throughput_probe_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_throughput_probe.cpp"
   LIBRARIES ninfer_calibration)
 
+ninfer_add_op_test(ninfer_cublas_call_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_cublas_call.cpp"
+  LIBRARIES ninfer_ops ${NINFER_CUBLAS_TARGET})
+
 ninfer_add_op_test(ninfer_q8_1_value_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/test_q8_1_value.cu"
   LIBRARIES ninfer_ops)

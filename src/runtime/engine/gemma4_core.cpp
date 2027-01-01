@@ -1511,8 +1511,9 @@ struct Gemma4Core::Impl {
                 std::vector<TokenId> tokens  = store.images()[image].tokens;
                 std::vector<MediaMark> media = store.images()[image].media;
                 const PrefixReusePath path   = store.images()[image].path;
+                const auto guard = store.protect(image);
                 retire(s);
-                // Retiring may have dropped or moved the image: restore_stored finds it again.
+                // The selected image stays alive but may move: restore_stored finds it again.
                 if (restore_stored(s, tokens, media)) {
                     slot.fed   = std::move(tokens);
                     slot.media = std::move(media);

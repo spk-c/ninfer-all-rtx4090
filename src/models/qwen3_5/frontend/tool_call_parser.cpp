@@ -1,4 +1,5 @@
 #include "models/qwen3_5/frontend/tool_call_parser.h"
+#include "text/json_nesting.h"
 
 #include "text/schema_normalization.h"
 #include "text/structured_output.h"
@@ -44,6 +45,7 @@ struct RawParameter {
 struct RawToolCall {
     std::string_view name;
     std::vector<RawParameter> parameters;
+    bool framed = true; // Qwen wraps values in framing newlines; other dialects do not.
 };
 
 enum class JsonValueKind : std::uint8_t {
@@ -472,7 +474,7 @@ bool json_number_is_integer(std::string_view number) {
 }
 
 bool classify_json_value(std::string_view value, JsonValueKind& kind) {
-    if (value.empty() || !Json::accept(value.begin(), value.end())) { return false; }
+    if (value.empty() || text::nests_too_deep(value, text::kMaxJsonNesting - 1) || !Json::accept(value.begin(), value.end())) { return false; }
     switch (value.front()) {
     case 'n':
         kind = JsonValueKind::Null;
@@ -521,8 +523,10 @@ bool admits_value(TypeSet types, JsonValueKind kind) {
 
 std::string encode_json_string(std::string_view value) { return Json(std::string(value)).dump(); }
 
-NormalizedParameter normalize_declared_parameter(std::string_view encoded_value, TypeSet types) {
-    const std::string_view framed = remove_parameter_framing_newlines(encoded_value);
+NormalizedParameter normalize_declared_parameter(std::string_view encoded_value, TypeSet types,
+                                                 bool syntax_frames) {
+    const std::string_view framed = syntax_frames ? remove_parameter_framing_newlines(encoded_value)
+                                                  : encoded_value;
     if (admits_type(types, SchemaType::String)) {
         return {.json_value = encode_json_string(framed)};
     }
@@ -546,14 +550,14 @@ NormalizedParameter normalize_declared_parameter(std::string_view encoded_value,
 }
 
 NormalizedParameter normalize_parameter(std::string_view encoded_value,
-                                        const Contract::Parameter* parameter) {
+                                        const Contract::Parameter* parameter, bool syntax_frames) {
     if (parameter != nullptr && parameter->policy == NormalizationPolicy::DeclaredTypes) {
-        return normalize_declared_parameter(encoded_value, parameter->types);
+        return normalize_declared_parameter(encoded_value, parameter->types, syntax_frames);
     }
 
     const std::string_view value = trim_format_whitespace(encoded_value);
-    if (Json::accept(value.begin(), value.end())) { return {.json_value = std::string(value)}; }
-    return {.json_value = encode_json_string(value)};
+    if (!text::nests_too_deep(value, text::kMaxJsonNesting - 1) && Json::accept(value.begin(), value.end())) { return {.json_value = std::string(value)}; }
+    return {.json_value = encode_json_string(syntax_frames ? value : encoded_value)};
 }
 
 // The strict reader accepts only complete, declared calls. The lenient one, used by the recovery
@@ -783,7 +787,7 @@ GeneratedToolCall normalize_raw_tool_call(const RawToolCall& raw, const Contract
     for (const RawParameter& raw_parameter : raw.parameters) {
         const Contract::Parameter* parameter =
             tool == nullptr ? nullptr : find_parameter_contract(*tool, raw_parameter.name);
-        NormalizedParameter normalized = normalize_parameter(raw_parameter.value, parameter);
+        NormalizedParameter normalized = normalize_parameter(raw_parameter.value, parameter, raw.framed);
         if (tool != nullptr && parameter == nullptr) {
             normalized.disposition = ParameterNormalization::SchemaMismatch;
         }
@@ -927,10 +931,17 @@ std::string_view declared_tool_name(std::string_view name, const ToolCallOutputC
 GeneratedToolCall normalize_untyped_tool_call(
     std::string_view name, std::span<const std::pair<std::string_view, std::string_view>> arguments,
     const ToolCallOutputContract& contract, ToolCallParseDiagnostics& diagnostics) {
-    RawToolCall raw{.name = name};
+    RawToolCall raw{.name = name, .framed = false};
     raw.parameters.reserve(arguments.size());
     for (const auto& [key, value] : arguments) {
-        raw.parameters.push_back(RawParameter{.name = key, .value = value});
+        // Match Qwen's last-value-wins contract without emitting duplicate JSON object keys.
+        const auto existing = std::find_if(raw.parameters.begin(), raw.parameters.end(),
+                                           [key](const auto& parameter) { return parameter.name == key; });
+        if (existing != raw.parameters.end()) {
+            existing->value = value;
+        } else {
+            raw.parameters.push_back(RawParameter{.name = key, .value = value});
+        }
     }
     return normalize_raw_tool_call(raw, contract, diagnostics);
 }

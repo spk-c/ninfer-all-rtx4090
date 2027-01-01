@@ -103,6 +103,7 @@ tokens (`configs/muse-glimmer.ini`) 1.98 GiB, and `--kv-dtype sk4v4` at 131,072 
   matrices on the int8 tensor cores with int8 activations (W4A8), the head W4A16
   ([measurements](#measurements)); `--fast-prefill` does so in prompt passes on Ada cards
   ([fast prefill](#fast-prefill)).
+  The candidate Ada-only NVFP4 L2 weight-read hint follows [WaveCut #1838](https://github.com/iamwavecut/ninfer-all/pull/1838). Multi-column products can mark weight reads for earlier eviction; single-column products and other architectures retain their previous load policy. Fork performance and numerical qualification are pending.
 - **GGUF blocks.** In the GSQ-RCO artifact every text matrix keeps the ggml block format its GGUF
   gives it, a format of its own for each of a block's eight matrices. Most products quantize their
   activation to ggml's int8 `q8_1` numbers; the IQ1_M matrices, 13 of the 417, dequantize for more than 64 columns ([GGUF block formats](https://iamwavecut.github.io/ninfer-all/docs/gguf.html#products)):
@@ -161,11 +162,13 @@ is a message of its own, addressed to the tool:
 </atem:function_calls><|eom|>
 ```
 
-NInfer reads each parameter's text by the type the tool declares for it, as it reads Qwen's calls.
+NInfer reads each parameter's text by the type the tool declares for it, preserving a string's own
+leading and trailing line breaks. Unlike Qwen's syntax, ATEM has no framing newlines around values.
 Each result is a `<|start|>tool NAME<|message|><tool_output name="NAME">`
 message. With `--structured-output`, strict tools, a forced function and a response format beside
 tools constrain the calls with a grammar: a strict call's parameters follow the tool's schema as
-XGrammar's `muse_atem_xml` style writes them, and a response format applies to the text after
+XGrammar's `muse_atem_xml` style writes them. The grammar constrains a call block at a message's
+opening, not ATEM tags quoted in reasoning or an answer. A response format applies to the text after
 ` to=user<|message|>` ([structured output](https://iamwavecut.github.io/ninfer-all/docs/structured-output.html#structured-output)). A
 forced function needs thinking off: its prompt ends inside the call.
 

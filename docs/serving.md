@@ -2800,7 +2800,7 @@ The table lists executable defaults. The startup example selects a long-context 
 | `--device-profile auto\|off\|calibrate` | the per-GPU [route profile](device-profiles.md): `auto` uses the stored or built-in one and calibrates a device that has none, `off` keeps the compiled routes, `calibrate` measures anew | `auto` |
 | `--device-profile-path FILE` | profile file instead of the user cache | the user cache |
 | `--context-cost-presets FILE` | optional runtime context-cost preset registry | generic + compiled defaults |
-| `--max-request-mib N` | body-size limit before JSON parsing | `384` |
+| `--max-request-mib N` | body-size limit before JSON parsing (JSON nesting is also capped at 128 levels) | `384` |
 | `--media-cache-mib N` | LRU-retained prepared BF16 media payloads; `0` disables retention | `1024` |
 | `--media-urls SIZE` | fetch the HTTP(S) image and video URLs of requests, each up to SIZE (`512K`, `20M`, at most `256M`; [Media URLs](#media-urls)); `0` refuses them | `0` |
 | `--media-live-mib N` | all live prepared BF16 media payloads, and so those of one request; holds at least one item of 16,384 merged tokens | `2048` |

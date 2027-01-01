@@ -5,6 +5,8 @@
 #include "ops/common/dispatch_ledger.h"
 #include "ops/common/sm89_unlock_lt.h"
 
+#include "ops/common/cublas_call.h"
+
 #include <cublas_v2.h>
 
 #include <array>
@@ -22,30 +24,6 @@ namespace {
 // of this file.
 constexpr std::int32_t kCublasMinTokens = 64;
 
-cublasHandle_t blas_handle() {
-    static std::array<cublasHandle_t, 16> handles{};
-    static std::array<std::once_flag, 16> once;
-    int device = 0;
-    CUDA_CHECK(cudaGetDevice(&device));
-    if (device < 0 || device >= int(handles.size())) {
-        throw std::invalid_argument("bf16 linear: device ordinal out of range");
-    }
-    std::call_once(once[device], [&] {
-        // The first product may come inside a stream capture: a DSpine drafter's bridge at eight
-        // rows of eight or more columns. The handle allocates its workspace as it is created,
-        // which the capture's global mode forbids, so this thread relaxes the mode for the call;
-        // captured products then use that workspace and allocate nothing.
-        cudaStreamCaptureMode mode = cudaStreamCaptureModeRelaxed;
-        CUDA_CHECK(cudaThreadExchangeStreamCaptureMode(&mode));
-        const cublasStatus_t created = cublasCreate(&handles[device]);
-        CUDA_CHECK(cudaThreadExchangeStreamCaptureMode(&mode));
-        if (created != CUBLAS_STATUS_SUCCESS) {
-            throw std::runtime_error("bf16 linear: cublasCreate failed");
-        }
-    });
-    return handles[device];
-}
-
 // out[T, N] = x[T, K] * weight[N, K]^T: column-major, the weight is a K x N matrix read
 // transposed, x a K x T one and out an N x T one, BF16 or FP32.
 void bf16_cublas_gemm(const Tensor& x, const Weight& weight, Tensor& out, cudaStream_t stream) {
@@ -53,10 +31,8 @@ void bf16_cublas_gemm(const Tensor& x, const Weight& weight, Tensor& out, cudaSt
                                     weight.k, weight.n,
                                     out.dtype == DType::FP32 ? CUDA_R_32F : CUDA_R_16BF,
                                     stream)) { return; }
-    const cublasHandle_t blas = blas_handle();
-    if (cublasSetStream(blas, stream) != CUBLAS_STATUS_SUCCESS) {
-        throw std::runtime_error("bf16 linear: cublasSetStream failed");
-    }
+    const CublasCall call(stream);
+    const cublasHandle_t blas = call.handle();
     const float alpha = 1.0f, beta = 0.0f;
     const cublasStatus_t status = cublasGemmEx(
         blas, CUBLAS_OP_T, CUBLAS_OP_N, weight.n, x.ne[1], weight.k, &alpha, weight.qdata,

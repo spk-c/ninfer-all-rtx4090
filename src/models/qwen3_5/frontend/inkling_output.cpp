@@ -1,4 +1,5 @@
 #include "models/qwen3_5/frontend/inkling_output.h"
+#include "text/json_nesting.h"
 
 #include "models/qwen3_5/frontend/tokenizer.h"
 #include "models/qwen3_5/frontend/tool_call_parser.h"
@@ -187,15 +188,18 @@ bool InklingMarkers::content(std::int32_t token) const noexcept {
 }
 
 bool parse_inkling_call(std::string_view region, std::string_view forced, GeneratedToolCall& out) {
-    return read_call(nlohmann::ordered_json::parse(region, nullptr, false), forced, out);
+    return !text::nests_too_deep(region) &&
+           read_call(nlohmann::ordered_json::parse(region, nullptr, false), forced, out);
 }
 
 bool parse_closed_inkling_call(std::string_view region, std::string_view forced,
                                GeneratedToolCall& out, bool& repaired) {
     repaired = false;
+    if (text::nests_too_deep(region)) { return false; }
     if (parse_inkling_call(region, forced, out)) { return true; }
     const std::optional<std::string> closed = close_trailing_containers(region);
     if (!closed ||
+        text::nests_too_deep(*closed) ||
         !read_call(nlohmann::ordered_json::parse(*closed, nullptr, false), forced, out)) {
         return false;
     }
