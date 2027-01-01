@@ -466,28 +466,6 @@ __global__ void gather_columns_kernel(const __nv_bfloat16* __restrict__ x, int k
     out[std::int64_t(column) * k + i] = x[std::int64_t(column) * k + input_columns[i]];
 }
 
-cublasHandle_t blas_handle() {
-    static std::array<cublasHandle_t, 16> handles{};
-    static std::array<std::once_flag, 16> once;
-    int device = 0;
-    check(cudaGetDevice(&device), "device");
-    if (device < 0 || device >= int(handles.size())) {
-        throw std::invalid_argument("gguf: device ordinal out of range");
-    }
-    // The first use can be inside a CUDA graph capture (a verify graph wide enough for the cuBLAS
-    // route); relaxed capture mode lets cublasCreate allocate without invalidating it.
-    std::call_once(once[device], [&] {
-        cudaStreamCaptureMode mode = cudaStreamCaptureModeRelaxed;
-        check(cudaThreadExchangeStreamCaptureMode(&mode), "capture mode");
-        const cublasStatus_t created = cublasCreate(&handles[device]);
-        check(cudaThreadExchangeStreamCaptureMode(&mode), "capture mode");
-        if (created != CUBLAS_STATUS_SUCCESS) {
-            throw std::runtime_error("gguf: cublasCreate failed");
-        }
-    });
-    return handles[device];
-}
-
 // Types whose blocks are narrower than the 256-value super-block one kernel block decodes: their
 // rows need only be whole blocks, so the last super-block of a row may be partial.
 template <ggml_type type>
@@ -1956,10 +1934,8 @@ void dequantized_product(GgmlType type, const void* weight, std::int64_t row_byt
                          cudaStream_t stream) {
     const int pass = dequantized_rows_per_pass(k, scratch_bytes);
     if (pass <= 0) { throw std::invalid_argument("gguf dequantized product: scratch too small"); }
-    cublasHandle_t blas = detail::blas_handle();
-    if (cublasSetStream(blas, stream) != CUBLAS_STATUS_SUCCESS) {
-        throw std::runtime_error("gguf: cublasSetStream failed");
-    }
+    const ninfer::ops::detail::CublasCall call(stream);
+    const cublasHandle_t blas = call.handle();
     auto* rows_bf16    = static_cast<__nv_bfloat16*>(scratch);
     const float alpha  = 1.0f;
     const float beta   = 0.0f;

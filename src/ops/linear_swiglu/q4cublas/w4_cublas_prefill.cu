@@ -4,6 +4,8 @@
 #include "core/qtype.h"
 #include "core/weight_view.h"
 
+#include "ops/common/cublas_call.h"
+
 #include <cublas_v2.h>
 #include <cuda_bf16.h>
 #include <cuda_fp16.h>
@@ -28,21 +30,6 @@ void check_blas(cublasStatus_t status, const char* what) {
         throw std::runtime_error(std::string("cuBLAS failure in ") + what + ": " +
                                  std::to_string(static_cast<int>(status)));
     }
-}
-
-// One handle per device, created on first use and never destroyed: cuBLAS handles are not cheap to
-// build, the op is called once per linear per chunk, and the process owns the device for its
-// lifetime. The stream is set per call because the handle is shared.
-cublasHandle_t handle_for_current_device() {
-    static constexpr int kMaxDevices = 8;
-    static cublasHandle_t handles[kMaxDevices]{};
-    int device = 0;
-    CUDA_CHECK(cudaGetDevice(&device));
-    if (device < 0 || device >= kMaxDevices) {
-        throw std::runtime_error("cuBLAS prefill: device index out of range");
-    }
-    if (!handles[device]) { check_blas(cublasCreate(&handles[device]), "cublasCreate"); }
-    return handles[device];
 }
 
 // One block per weight row. Two things keep this off the critical path, which the first cut was
@@ -440,8 +427,8 @@ void w4_cublas_swiglu_launch(const Tensor& x, const Weight& gate_up, Tensor& out
     const Scratch s  = take_scratch(workspace, n, k, tokens);
     prepare(gate_up, x, tokens, s, stream);
 
-    cublasHandle_t blas = handle_for_current_device();
-    check_blas(cublasSetStream(blas, stream), "cublasSetStream");
+    const CublasCall call(stream);
+    const cublasHandle_t blas = call.handle();
     const std::int32_t step = cublas_token_tile(n, tokens);
     for (std::int32_t base = 0; base < tokens; base += step) {
         const std::int32_t tile = std::min(step, tokens - base);
@@ -467,8 +454,8 @@ void w4_cublas_add_launch(const Tensor& x, const Weight& weight, Tensor& residua
     const Scratch s  = take_scratch(workspace, n, k, tokens);
     prepare(weight, x, tokens, s, stream);
 
-    cublasHandle_t blas = handle_for_current_device();
-    check_blas(cublasSetStream(blas, stream), "cublasSetStream");
+    const CublasCall call(stream);
+    const cublasHandle_t blas = call.handle();
     const std::int32_t step = cublas_token_tile(n, tokens);
     for (std::int32_t base = 0; base < tokens; base += step) {
         const std::int32_t tile = std::min(step, tokens - base);
@@ -528,8 +515,8 @@ void w4_cublas_projection_launch(const Tensor& x, const CublasProjection* parent
     const Scratch s  = take_scratch(workspace, max_rows, k, tokens);
     prepare_activations(x, tokens, k, s, stream);
 
-    cublasHandle_t blas = handle_for_current_device();
-    check_blas(cublasSetStream(blas, stream), "cublasSetStream");
+    const CublasCall call(stream);
+    const cublasHandle_t blas = call.handle();
     // One tile width for every parent, taken from the widest: the int32 output buffer is shared, and
     // a narrower parent would otherwise be handed a larger tile than that buffer was sized for.
     const std::int32_t step = cublas_token_tile(max_rows, tokens);

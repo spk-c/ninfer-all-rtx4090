@@ -23,6 +23,8 @@
 #include "ops/common/dispatch_ledger.h"
 #include "ops/common/math.h"
 
+#include "ops/common/cublas_call.h"
+
 #include <cublas_v2.h>
 #include <cuda_bf16.h>
 
@@ -891,25 +893,12 @@ void check_blas(cublasStatus_t status, const char* what) {
     }
 }
 
-// One handle per device, created on first use and kept: the stream is set per call.
-cublasHandle_t blas_handle() {
-    static constexpr int kMaxDevices = 16;
-    static cublasHandle_t handles[kMaxDevices]{};
-    int device = 0;
-    CUDA_CHECK(cudaGetDevice(&device));
-    if (device < 0 || device >= kMaxDevices) {
-        throw std::runtime_error("hyper_connection: device index out of range");
-    }
-    if (handles[device] == nullptr) { check_blas(cublasCreate(&handles[device]), "create"); }
-    return handles[device];
-}
-
 // C FP32 (m x n, column-major, ldc = m) = A^T B for A BF16 stored k-contiguous per output row
 // (k x m column-major) and B BF16 k-contiguous per token (k x n column-major).
 void gemm_bf16(cudaStream_t stream, int m, int n, int k, const __nv_bfloat16* a,
                const __nv_bfloat16* b, float* c) {
-    const cublasHandle_t handle = blas_handle();
-    check_blas(cublasSetStream(handle, stream), "set stream");
+    const ninfer::ops::detail::CublasCall call(stream);
+    const cublasHandle_t handle = call.handle();
     const float one = 1.0f, zero = 0.0f;
     check_blas(cublasGemmEx(handle, CUBLAS_OP_T, CUBLAS_OP_N, m, n, k, &one, a, CUDA_R_16BF, k, b,
                             CUDA_R_16BF, k, &zero, c, CUDA_R_32F, m, CUBLAS_COMPUTE_32F,

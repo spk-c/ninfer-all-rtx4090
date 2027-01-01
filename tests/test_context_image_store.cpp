@@ -191,6 +191,32 @@ void check_host_budget() {
     check(loads(store, a, 100, 1) && loads(store, c, 300, 3), "the kept images read back");
 }
 
+void check_protected_admission() {
+    Store store;
+    configure(store, 8, {}, false);
+    const auto a = prompt(100), b = prompt(200), c = prompt(300), d = prompt(400);
+    check(store.put(a, {}, PrefixReusePath::PrivateEndpoint, 100, own(), save(100, 1)).has_value(),
+          "store selected image");
+    check(store.put(b, {}, PrefixReusePath::PrivateEndpoint, 200, own(), save(200, 2)).has_value(),
+          "store second image");
+    const auto chosen = store.index(a, {});
+    if (!chosen) { throw std::runtime_error("missing selected image"); }
+    {
+        const auto guard = store.protect(*chosen);
+        check(store.put(c, {}, PrefixReusePath::PrivateEndpoint, 300, own(), save(300, 3)).has_value(),
+              "save retiring slot beside protected image");
+        check(store.index(a, {}) && !store.index(b, {}) && store.index(c, {}),
+              "selected image survives eviction and compaction");
+        const auto second_guard = store.protect(*store.index(c, {}));
+        check(!store.put(d, {}, PrefixReusePath::PrivateEndpoint, 400, own(), save(400, 4)),
+              "skip save when all candidates are protected");
+        check(loads(store, a, 100, 1), "protected source restores exact bytes");
+    }
+    check(store.put(d, {}, PrefixReusePath::PrivateEndpoint, 400, own(), save(400, 4)).has_value(),
+          "released protection permits later eviction");
+    check(store.index(d, {}) && !store.index(c, {}), "normal LRU resumes after protection");
+}
+
 void check_pin_ahead() {
     // Startup pins the reserve (4 pages); the idle worker pins the rest of a 21-page budget, eight
     // pages and then what is left, and stored images take those pages without pinning more.
@@ -973,6 +999,7 @@ int main() {
         check_hybrid_policy();
         check_steps();
         check_host_budget();
+    check_protected_admission();
         check_failed_save_releases_pages();
         check_unsafe_save_quarantines_pages();
         check_physical_pressure_reclaim();

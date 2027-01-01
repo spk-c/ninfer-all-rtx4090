@@ -1324,8 +1324,9 @@ struct Hy4FlashCore::Impl {
             } else if (from_store > std::max(live, anchored)) {
                 std::vector<TokenId> tokens = store.images()[image].tokens;
                 const PrefixReusePath path  = store.images()[image].path;
+                const auto guard = store.protect(image);
                 retire(s);
-                // Retiring may have dropped or moved the image: restore_stored finds it again.
+                // The selected image stays alive but may move: restore_stored finds it again.
                 if (restore_stored(s, tokens)) {
                     slot.fed = std::move(tokens);
                     slot.anchor.clear();
