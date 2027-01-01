@@ -276,6 +276,9 @@ public:
     // Discards a pass interrupted inside a layer, draining its row reads and device work before
     // releasing provisional state. The caller must discard this sequence's reusable prefix.
     void abort(std::uint32_t sequence);
+    // Drain an interrupted allocation failure without allocating or clearing state. The caller
+    // must discard lane metadata and reset before reuse. Throws if quiescence is unconfirmed.
+    void drain_memory_failure();
     // Rethrows a failure the staged misses' service recorded while serving a pass's layers (a
     // failed expert read among them). Such a pass ran without some missing experts, so call this
     // once its results are on the host and before they are used. No effect without staged misses.

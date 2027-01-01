@@ -80,6 +80,7 @@ struct KvStreamMap {
 [[nodiscard]] KvStreamMap kv_stream_shared_map(void* memory, std::int32_t blocks,
                                                std::int32_t slots, std::int32_t owners);
 // Records the owner's table in the shared map's pointers (a synchronous copy: setup only).
+// An allocation failure throws DeviceMemoryExhausted; no initialized owner map is returned.
 [[nodiscard]] KvStreamMap kv_stream_owner_map(const KvStreamMap& shared, void* table,
                                               std::int32_t owner);
 

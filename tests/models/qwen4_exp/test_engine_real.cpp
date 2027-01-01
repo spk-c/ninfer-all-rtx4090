@@ -1,4 +1,5 @@
 #include "guarded_main.h"
+#include "core/device_memory_error.h"
 #include "ninfer/engine.h"
 
 #include <cuda_runtime.h>
@@ -1301,10 +1302,99 @@ void vision_residency_test(const char* artifact) {
     std::cout << "VISION_RESIDENCY failures=" << failures << '\n';
 }
 
+// A real Engine must return Unavailable (HTTP 503 in the serving adapter), not merely throw
+// from a low-level CUDA wrapper. Compare subsequent cold prefill with a fixed greedy reference.
+void memory_failure_test(const char* artifact) {
+    using ninfer::MemoryOperation;
+    auto o = options(artifact);
+    o.max_concurrency = 1;
+    o.context_cache.enabled = true;
+    o.context_cache.host_cache_budget_bytes = 0;
+    o.enable_vision = false;
+    if (const char* experts = std::getenv("NINFER_FLASH_NEXT_EXPERTS")) {
+        const std::string_view place(experts);
+        if (place == "host") { o.expert_residency = ninfer::ExpertResidency::Host; }
+        if (place == "disk") { o.expert_residency = ninfer::ExpertResidency::Disk; }
+    }
+    auto r = request(8);
+    r.execution.allow_prefix_reuse = true;
+    ninfer::Engine engine(o);
+    const auto input = prompt();
+    auto generate = [&] { return engine.generate(engine.prepare(input), r); };
+    const auto reference = generate().generated_token_ids;
+    const auto reset_case = [&] {
+        auto distinct = input;
+        distinct.messages.front().parts.front().text = "Reply with only the number 7.";
+        auto next = [&] { return engine.generate(engine.prepare(distinct), r); };
+        const auto expected = next().generated_token_ids;
+        (void)generate();
+        auto& fault = ninfer::memory_operation_faults[static_cast<int>(MemoryOperation::StateReset)];
+        fault.store(1);
+        bool unavailable = false;
+        try {
+            (void)next();
+        } catch (const ninfer::RequestError& error) {
+            unavailable = error.kind() == ninfer::RequestErrorKind::Unavailable;
+        }
+        check(fault.exchange(-1) == -1 && unavailable, "partial reset returns Unavailable");
+        const auto recovered = next();
+        check(recovered.reused_prompt_tokens == 0 && recovered.generated_token_ids == expected,
+              "partial reset discards state and preserves cold greedy output");
+    };
+    reset_case();
+    check(generate().generated_token_ids == reference, "original prompt still works after reset OOM");
+    // Snapshot capture is only enabled for reusable prompts. Use a distinct prompt that cannot
+    // reuse the previous lane, and compare its following request to its own cold reference.
+    const auto snapshot_case = [&](MemoryOperation operation, int after, const char* name) {
+        auto distinct = input;
+        distinct.messages.front().parts.front().text = "Reply with only the number 42.";
+        auto next = [&] { return engine.generate(engine.prepare(distinct), r); };
+        const auto expected = next().generated_token_ids;
+        (void)generate();
+        auto& fault = ninfer::memory_operation_faults[static_cast<int>(operation)];
+        fault.store(after);
+        bool unavailable = false;
+        try {
+            (void)next();
+        } catch (const ninfer::RequestError& error) {
+            unavailable = error.kind() == ninfer::RequestErrorKind::Unavailable;
+        }
+        check(fault.exchange(-1) == -1 && unavailable, std::string(name) + " returns Unavailable");
+        const auto recovered = next();
+        check(recovered.reused_prompt_tokens == 0 && recovered.generated_token_ids == expected,
+              std::string(name) + " recovers cold greedy output");
+    };
+    snapshot_case(MemoryOperation::StateCopy, 1, "partial state snapshot");
+    snapshot_case(MemoryOperation::StateSync, 0, "state snapshot synchronization");
+    // A real n-gram model is needed for event-query injection. Its last query may
+    // run after the response completed, so the interrupted request can also succeed.
+    if (std::getenv("NINFER_FLASH_NEXT_OOM_STALL") && !o.ngram_table.disabled) {
+        const auto long_input = tokens(1200, 37);
+        auto next = [&] { return engine.generate(engine.prepare_tokens(long_input), r); };
+        const auto expected = next().generated_token_ids;
+        (void)generate();
+        auto& fault = ninfer::memory_operation_faults[static_cast<int>(MemoryOperation::StallQuery)];
+        fault.store(0);
+        try {
+            check(next().generated_token_ids == expected, "completed stall-query request is correct");
+        } catch (const ninfer::RequestError& error) {
+            check(error.kind() == ninfer::RequestErrorKind::Unavailable,
+                  "interrupted stall-query request returns Unavailable");
+        }
+        check(fault.exchange(-1) == -1, "stall query fault was reached");
+        check(next().generated_token_ids == expected, "engine serves after stall-query OOM");
+    }
+    std::cout << "OOM_RECOVERY failures=" << failures << '\n';
+}
+
 int run_test() {
     std::cout << std::unitbuf;
     const char* artifact = std::getenv("NINFER_FLASH_NEXT_ARTIFACT");
     if (!artifact || !*artifact) { return 77; }
+    if (std::getenv("NINFER_FLASH_NEXT_OOM_ONLY")) {
+        memory_failure_test(artifact);
+        return failures ? 1 : 0;
+    }
     if (const char* confidence = std::getenv("NINFER_FLASH_NEXT_CONFIDENCE_ONLY");
         confidence && std::string_view(confidence) == "1") {
         draft_confidence_test(artifact);

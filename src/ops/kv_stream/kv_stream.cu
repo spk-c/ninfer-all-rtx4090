@@ -7,6 +7,7 @@
 #include "ninfer/ops/kv_stream.h"
 
 #include "core/device_launch.h"
+#include "core/device_memory_error.h"
 #include "core/device_wait.h"
 #include "core/paged_kv_storage.h"
 
@@ -459,8 +460,10 @@ KvStreamMap kv_stream_owner_map(const KvStreamMap& shared, void* table, std::int
     KvStreamMap map = shared;
     map.table       = static_cast<std::int32_t*>(table);
     map.owner       = owner;
-    CUDA_CHECK(ninfer::copy_and_wait(map.tables + owner, &map.table, sizeof(map.table),
-                                      cudaMemcpyHostToDevice));
+    check_device_memory(memory_operation(MemoryOperation::KvOwnerMap, [&] {
+        return ninfer::copy_and_wait(map.tables + owner, &map.table, sizeof(map.table),
+                                    cudaMemcpyHostToDevice);
+    }), "kv_stream_owner_map pointer upload", sizeof(map.table));
     return map;
 }
 
@@ -477,7 +480,7 @@ void kv_stream_reset(const KvStreamMap& map, cudaStream_t stream) {
     const int grid = static_cast<int>(
         std::clamp<std::int64_t>((std::max(map.blocks, map.slots) + 255) / 256, 1, 1024));
     reset_kernel<<<grid, 256, 0, stream>>>(map, true);
-    CUDA_CHECK(cudaGetLastError());
+    check_device_memory(cudaGetLastError(), "kv_stream_reset kernel launch");
 }
 
 void kv_stream_reset_shared(const KvStreamMap& map, cudaStream_t stream) {

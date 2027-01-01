@@ -421,6 +421,19 @@ engine keeps them in pinned host memory instead and logs it; the startup line th
 their device snapshots would take 493 MiB beside 56 MiB free. The engine stops at
 startup only when the host lacks that memory too.
 
+On Windows/WDDM, page-locked host memory may exhaust the driver's budget even with apparent
+device and system RAM headroom. Transient CUDA allocation failures in state snapshot copies,
+sequence reset, n-gram stall queries and streamed KV owner-map uploads are reported as memory
+errors rather than process aborts. A request interrupted by one of these errors receives
+Unavailable (HTTP 503 before streaming starts); the worker drains the device and discards
+potentially partial lane state before accepting further requests. If the drain cannot be
+confirmed, the engine stops serving rather than reuse unsafe state. In a shared round all
+interrupted requests may need to retry. Decreasing `--host-cache-mib` (for example 4096 to 1024)
+can relieve WDDM pressure without changing the model or maximum context. Startup lane
+allocation can retry the existing shared-pool policy or report insufficient memory instead of
+aborting. The diagnostic reports the transfer size and available budgets when obtainable;
+a budget estimate is not a guarantee of staging allocation success.
+
 ## Checks on the release
 
 On one RTX A6000 (48 GB, 300 W of 300 W, driver 595.112.07, CUDA 13.4.3, the build for

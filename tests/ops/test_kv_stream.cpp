@@ -13,6 +13,7 @@
 #include "core/arena.h"
 #include "core/device_buffer.h"
 #include "core/device_launch.h"
+#include "core/device_memory_error.h"
 #include "core/paged_kv_storage.h"
 #include "core/pinned_memory.h"
 #include "ninfer/ops/kv_cache_append.h"
@@ -597,6 +598,31 @@ int main() {
     if (cuda_unavailable()) {
         std::cout << "SKIP: no usable CUDA device\n";
         return 77;
+    }
+    // A one-pointer H2D upload can fail under a WDDM budget. A failed owner must
+    // not be returned as an initialized map; retry with the same allocation must work.
+    {
+        constexpr int blocks = 32, slots = 16;
+        DeviceBuffer memory(ops::kv_stream_map_bytes(blocks, slots));
+        auto& fault = memory_operation_faults[static_cast<int>(MemoryOperation::KvOwnerMap)];
+        fault.store(0);
+        bool failed = false;
+        try {
+            (void)ops::kv_stream_map(memory.p, blocks, slots);
+        } catch (const DeviceMemoryExhausted& error) {
+            failed = std::string(error.what()).find("kv_stream_owner_map") != std::string::npos;
+        }
+        if (!failed || fault.exchange(-1) != -1) {
+            std::cerr << "FAIL: owner upload OOM must throw DeviceMemoryExhausted\n";
+            return 1;
+        }
+        const auto map = ops::kv_stream_map(memory.p, blocks, slots);
+        std::int32_t* pointer = nullptr;
+        CUDA_CHECK(cudaMemcpy(&pointer, map.tables, sizeof(pointer), cudaMemcpyDeviceToHost));
+        if (pointer != map.table) {
+            std::cerr << "FAIL: retried owner pointer upload\n";
+            return 1;
+        }
     }
     const std::vector<Plan> plans{
         // One query's minimum pool against a long context: nearly every step evicts.

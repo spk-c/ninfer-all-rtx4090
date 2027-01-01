@@ -33,6 +33,7 @@
 #include "models/qwen4_exp/expert_stream.h"
 #include "models/qwen4_exp/ngram_table.h"
 #include "models/qwen4_exp/snapshot_copy.h"
+#include "core/device_memory_error.h"
 #include "models/qwen3_5/execution/vision.h"
 #include "models/qwen3_5/program/vision_embedding_key.h"
 #include "ninfer/ops/argmax.h"
@@ -3273,7 +3274,8 @@ struct Executor::Impl {
         if (!shared_context()) { return; }
         // All writes and pool residency resets must finish before another owner reuses a page.
         RankBinding bind(device, 0);
-        CUDA_CHECK(ninfer::wait_for_stream(ranks[0].stream));
+        check_device_memory(ninfer::wait_for_stream(ranks[0].stream),
+                            "qwen4_exp shared context release wait");
         if (context_pages.release(s)) { upload_context_table(s); }
     }
 
@@ -4417,15 +4419,20 @@ struct Executor::Impl {
         sequence.media_rope.clear();
         sequence.rope_delta  = 0;
         sequence.drafter_follows = true;
+        const auto zero = [](void* data, std::size_t bytes, cudaStream_t stream) {
+            check_device_memory(memory_operation(MemoryOperation::StateReset, [&] {
+                return cudaMemsetAsync(data, 0, bytes, stream);
+            }), "qwen4_exp reset cudaMemsetAsync", bytes);
+        };
         for (std::size_t i = 0; i < layers.size(); ++i) {
             each_part(sequence, i, [&](std::size_t r, const LayerPlan&, LayerState& state) {
                 RankBinding bind(device, r);
                 const cudaStream_t stream = ranks[r].stream;
                 for (const auto& [data, bytes] : recurrent_regions(state)) {
-                    if (data != nullptr) { CUDA_CHECK(cudaMemsetAsync(data, 0, bytes, stream)); }
+                    if (data != nullptr) { zero(data, bytes, stream); }
                 }
                 if (state.pooled.p != nullptr) {
-                    CUDA_CHECK(cudaMemsetAsync(state.pooled.p, 0, state.pooled.bytes, stream));
+                    zero(state.pooled.p, state.pooled.bytes, stream);
                 }
             });
         }
@@ -4433,7 +4440,7 @@ struct Executor::Impl {
             RankBinding bind(device, model.head_rank());
             const cudaStream_t stream = ranks[model.head_rank()].stream;
             for (DeviceBuffer* buffer : {&sequence.mtp.pooled, &sequence.mtp.tail}) {
-                CUDA_CHECK(cudaMemsetAsync(buffer->p, 0, buffer->bytes, stream));
+                zero(buffer->p, buffer->bytes, stream);
             }
         }
         forget_streamed_kv(sequence);
@@ -4672,14 +4679,17 @@ struct Executor::Impl {
     void measure_stall(StallEvents& events, bool block) {
         if (!events.pending) { return; }
         if (block) {
-            CUDA_CHECK(ninfer::wait_for_event(events.ready));
+            check_device_memory(ninfer::wait_for_event(events.ready), "qwen4_exp stall event wait");
         } else {
-            const cudaError_t status = cudaEventQuery(events.ready);
+            const cudaError_t status = memory_operation(MemoryOperation::StallQuery, [&] {
+                return cudaEventQuery(events.ready);
+            });
             if (status == cudaErrorNotReady) { return; }
-            CUDA_CHECK(status);
+            check_device_memory(status, "qwen4_exp stall cudaEventQuery");
         }
         float ms = 0.0F;
-        CUDA_CHECK(cudaEventElapsedTime(&ms, events.wanted, events.ready));
+        check_device_memory(cudaEventElapsedTime(&ms, events.wanted, events.ready),
+                            "qwen4_exp stall cudaEventElapsedTime");
         events.pending = false;
         // An upload queued behind unfinished layers completes right after them; anything beyond
         // a few microseconds is time the stream waited for the read.
@@ -10242,6 +10252,12 @@ struct Executor::Impl {
         }
     }
 
+    static void state_copy(void* dst, const void* src, std::size_t bytes, cudaStream_t stream) {
+        check_device_memory(memory_operation(MemoryOperation::StateCopy, [&] {
+            return cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream);
+        }), "qwen4_exp state snapshot cudaMemcpyAsync", bytes);
+    }
+
     // The MTP block's tail and kept stack between a sequence and a snapshot, on the head rank's
     // stream.
     void copy_mtp(SequenceState& sequence, SequenceSnapshot& snapshot, bool save) {
@@ -10252,8 +10268,7 @@ struct Executor::Impl {
             {{sequence.mtp.tail.p, &snapshot.mtp[0]}, {sequence.mtp_pending.p, &snapshot.mtp[1]}}};
         for (const auto& [live, kept] : pairs) {
             if (live == nullptr || kept->bytes == 0) { continue; }
-            CUDA_CHECK(cudaMemcpyAsync(save ? kept->p : live, save ? live : kept->p, kept->bytes,
-                                       cudaMemcpyDefault, stream));
+            state_copy(save ? kept->p : live, save ? live : kept->p, kept->bytes, stream);
         }
     }
 
@@ -10273,8 +10288,7 @@ struct Executor::Impl {
                  lane.v_layer_bytes},
             }};
             for (const auto& [live, bytes] : planes) {
-                CUDA_CHECK(cudaMemcpyAsync(save ? kept : live, save ? live : kept, bytes,
-                                           cudaMemcpyDefault, stream));
+                state_copy(save ? kept : live, save ? live : kept, bytes, stream);
                 kept += bytes;
             }
         }
@@ -10287,27 +10301,58 @@ struct Executor::Impl {
     void copy_state(SequenceState& sequence, SequenceSnapshot& snapshot, bool save) {
         const auto copy = [&](void* live, SnapshotBuffer& kept, cudaStream_t stream) {
             if (live == nullptr || kept.bytes == 0) { return; }
-            CUDA_CHECK(cudaMemcpyAsync(save ? kept.p : live, save ? live : kept.p, kept.bytes,
-                                       cudaMemcpyDefault, stream));
+            state_copy(save ? kept.p : live, save ? live : kept.p, kept.bytes, stream);
         };
-        std::size_t kept = 0;
-        for (std::size_t i = 0; i < layers.size(); ++i) {
-            each_part(sequence, i, [&](std::size_t r, const LayerPlan&, LayerState& state) {
-                RankBinding bind(device, r);
-                const auto regions = recurrent_regions(state);
-                for (std::size_t k = 0; k < regions.size(); ++k) {
-                    copy(regions[k].first, snapshot.layers[kept].buffers[k], ranks[r].stream);
-                }
-                ++kept;
-            });
-        }
-        copy_mtp(sequence, snapshot, save);
-        copy_ring(sequence, snapshot, save);
-        for (auto& rank : ranks) {
-            RankBinding bind(device, rank.rank);
-            CUDA_CHECK(ninfer::wait_for_stream(rank.stream));
+        try {
+            std::size_t kept = 0;
+            for (std::size_t i = 0; i < layers.size(); ++i) {
+                each_part(sequence, i, [&](std::size_t r, const LayerPlan&, LayerState& state) {
+                    RankBinding bind(device, r);
+                    const auto regions = recurrent_regions(state);
+                    for (std::size_t k = 0; k < regions.size(); ++k) {
+                        copy(regions[k].first, snapshot.layers[kept].buffers[k], ranks[r].stream);
+                    }
+                    ++kept;
+                });
+            }
+            copy_mtp(sequence, snapshot, save);
+            copy_ring(sequence, snapshot, save);
+            for (auto& rank : ranks) {
+                RankBinding bind(device, rank.rank);
+                check_device_memory(memory_operation(MemoryOperation::StateSync, [&] {
+                    return ninfer::wait_for_stream(rank.stream);
+                }), "qwen4_exp state snapshot synchronization");
+            }
+        } catch (const DeviceMemoryExhausted&) {
+            drain_memory_failure();
+            throw;
         }
     }
+
+    // The caller must invalidate every interrupted lane. Drain before any context page or
+    // snapshot can be reused; do not zero buffers while the WDDM budget is still exhausted.
+    void drain_memory_failure() {
+        if (table) { table->wait(); }
+        rows_waited = true;
+        for (auto& rank : ranks) {
+            RankBinding bind(device, rank.rank);
+            // A wait may itself report the preceding allocation error; retry once, and only
+            // consider the lane safe when the second wait actually confirms completion.
+            cudaError_t status = ninfer::wait_for_device();
+            if (status == cudaErrorMemoryAllocation) {
+                (void)cudaGetLastError();
+                status = ninfer::wait_for_device();
+            }
+            check_device_memory(status, "qwen4_exp OOM recovery device drain");
+        }
+        pending_routes = 0;
+        pending_decode = true;
+        mtp_routes = 0;
+        verifying = false;
+        verified.clear();
+        for (auto& events : stall_events) { events.pending = false; }
+    }
+
 };
 
 Executor::Executor(const Model& model, DeviceContext& device, ExecutorOptions options)
@@ -10557,6 +10602,8 @@ void Executor::bind_cancellation(const std::atomic<bool>* cancelled) noexcept {
 void Executor::raise_service_failure() {
     if (impl_->misses) { impl_->misses->raise_failure(); }
 }
+
+void Executor::drain_memory_failure() { impl_->drain_memory_failure(); }
 
 void Executor::abort(std::uint32_t sequence) {
     if (impl_->table) { impl_->table->wait(); }

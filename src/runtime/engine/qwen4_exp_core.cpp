@@ -1558,6 +1558,32 @@ struct Qwen4ExpCore::Impl {
         ++stats.engine_recoveries;
     }
 
+    // A CUDA allocation failure may interrupt a state snapshot, reset or the diagnostics of
+    // an earlier operation. Do not retain potentially half-written sequences. Only after a
+    // confirmed device drain may the next admission reset or reuse any lane's buffers.
+    void recover_from_memory_failure(const DeviceMemoryExhausted& error) {
+        instance.executor->drain_memory_failure();
+        const auto unavailable = std::make_exception_ptr(
+            RequestError(RequestErrorKind::Unavailable, error.what()));
+        std::uint32_t failed_requests = 0;
+        for (std::uint32_t s = 0; s < slots.size(); ++s) {
+            Slot& slot = slots[s];
+            // Keep the physical context grants until the next admission can reset/reclaim
+            // them. Eager reset would repeat the same allocation failure during recovery.
+            forget(slot);
+            if (store.enabled()) { lineages[s] = {}; }
+            if (slot.request) {
+                complete(std::exchange(slot.request, {}), unavailable);
+                ++failed_requests;
+            }
+        }
+        publish_diagnostic(diagnostics, DiagnosticLevel::Warning,
+                           "%s; discarded lane state, failed %u running request(s), serving on",
+                           error.what(), failed_requests);
+        std::lock_guard lock(stats_mutex);
+        ++stats.engine_recoveries;
+    }
+
     // Not a request's own error: the Engine stops serving, and the cause is logged here, where it
     // is the operator's only lead.
     void fail_engine(std::exception_ptr error) {
@@ -1604,7 +1630,12 @@ struct Qwen4ExpCore::Impl {
                         if (slot.request) { complete(std::exchange(slot.request, {}), unavailable); }
                     }
                     persist();
-                    publish_stats();
+                    // A failed device may still report its original allocation error. Do
+                    // not query GPU telemetry again on the worker's shutdown path.
+                    if (!failed) {
+                        try { publish_stats(); }
+                        catch (const DeviceMemoryExhausted&) {}
+                    }
                     return;
                 }
                 session.tasks.run_queued(lock);
@@ -1627,6 +1658,9 @@ struct Qwen4ExpCore::Impl {
                     // The sequence still needs cleanup, but no second terminal.
                     if (request) { finish_now(request, FinishReason::Cancelled); }
                 } catch (...) { fail_engine(std::current_exception()); }
+            } catch (const DeviceMemoryExhausted& error) {
+                try { recover_from_memory_failure(error); }
+                catch (...) { fail_engine(std::current_exception()); }
             } catch (const FileReadError&) {
                 // A model file read failed (expert or n-gram table bytes): the round cannot finish,
                 // but the readers kept nothing the failed read would have supplied.
@@ -1638,7 +1672,18 @@ struct Qwen4ExpCore::Impl {
                 // fails with every request it holds.
                 fail_engine(std::current_exception());
             }
-            publish_stats();
+            if (!failed) {
+                // Event queries in telemetry can report an earlier async failure. They are
+                // inside the same recovery boundary as inference, never an uncaught exception
+                // on the worker thread or a reason to silently ignore a corrupted round.
+                try { publish_stats(); }
+                catch (const DeviceMemoryExhausted& error) {
+                    try {
+                        recover_from_memory_failure(error);
+                        publish_stats();
+                    } catch (...) { fail_engine(std::current_exception()); }
+                } catch (...) { fail_engine(std::current_exception()); }
+            }
             if (!worked) {
                 // Every active request waits for its grammar mask.
                 std::unique_lock lock(queue_mutex);
@@ -1745,9 +1790,9 @@ struct Qwen4ExpCore::Impl {
         if (!request_error(error)) { std::rethrow_exception(error); }
         Slot& slot = slots.at(request->slot);
         if (slot.request == request) {
-            slot.request = nullptr;
             if (instance.executor->shared_context()) { clear_session(request->slot); }
             else { forget(slot); }
+            slot.request = nullptr;
         }
         complete(request, std::move(error));
     }
@@ -2236,6 +2281,11 @@ struct Qwen4ExpCore::Impl {
             }
             try {
                 begin(request, *best);
+            } catch (const DeviceMemoryExhausted&) {
+                // begin can fail before it associates the request with its slot (e.g. reset
+                // or restore). The worker's OOM recovery must also complete this request.
+                slots[*best].request = request;
+                throw;
             } catch (...) { fail(request, std::current_exception()); }
         }
     }
