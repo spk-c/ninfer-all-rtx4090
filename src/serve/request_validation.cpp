@@ -1,6 +1,7 @@
 #include "serve/request_validation.h"
 
 #include "text/bad_words.h"
+#include "text/json_nesting.h"
 
 #include <algorithm>
 #include <cctype>
@@ -20,6 +21,13 @@ namespace ninfer::serve {
     error.param   = std::move(param);
     error.code    = std::move(code);
     throw ApiException(std::move(error));
+}
+
+void refuse_deep_json(std::string_view json, const std::string& what, const std::string& param) {
+    if (text::nests_too_deep(json)) {
+        bad_request(what + " nests arrays and objects more than " +
+                        std::to_string(text::kMaxJsonNesting) + " levels deep", param);
+    }
 }
 
 void settle_image_details(std::vector<ChatTurn>& turns, const RequestLimits& limits,

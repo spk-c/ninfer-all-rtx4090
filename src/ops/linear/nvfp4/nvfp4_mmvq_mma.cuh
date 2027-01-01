@@ -101,9 +101,9 @@ __global__ __launch_bounds__(kThreads) void nvfp4_mmvq_kernel(
             // An eight-byte read is exactly what a sixteen-column NVFP4 group is. K % 64 == 0 is
             // already this route's alignment gate, so every group of every row starts on an
             // eight-byte boundary and the device-side weight planes are read for no other reason.
-            const uint2 packed = *reinterpret_cast<const uint2*>(
+            const uint2 packed = load_once<uint2>(
                 weight_codes + static_cast<std::size_t>(row_begin + r) * row_bytes +
-                static_cast<std::size_t>(g) * kGroupBytes);
+                static_cast<std::size_t>(g) * kGroupBytes, tokens > 1);
             // e2m1_word emits consecutive codes, so these four words are the group's sixteen
             // operands in k order: q[c] holds k = g*16 + 4c .. 4c+3.
             g::e2m1_word(packed.x, q[r][0], q[r][1]);
@@ -111,7 +111,8 @@ __global__ __launch_bounds__(kThreads) void nvfp4_mmvq_kernel(
 
             // One E4M3 byte per group through the shared LUT -- the trailing /2 and NaN -> 0 are
             // llama's ue4m3 semantics and live in the table, exactly as they do for other routes.
-            const unsigned raw = weight_scales[scale_row[r] + scale_group];
+            const unsigned raw =
+                load_once<std::uint8_t>(weight_scales + scale_row[r] + scale_group, tokens > 1);
             w_scale[r] = g::kNvfp4E4M3ScaleLut[raw];
         }
 

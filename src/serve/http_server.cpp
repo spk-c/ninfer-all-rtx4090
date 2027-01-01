@@ -12,6 +12,7 @@
 #include "serve/monitor_system.h"
 #include "serve/openai_common.h"
 #include "serve/request_log.h"
+#include "serve/request_validation.h"
 #include "serve/webui.h"
 
 #include <nlohmann/json.hpp>
@@ -1062,6 +1063,7 @@ void HttpServer::handle_slot_action(const httplib::Request& req, httplib::Respon
     std::string filename;
     std::string if_digest;
     try {
+        refuse_deep_json(req.body, "request body");
         const nlohmann::json body =
             req.body.empty() ? nlohmann::json::object() : nlohmann::json::parse(req.body);
         if (!body.is_object()) { throw std::invalid_argument("body is not an object"); }
@@ -1441,6 +1443,7 @@ void HttpServer::handle_model_suspend(const httplib::Request& req, httplib::Resp
     }
     std::optional<bool> auto_resume;
     try {
+        refuse_deep_json(req.body, "request body");
         const nlohmann::json body =
             req.body.empty() ? nlohmann::json::object() : nlohmann::json::parse(req.body);
         if (!body.is_object()) { throw std::invalid_argument("body is not an object"); }
@@ -1491,6 +1494,7 @@ void HttpServer::handle_model_resume(const httplib::Request& req, httplib::Respo
     }
     if (!req.body.empty()) {
         try {
+            refuse_deep_json(req.body, "request body");
             const nlohmann::json body = nlohmann::json::parse(req.body);
             if (!body.is_object() || !body.empty()) {
                 throw std::invalid_argument("unexpected body");
@@ -1635,6 +1639,7 @@ void HttpServer::handle_models_action(const httplib::Request& req, httplib::Resp
                                       std::string_view action) {
     std::string model;
     try {
+        refuse_deep_json(req.body, "request body");
         const nlohmann::json body = nlohmann::json::parse(req.body.empty() ? "{}" : req.body);
         if (!body.is_object() || !body.contains("model") || !body.at("model").is_string()) {
             throw std::invalid_argument("model");

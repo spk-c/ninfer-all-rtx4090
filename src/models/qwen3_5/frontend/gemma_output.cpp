@@ -1,4 +1,5 @@
 #include "models/qwen3_5/frontend/gemma_output.h"
+#include "text/json_nesting.h"
 
 #include "models/qwen3_5/frontend/tokenizer.h"
 #include "models/qwen3_5/frontend/tool_call_parser.h"
@@ -70,7 +71,7 @@ struct Reader {
         return std::string(raw);
     }
 
-    std::optional<Json> value() {
+    std::optional<Json> value(std::size_t depth) {
         skip();
         if (peek(kGemmaQuote)) {
             auto s = quoted();
@@ -78,13 +79,14 @@ struct Reader {
             return Json(std::move(*s));
         }
         if (at >= text.size()) { return std::nullopt; }
-        if (text[at] == '{') { return object(); }
+        if (text[at] == '{') { return object(depth + 1); }
         if (text[at] == '[') {
+            if (depth >= ninfer::text::kMaxJsonNesting) { return std::nullopt; }
             ++at;
             Json array = Json::array();
             if (take("]")) { return array; }
             for (;;) {
-                auto item = value();
+                auto item = value(depth + 1);
                 if (!item) { return std::nullopt; }
                 array.push_back(std::move(*item));
                 if (take(",")) { continue; }
@@ -118,14 +120,15 @@ struct Reader {
         return Json(std::string(raw));
     }
 
-    std::optional<Json> object() {
+    std::optional<Json> object(std::size_t depth = 1) {
+        if (depth > ninfer::text::kMaxJsonNesting) { return std::nullopt; }
         if (!take("{")) { return std::nullopt; }
         Json out = Json::object();
         if (take("}")) { return out; }
         for (;;) {
             auto k = key();
             if (!k || !take(":")) { return std::nullopt; }
-            auto v = value();
+            auto v = value(depth);
             if (!v) { return std::nullopt; }
             out[*k] = std::move(*v);
             if (take(",")) { continue; }

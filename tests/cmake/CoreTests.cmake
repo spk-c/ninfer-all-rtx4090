@@ -215,6 +215,13 @@ ninfer_add_test(ninfer_structured_output_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../text/test_structured_output.cpp"
   LIBRARIES ninfer_text ninfer::json)
 
+ninfer_add_test(ninfer_largest_error_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/../text/test_largest_error.cpp")
+
+ninfer_add_test(ninfer_json_nesting_test
+  SOURCES "${CMAKE_CURRENT_LIST_DIR}/../text/test_json_nesting.cpp"
+  LIBRARIES ninfer_text)
+
 ninfer_add_test(ninfer_bad_words_test
   SOURCES "${CMAKE_CURRENT_LIST_DIR}/../text/test_bad_words.cpp"
   LIBRARIES ninfer_text)

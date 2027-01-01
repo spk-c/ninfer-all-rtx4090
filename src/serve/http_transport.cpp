@@ -1,6 +1,7 @@
 #include "serve/http_transport.h"
 
 #include "serve/request_validation.h"
+#include "text/json_nesting.h"
 
 #if defined(__linux__)
 #    include <netinet/tcp.h>
@@ -49,6 +50,7 @@ std::string ngram_generation_comment(const NgramArchiveStats& stats) {
 }
 
 RequestJson parse_json_body(const httplib::Request& request) {
+    refuse_deep_json(request.body, "request body");
     try {
         return RequestJson::parse(request.body);
     } catch (const std::exception&) { bad_request("request body is not valid JSON"); }
@@ -129,7 +131,7 @@ NgramSessionHints resolve_ngram_session(const httplib::Request& request, const R
     if (const auto metadata = body.find("metadata");
         metadata != body.end() && metadata->is_object()) {
         const auto user = field(*metadata, "user_id");
-        if (!user.empty() && user.size() <= 4096) {
+        if (!user.empty() && user.size() <= 4096 && !text::nests_too_deep(user)) {
             const auto parsed = RequestJson::parse(user, nullptr, false);
             if (parsed.is_object()) {
                 const auto session = field(parsed, "session_id");

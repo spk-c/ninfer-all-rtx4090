@@ -1,4 +1,5 @@
 #include "models/qwen3_5/frontend/deepseek_output.h"
+#include "text/json_nesting.h"
 
 #include "models/qwen3_5/frontend/tokenizer.h"
 #include "models/qwen3_5/frontend/tool_call_parser.h"
@@ -68,6 +69,7 @@ bool parse_invoke(std::string_view region, std::size_t& at, GeneratedToolCall& o
         if (flag == "true") {
             parsed = std::string(value);
         } else {
+            if (text::nests_too_deep(value, text::kMaxJsonNesting - 1)) { return false; }
             parsed = nlohmann::ordered_json::parse(value, nullptr, false);
             if (parsed.is_discarded()) {
                 // Not the JSON the flag promises: kept as the text it is.
