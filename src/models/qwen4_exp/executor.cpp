@@ -10252,10 +10252,13 @@ struct Executor::Impl {
         }
     }
 
-    static void state_copy(void* dst, const void* src, std::size_t bytes, cudaStream_t stream) {
-        check_device_memory(memory_operation(MemoryOperation::StateCopy, [&] {
+    static void state_copy(void* dst, const void* src, std::size_t bytes, cudaStream_t stream,
+                           bool save) {
+        const auto operation = save ? MemoryOperation::StateCopy : MemoryOperation::StateRestore;
+        check_device_memory(memory_operation(operation, [&] {
             return cudaMemcpyAsync(dst, src, bytes, cudaMemcpyDefault, stream);
-        }), "qwen4_exp state snapshot cudaMemcpyAsync", bytes);
+        }), save ? "qwen4_exp state snapshot save cudaMemcpyAsync"
+                 : "qwen4_exp state snapshot restore cudaMemcpyAsync", bytes);
     }
 
     // The MTP block's tail and kept stack between a sequence and a snapshot, on the head rank's
@@ -10268,7 +10271,7 @@ struct Executor::Impl {
             {{sequence.mtp.tail.p, &snapshot.mtp[0]}, {sequence.mtp_pending.p, &snapshot.mtp[1]}}};
         for (const auto& [live, kept] : pairs) {
             if (live == nullptr || kept->bytes == 0) { continue; }
-            state_copy(save ? kept->p : live, save ? live : kept->p, kept->bytes, stream);
+            state_copy(save ? kept->p : live, save ? live : kept->p, kept->bytes, stream, save);
         }
     }
 
@@ -10288,7 +10291,7 @@ struct Executor::Impl {
                  lane.v_layer_bytes},
             }};
             for (const auto& [live, bytes] : planes) {
-                state_copy(save ? kept : live, save ? live : kept, bytes, stream);
+                state_copy(save ? kept : live, save ? live : kept, bytes, stream, save);
                 kept += bytes;
             }
         }
@@ -10301,7 +10304,7 @@ struct Executor::Impl {
     void copy_state(SequenceState& sequence, SequenceSnapshot& snapshot, bool save) {
         const auto copy = [&](void* live, SnapshotBuffer& kept, cudaStream_t stream) {
             if (live == nullptr || kept.bytes == 0) { return; }
-            state_copy(save ? kept.p : live, save ? live : kept.p, kept.bytes, stream);
+            state_copy(save ? kept.p : live, save ? live : kept.p, kept.bytes, stream, save);
         };
         try {
             std::size_t kept = 0;

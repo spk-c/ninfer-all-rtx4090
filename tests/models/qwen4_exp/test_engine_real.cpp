@@ -1366,6 +1366,25 @@ void memory_failure_test(const char* artifact) {
     };
     snapshot_case(MemoryOperation::StateCopy, 1, "partial state snapshot");
     snapshot_case(MemoryOperation::StateSync, 0, "state snapshot synchronization");
+    // A repeated prompt restores its anchor rather than reusing the longer decode
+    // endpoint. Fail after a partial device-state restore, not just during a save.
+    (void)generate();
+    const auto reused = generate();
+    check(reused.reused_prompt_tokens > 0, "test prompt has a reusable state snapshot");
+    auto& restore_fault = ninfer::memory_operation_faults[static_cast<int>(MemoryOperation::StateRestore)];
+    restore_fault.store(1);
+    bool restore_unavailable = false;
+    try {
+        (void)generate();
+    } catch (const ninfer::RequestError& error) {
+        restore_unavailable = error.kind() == ninfer::RequestErrorKind::Unavailable;
+    }
+    check(restore_fault.exchange(-1) == -1 && restore_unavailable,
+          "partial state restore returns Unavailable");
+    const auto after_restore = generate();
+    check(after_restore.reused_prompt_tokens == 0 &&
+              after_restore.generated_token_ids == reference,
+          "partial state restore discards the anchor and reproduces cold greedy output");
     // A real n-gram model is needed for event-query injection. Its last query may
     // run after the response completed, so the interrupted request can also succeed.
     if (std::getenv("NINFER_FLASH_NEXT_OOM_STALL") && !o.ngram_table.disabled) {
@@ -1387,12 +1406,38 @@ void memory_failure_test(const char* artifact) {
     std::cout << "OOM_RECOVERY failures=" << failures << '\n';
 }
 
+// The reported two-lane startup uses streamed KV. A transient owner upload failure must
+// enter the existing shared-pool retry (or report a clean resource error), never abort.
+void owner_map_failure_test(const char* artifact) {
+    auto o = options(artifact);
+    o.max_concurrency = 2;
+    o.kv_resident_positions = 1024;
+    o.enable_vision = false;
+    if (const char* experts = std::getenv("NINFER_FLASH_NEXT_EXPERTS")) {
+        const std::string_view place(experts);
+        if (place == "host") { o.expert_residency = ninfer::ExpertResidency::Host; }
+        if (place == "disk") { o.expert_residency = ninfer::ExpertResidency::Disk; }
+    }
+    auto& fault =
+        ninfer::memory_operation_faults[static_cast<int>(ninfer::MemoryOperation::KvOwnerMap)];
+    fault.store(0);
+    try {
+        ninfer::Engine engine(o);
+        const auto result = engine.generate(engine.prepare(prompt()), request(8));
+        check(!result.generated_token_ids.empty(), "two-lane shared-pool retry serves a request");
+    } catch (const ninfer::DeviceMemoryExhausted&) {
+        std::cout << "two-lane startup cleanly refused insufficient device memory\n";
+    }
+    check(fault.exchange(-1) == -1, "two-lane startup owner map fault was reached");
+}
+
 int run_test() {
     std::cout << std::unitbuf;
     const char* artifact = std::getenv("NINFER_FLASH_NEXT_ARTIFACT");
     if (!artifact || !*artifact) { return 77; }
     if (std::getenv("NINFER_FLASH_NEXT_OOM_ONLY")) {
         memory_failure_test(artifact);
+        owner_map_failure_test(artifact);
         return failures ? 1 : 0;
     }
     if (const char* confidence = std::getenv("NINFER_FLASH_NEXT_CONFIDENCE_ONLY");

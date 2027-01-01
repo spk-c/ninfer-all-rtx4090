@@ -504,10 +504,21 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
     executor.tensor_parallel_prompt_partials = options.tensor_parallel_prompt_partials;
     const bool may_share = executor.sequences > 1 && device.size() == 1 &&
                            (executor.kv_resident != 0 || executor.kv_resident_when_short);
+    const auto drain_startup_retry = [&] {
+        for (std::size_t rank = 0; rank < device.size(); ++rank) {
+            RankBinding bind(device, rank);
+            cudaError_t status = ninfer::wait_for_device();
+            if (status == cudaErrorMemoryAllocation) {
+                (void)cudaGetLastError();
+                status = ninfer::wait_for_device();
+            }
+            check_device_memory(status, "qwen4_exp lane allocation retry drain");
+        }
+    };
     const auto share_pool = [&](const char* reason) {
         if (!may_share || executor.kv_resident_shared) { return false; }
         instance->executor.reset();
-        device.synchronize();
+        drain_startup_retry();
         executor.kv_resident_shared = true;
         publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Warning,
                            "%s: independent streamed KV pools do not fit (%s); retrying with a shared pool",
@@ -527,7 +538,7 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
         const auto capacity = std::uint64_t(pooled - 1) * context_positions;
         if (capacity > UINT32_MAX) { return false; }
         instance->executor.reset();
-        device.synchronize();
+        drain_startup_retry();
         --pooled;
         executor.context_capacity = static_cast<std::uint32_t>(capacity);
         publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Warning,

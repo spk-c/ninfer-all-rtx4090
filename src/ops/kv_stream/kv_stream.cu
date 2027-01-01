@@ -487,7 +487,7 @@ void kv_stream_reset_shared(const KvStreamMap& map, cudaStream_t stream) {
     require(map.slot_block != nullptr && map.slots > 0, "an empty map");
     const int grid = static_cast<int>(std::clamp<std::int64_t>((map.slots + 255) / 256, 1, 1024));
     reset_kernel<<<grid, 256, 0, stream>>>(map, false);
-    CUDA_CHECK(cudaGetLastError());
+    check_device_memory(cudaGetLastError(), "kv_stream_reset_shared kernel launch");
 }
 
 void kv_stream_resolve(const KvStreamMap& map, const Tensor& first_position,

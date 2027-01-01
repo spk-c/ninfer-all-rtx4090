@@ -23,9 +23,9 @@ public:
 
 // One-shot fault injection for these recovery boundaries, inert in production. The counter
 // allows tests to fail after partial copies/fills; atomics also allow testing the engine worker.
-enum class MemoryOperation { StateCopy, StateSync, StateReset, StallQuery, KvOwnerMap, Count };
+enum class MemoryOperation { StateCopy, StateRestore, StateSync, StateReset, StallQuery, KvOwnerMap, Count };
 inline std::atomic<int> memory_operation_faults[static_cast<int>(MemoryOperation::Count)]{
-    -1, -1, -1, -1, -1};
+    -1, -1, -1, -1, -1, -1};
 
 inline bool inject_memory_failure(MemoryOperation operation) noexcept {
     auto& count = memory_operation_faults[static_cast<int>(operation)];
