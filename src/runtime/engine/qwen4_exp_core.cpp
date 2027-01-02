@@ -4,6 +4,7 @@
 #include "artifact/reader.h"
 #include "core/arena.h"
 #include "core/device_buffer.h"
+#include "core/device_memory_error.h"
 #include "core/device_wait.h"
 #include "core/host_memory.h"
 #include "core/host_pages.h"
@@ -503,10 +504,21 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
     executor.tensor_parallel_prompt_partials = options.tensor_parallel_prompt_partials;
     const bool may_share = executor.sequences > 1 && device.size() == 1 &&
                            (executor.kv_resident != 0 || executor.kv_resident_when_short);
+    const auto drain_startup_retry = [&] {
+        for (std::size_t rank = 0; rank < device.size(); ++rank) {
+            RankBinding bind(device, rank);
+            cudaError_t status = ninfer::wait_for_device();
+            if (status == cudaErrorMemoryAllocation) {
+                (void)cudaGetLastError();
+                status = ninfer::wait_for_device();
+            }
+            check_device_memory(status, "qwen4_exp lane allocation retry drain");
+        }
+    };
     const auto share_pool = [&](const char* reason) {
         if (!may_share || executor.kv_resident_shared) { return false; }
         instance->executor.reset();
-        device.synchronize();
+        drain_startup_retry();
         executor.kv_resident_shared = true;
         publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Warning,
                            "%s: independent streamed KV pools do not fit (%s); retrying with a shared pool",
@@ -526,7 +538,7 @@ ConstructedQwen4Exp construct_qwen4_exp(const EngineOptions& options, DeviceCont
         const auto capacity = std::uint64_t(pooled - 1) * context_positions;
         if (capacity > UINT32_MAX) { return false; }
         instance->executor.reset();
-        device.synchronize();
+        drain_startup_retry();
         --pooled;
         executor.context_capacity = static_cast<std::uint32_t>(capacity);
         publish_diagnostic(options.diagnostic_observer, DiagnosticLevel::Warning,
@@ -1558,6 +1570,32 @@ struct Qwen4ExpCore::Impl {
         ++stats.engine_recoveries;
     }
 
+    // A CUDA allocation failure may interrupt a state snapshot, reset or the diagnostics of
+    // an earlier operation. Do not retain potentially half-written sequences. Only after a
+    // confirmed device drain may the next admission reset or reuse any lane's buffers.
+    void recover_from_memory_failure(const RecoverableDeviceMemoryExhausted& error) {
+        instance.executor->drain_memory_failure();
+        const auto unavailable = std::make_exception_ptr(
+            RequestError(RequestErrorKind::Unavailable, error.what()));
+        std::uint32_t failed_requests = 0;
+        for (std::uint32_t s = 0; s < slots.size(); ++s) {
+            Slot& slot = slots[s];
+            // Keep the physical context grants until the next admission can reset/reclaim
+            // them. Eager reset would repeat the same allocation failure during recovery.
+            forget(slot);
+            if (store.enabled()) { lineages[s] = {}; }
+            if (slot.request) {
+                complete(std::exchange(slot.request, {}), unavailable);
+                ++failed_requests;
+            }
+        }
+        publish_diagnostic(diagnostics, DiagnosticLevel::Warning,
+                           "%s; discarded lane state, failed %u running request(s), serving on",
+                           error.what(), failed_requests);
+        std::lock_guard lock(stats_mutex);
+        ++stats.engine_recoveries;
+    }
+
     // Not a request's own error: the Engine stops serving, and the cause is logged here, where it
     // is the operator's only lead.
     void fail_engine(std::exception_ptr error) {
@@ -1604,7 +1642,12 @@ struct Qwen4ExpCore::Impl {
                         if (slot.request) { complete(std::exchange(slot.request, {}), unavailable); }
                     }
                     persist();
-                    publish_stats();
+                    // A failed device may still report its original allocation error. Do
+                    // not query GPU telemetry again on the worker's shutdown path.
+                    if (!failed) {
+                        try { publish_stats(); }
+                        catch (const RecoverableDeviceMemoryExhausted&) {}
+                    }
                     return;
                 }
                 session.tasks.run_queued(lock);
@@ -1627,6 +1670,9 @@ struct Qwen4ExpCore::Impl {
                     // The sequence still needs cleanup, but no second terminal.
                     if (request) { finish_now(request, FinishReason::Cancelled); }
                 } catch (...) { fail_engine(std::current_exception()); }
+            } catch (const RecoverableDeviceMemoryExhausted& error) {
+                try { recover_from_memory_failure(error); }
+                catch (...) { fail_engine(std::current_exception()); }
             } catch (const FileReadError&) {
                 // A model file read failed (expert or n-gram table bytes): the round cannot finish,
                 // but the readers kept nothing the failed read would have supplied.
@@ -1638,7 +1684,18 @@ struct Qwen4ExpCore::Impl {
                 // fails with every request it holds.
                 fail_engine(std::current_exception());
             }
-            publish_stats();
+            if (!failed) {
+                // Event queries in telemetry can report an earlier async failure. They are
+                // inside the same recovery boundary as inference, never an uncaught exception
+                // on the worker thread or a reason to silently ignore a corrupted round.
+                try { publish_stats(); }
+                catch (const RecoverableDeviceMemoryExhausted& error) {
+                    try {
+                        recover_from_memory_failure(error);
+                        publish_stats();
+                    } catch (...) { fail_engine(std::current_exception()); }
+                } catch (...) { fail_engine(std::current_exception()); }
+            }
             if (!worked) {
                 // Every active request waits for its grammar mask.
                 std::unique_lock lock(queue_mutex);
@@ -1745,9 +1802,9 @@ struct Qwen4ExpCore::Impl {
         if (!request_error(error)) { std::rethrow_exception(error); }
         Slot& slot = slots.at(request->slot);
         if (slot.request == request) {
-            slot.request = nullptr;
             if (instance.executor->shared_context()) { clear_session(request->slot); }
             else { forget(slot); }
+            slot.request = nullptr;
         }
         complete(request, std::move(error));
     }
@@ -2153,9 +2210,9 @@ struct Qwen4ExpCore::Impl {
 
     // Sequence `s` holds nothing.
     void clear_session(std::uint32_t s) {
-        instance.executor->release_context(s);
-        if (store.enabled()) { lineages[s] = {}; }
         forget(slots[s]);
+        if (store.enabled()) { lineages[s] = {}; }
+        instance.executor->release_context(s);
     }
 
     [[nodiscard]] std::uint32_t context_grant(const Request& r) const {
@@ -2236,6 +2293,11 @@ struct Qwen4ExpCore::Impl {
             }
             try {
                 begin(request, *best);
+            } catch (const RecoverableDeviceMemoryExhausted&) {
+                // begin can fail before it associates the request with its slot (e.g. reset
+                // or restore). The worker's OOM recovery must also complete this request.
+                slots[*best].request = request;
+                throw;
             } catch (...) { fail(request, std::current_exception()); }
         }
     }
@@ -4406,10 +4468,10 @@ struct Qwen4ExpCore::Impl {
         // Logits for position p predict token p + 1; the executor keeps at most 512 logit rows.
         const std::uint32_t chunk = std::min<std::uint32_t>(executor.options().prefill_chunk, 512);
         if (executor.shared_context()) { hold_context(0, n); }
+        forget(slots[0]);
         executor.reset(0);
         // Scoring reads the model as a completion runs it, LoopCD-Hidden on.
         executor.set_loop_cd(0, true);
-        forget(slots[0]);
         std::vector<float> out;
         out.reserve(n - first_target);
         RankBinding bind(device, executor.head_rank());
